@@ -1,6 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "@playwright/test";
@@ -18,11 +26,31 @@ afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
-const done = (value: unknown) => ({ status: "succeeded" as const, output: JSON.stringify(value), tolerated: false });
+const done = (value: unknown) => ({
+  status: "succeeded" as const,
+  output: JSON.stringify(value),
+  tolerated: false,
+});
+
 const proof = (word: string) => ({ digest: createHash("sha256").update(word).digest("hex") });
 const image = "12-inbox-question-390-dark.png";
 const missing = "14-run-error-390-dark.png";
-const areas = Object.fromEntries(["hierarchy", "type", "consistency", "layout", "navigation", "wording", "affordance", "feedback_states", "contrast_targets", "first_use"].map((name) => [name, 8]));
+
+const areas = Object.fromEntries(
+  [
+    "hierarchy",
+    "type",
+    "consistency",
+    "layout",
+    "navigation",
+    "wording",
+    "affordance",
+    "feedback_states",
+    "contrast_targets",
+    "first_use",
+  ].map((name) => [name, 8]),
+);
+
 const finding = (x: number, title: string, severity = "medium") => ({
   picture: image,
   box: { x, y: 1, width: 16, height: 12 },
@@ -31,8 +59,20 @@ const finding = (x: number, title: string, severity = "medium") => ({
   why: "The label is hard to identify.",
   change: "Use the existing prominent action style.",
 });
-type Outcome = { point: string; verdict: string; note: string; box: (ReturnType<typeof finding>["box"] & { picture: string }) | null };
-const reviewer = (word: string, overall: number, findings: ReturnType<typeof finding>[] = [], outcomes: Outcome[] = []) => ({
+
+type Outcome = {
+  point: string;
+  verdict: string;
+  note: string;
+  box: (ReturnType<typeof finding>["box"] & { picture: string }) | null;
+};
+
+const reviewer = (
+  word: string,
+  overall: number,
+  findings: ReturnType<typeof finding>[] = [],
+  outcomes: Outcome[] = [],
+) => ({
   word,
   overall,
   areas,
@@ -60,12 +100,23 @@ fi
 `,
     { mode: 0o700 },
   );
-  const known: Known = { steps: {}, inputs: { pull_request: 0, focus: "the Inbox on the phone", fix: true, target: 9 } };
-  const env = { ...process.env, TEST_BUN: process.execPath, TEST_REPO: repo, TEST_SHOTS: join(cwd, "shots"), RUNVO_OUTPUT: output };
+  const known: Known = {
+    steps: {},
+    inputs: { pull_request: 0, focus: "the Inbox on the phone", fix: true, target: 9 },
+  };
+  const env = {
+    ...process.env,
+    TEST_BUN: process.execPath,
+    TEST_REPO: repo,
+    TEST_SHOTS: join(cwd, "shots"),
+    RUNVO_OUTPUT: output,
+  };
   const should = (id: string) => {
     const step = steps.find((step) => step.id === id);
     if (!step) throw new Error(`Missing ${id}`);
-    const group = pipeline.steps.find((item) => "parallel" in item && item.parallel.some((member) => member.id === id));
+    const group = pipeline.steps.find(
+      (item) => "parallel" in item && item.parallel.some((member) => member.id === id),
+    );
     const condition = { ...group?.when, ...step.when };
     const match = pipelineText.matches(condition, known);
     if (!match.ok) throw new Error(JSON.stringify(match.problems));
@@ -84,9 +135,16 @@ fi
     );
     rmSync(output, { force: true });
     const artifacts = join(cwd, `artifacts-${id}`);
-    const result = Bun.spawnSync(["sh", "-e", "-c", step.run], { cwd, env: { ...env, RUNVO_ARTIFACTS: artifacts, ...filled } });
+    const result = Bun.spawnSync(["sh", "-e", "-c", step.run], {
+      cwd,
+      env: { ...env, RUNVO_ARTIFACTS: artifacts, ...filled },
+    });
     const log = result.stdout.toString() + result.stderr.toString();
-    if (result.exitCode === 0) known.steps[id] = { ...done(null), output: Bun.file(output).size ? readFileSync(output, "utf8") : "" };
+    if (result.exitCode === 0)
+      known.steps[id] = {
+        ...done(null),
+        output: Bun.file(output).size ? readFileSync(output, "utf8") : "",
+      };
     return { code: result.exitCode, log, artifacts };
   };
   const manifest = (round: string, noPictures = false) => {
@@ -95,7 +153,9 @@ fi
     writeFileSync(
       join(dir, "shots.json"),
       JSON.stringify({
-        pictures: noPictures ? [] : [{ file: image, width: 32, height: 32, shows: "Inbox question" }],
+        pictures: noPictures
+          ? []
+          : [{ file: image, width: 32, height: 32, shows: "Inbox question" }],
         missing: [{ file: missing, reason: "Browser did not reach the missing-run state." }],
       }),
     );
@@ -105,20 +165,42 @@ fi
   const first = (overall: number, visible = 2) => {
     manifest("seed");
     expect(run("before")).toMatchObject({ code: 0 });
-    expect(JSON.parse(readFileSync(output, "utf8"))).toEqual({ digest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(JSON.parse(readFileSync(output, "utf8"))).toEqual({
+      digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
     expect(Bun.file(join(cwd, ".runvo-design/before/read-this.webp")).size).toBeGreaterThan(1000);
     const word = "HARBORVIEW";
     known.steps.before = done(proof(word)); // Stand-in for the matching word read by the reviewers.
-    known.steps.claude = done(reviewer(word, overall, [finding(-4, "Question action"), finding(100, "Outside the picture"), finding(5, "Response text", "high")]));
-    known.steps.codex = done(reviewer(visible >= 2 ? word : "guess", overall, [finding(-4, "Same question action")]));
+    known.steps.claude = done(
+      reviewer(word, overall, [
+        finding(-4, "Question action"),
+        finding(100, "Outside the picture"),
+        finding(5, "Response text", "high"),
+      ]),
+    );
+    known.steps.codex = done(
+      reviewer(visible >= 2 ? word : "guess", overall, [finding(-4, "Same question action")]),
+    );
     known.steps.agy = done(reviewer("guess", 0, [finding(1, "I did not see it")]));
     return run("scores");
   };
   const propose = (conflict = "") => {
     known.steps.synthesis = done({
       groups: [
-        { findings: [2], pages: "Inbox", change: "Keep the response text together", paths: ["apps/web/src/InboxReply.tsx"], conflict },
-        { findings: [1, 3], pages: "Inbox", change: "Clarify the question action", paths: ["apps/web/src/InboxPage.tsx", "apps/web/src/inbox.test.ts"], conflict: "" },
+        {
+          findings: [2],
+          pages: "Inbox",
+          change: "Keep the response text together",
+          paths: ["apps/web/src/InboxReply.tsx"],
+          conflict,
+        },
+        {
+          findings: [1, 3],
+          pages: "Inbox",
+          change: "Clarify the question action",
+          paths: ["apps/web/src/InboxPage.tsx", "apps/web/src/inbox.test.ts"],
+          conflict: "",
+        },
       ],
     });
     return run("proposal");
@@ -135,7 +217,11 @@ test("a blind reviewer cannot lower the score or mark a picture, and coincident 
   const round = f.round();
   expect(round.overall).toBe(8);
   expect(round.reviews[2]).toEqual({ maker: "agy", error: "could not see the pictures" });
-  expect(round.findings.map(({ problem }: { problem: string }) => problem)).toEqual(["Question action", "Response text", "Same question action"]);
+  expect(round.findings.map(({ problem }: { problem: string }) => problem)).toEqual([
+    "Question action",
+    "Response text",
+    "Same question action",
+  ]);
   expect(round.findings[0].box).toEqual({ x: 0, y: 1, width: 12, height: 12 });
   const artifacts = scores.artifacts ?? "";
   expect(readdirSync(artifacts).sort()).toEqual(["design-review.md", "r1-12-390-d.webp"]);
@@ -170,7 +256,10 @@ test("a blind reviewer cannot lower the score or mark a picture, and coincident 
 
 test("one reviewer seeing the pictures fails the round with the visibility reason", () => {
   const f = fixture();
-  expect(f.first(8, 1)).toMatchObject({ code: 1, log: expect.stringContaining("could not see the pictures") });
+  expect(f.first(8, 1)).toMatchObject({
+    code: 1,
+    log: expect.stringContaining("could not see the pictures"),
+  });
 });
 
 test("the fixed scoring form accepts both boundaries and rejects out-of-range scores in any field", () => {
@@ -184,7 +273,10 @@ test("the fixed scoring form accepts both boundaries and rejects out-of-range sc
   f.known.steps.codex = done(valid(10));
   f.known.steps.agy = done(valid(11));
   expect(f.run("scores").code).toBe(0);
-  expect(f.getOutput()).toMatchObject({ overall: 5, reviewers: { claude: "0/10", codex: "10/10", agy: "invalid scores" } });
+  expect(f.getOutput()).toMatchObject({
+    overall: 5,
+    reviewers: { claude: "0/10", codex: "10/10", agy: "invalid scores" },
+  });
   f.known.steps.agy = done({ ...valid(6), areas: { ...areas, layout: -1 } });
   expect(f.run("scores").code).toBe(0);
   expect(f.getOutput()).toMatchObject({ overall: 5, reviewers: { agy: "invalid scores" } });
@@ -194,17 +286,27 @@ test("the fixed scoring form accepts both boundaries and rejects out-of-range sc
 test("a missing picture is reported and a wholly missing set fails", () => {
   const f = fixture();
   expect(f.first(8).code).toBe(0);
-  expect(f.round().missing).toEqual([{ file: missing, reason: "Browser did not reach the missing-run state." }]);
+  expect(f.round().missing).toEqual([
+    { file: missing, reason: "Browser did not reach the missing-run state." },
+  ]);
   f.manifest("before", true);
-  expect(f.run("scores")).toMatchObject({ code: 1, log: expect.stringContaining("No pictures could be taken.") });
+  expect(f.run("scores")).toMatchObject({
+    code: 1,
+    log: expect.stringContaining("No pictures could be taken."),
+  });
 });
 
 test("the full council review stays in the workspace even when it exceeds the environment limit", () => {
   const f = fixture();
   expect(f.first(8).code).toBe(0);
   const text = "界".repeat(500);
-  const full = Array.from({ length: 12 }, (_, i) => ({ ...finding(i, text), why: text, change: text }));
-  for (const maker of ["claude", "codex", "agy"]) f.known.steps[maker] = done(reviewer("HARBORVIEW", 8, full));
+  const full = Array.from({ length: 12 }, (_, i) => ({
+    ...finding(i, text),
+    why: text,
+    change: text,
+  }));
+  for (const maker of ["claude", "codex", "agy"])
+    f.known.steps[maker] = done(reviewer("HARBORVIEW", 8, full));
   expect(f.run("scores").code).toBe(0);
   expect(Buffer.byteLength(JSON.stringify(f.getOutput()))).toBeLessThan(1024);
   const evidence = f.round();
@@ -220,13 +322,34 @@ test("without a yes the plan is left for the owner and no repair, second round o
   expect(proposal.code).toBe(0);
   expect(f.getOutput().definition).toBe("D1. Clarify the question action (Inbox)");
   expect(f.getOutput().summary).toContain("D1. Clarify the question action (Inbox; claude, codex)");
-  expect(f.getOutput().summary).toContain("Files: apps/web/src/InboxPage.tsx, apps/web/src/inbox.test.ts");
+  expect(f.getOutput().summary).toContain(
+    "Files: apps/web/src/InboxPage.tsx, apps/web/src/inbox.test.ts",
+  );
   expect(f.getOutput().paths).toEqual(["apps/web/src/InboxPage.tsx", "apps/web/src/inbox.test.ts"]);
-  expect(readFileSync(join(proposal.artifacts ?? "", "design-plan.md"), "utf8")).toContain("PLAN.md says to keep this control together.");
+  expect(readFileSync(join(proposal.artifacts ?? "", "design-plan.md"), "utf8")).toContain(
+    "PLAN.md says to keep this control together.",
+  );
   expect(f.should("approval")).toBe(true);
-  expect(steps.find(({ id }) => id === "approval")).toMatchObject({ message: "Fix these?", on_reject: "continue", interaction: { notify: ["telegram"] } });
+  expect(steps.find(({ id }) => id === "approval")).toMatchObject({
+    message: "Fix these?",
+    on_reject: "continue",
+    interaction: { notify: ["telegram"] },
+  });
   f.known.steps.approval = done({ answer: "rejected" });
-  for (const step of ["repair", "types", "rules", "services", "programs", "pages", "after", "claude_after", "report", "patch", "scope", "publish"]) {
+  for (const step of [
+    "repair",
+    "types",
+    "rules",
+    "services",
+    "programs",
+    "pages",
+    "after",
+    "claude_after",
+    "report",
+    "patch",
+    "scope",
+    "publish",
+  ]) {
     expect(f.should(step)).toBe(false);
     f.known.steps[step] = { status: "skipped", output: "", tolerated: false };
   }
@@ -247,7 +370,10 @@ test("the second review follows moved elements, clips to the shorter after pictu
   const f = fixture();
   expect(f.first(8).code).toBe(0);
   expect(f.propose().code).toBe(0);
-  expect(f.getOutput().definition.split("\n")).toEqual(["D1. Clarify the question action (Inbox)", "D2. Keep the response text together (Inbox)"]);
+  expect(f.getOutput().definition.split("\n")).toEqual([
+    "D1. Clarify the question action (Inbox)",
+    "D2. Keep the response text together (Inbox)",
+  ]);
   f.known.steps.approval = done({ answer: "approved" });
   expect(f.should("repair")).toBe(true);
   expect(f.should("types")).toBe(true);
@@ -262,15 +388,27 @@ test("the second review follows moved elements, clips to the shorter after pictu
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 64, height: 20 } });
-    await page.setContent('<body style="margin:0;background:#1100aa"><div style="position:absolute;left:48px;top:4px;width:16px;height:16px;background:#00ed00"></div></body>');
+    await page.setContent(
+      '<body style="margin:0;background:#1100aa"><div style="position:absolute;left:48px;top:4px;width:16px;height:16px;background:#00ed00"></div></body>',
+    );
     await page.screenshot({ path: join(directory, image) });
   } finally {
     await browser.close();
   }
   f.known.steps.after = done(proof("ORCHARDWAY"));
   const outcomes: Outcome[] = [
-    { point: "D1", verdict: "solved", note: "The action now stands out.", box: { picture: image, x: 48, y: 4, width: 16, height: 26 } },
-    { point: "D2", verdict: "worse", note: "The answer wraps more.", box: { picture: image, x: 5, y: 1, width: 16, height: 12 } },
+    {
+      point: "D1",
+      verdict: "solved",
+      note: "The action now stands out.",
+      box: { picture: image, x: 48, y: 4, width: 16, height: 26 },
+    },
+    {
+      point: "D2",
+      verdict: "worse",
+      note: "The answer wraps more.",
+      box: { picture: image, x: 5, y: 1, width: 16, height: 12 },
+    },
   ];
   f.known.steps.claude_after = done(reviewer("ORCHARDWAY", 9, [], outcomes));
   f.known.steps.codex_after = done(
@@ -278,7 +416,15 @@ test("the second review follows moved elements, clips to the shorter after pictu
       "ORCHARDWAY",
       8.5,
       [finding(2, "Answer wraps more")],
-      [{ point: "D1", verdict: "not_visible", note: "The control was difficult to find.", box: null }, outcomes[1] ?? { point: "D2", verdict: "worse", note: "", box: null }],
+      [
+        {
+          point: "D1",
+          verdict: "not_visible",
+          note: "The control was difficult to find.",
+          box: null,
+        },
+        outcomes[1] ?? { point: "D2", verdict: "worse", note: "", box: null },
+      ],
     ),
   );
   f.known.steps.agy_after = done(reviewer("", 0));
@@ -324,7 +470,9 @@ test("the report compares the same region when a solved label was removed", () =
   f.known.steps.approval = done({ answer: "approved" });
   expect(f.run("after").code).toBe(0);
   f.known.steps.after = done(proof("ORCHARDWAY"));
-  const outcomes = [{ point: "D1", verdict: "solved", note: "The redundant label was removed.", box: null }];
+  const outcomes = [
+    { point: "D1", verdict: "solved", note: "The redundant label was removed.", box: null },
+  ];
   f.known.steps.claude_after = done(reviewer("ORCHARDWAY", 9, [], outcomes));
   f.known.steps.codex_after = done(reviewer("ORCHARDWAY", 9, [], outcomes));
   f.known.steps.agy_after = done(reviewer("", 0));
@@ -336,7 +484,11 @@ test("the report compares the same region when a solved label was removed", () =
   expect(text).toContain("Used the original region in both pictures for D1");
   const comparison = readFileSync(join(artifacts, "D1-before-after.webp"));
   expect(comparison.subarray(8, 12).toString()).toBe("WEBP");
-  expect(comparison.equals(readFileSync(join(f.cwd, ".runvo-design/results/after/D1-before-after.webp")))).toBe(true);
+  expect(
+    comparison.equals(
+      readFileSync(join(f.cwd, ".runvo-design/results/after/D1-before-after.webp")),
+    ),
+  ).toBe(true);
 });
 
 test("the final report retains a solved verdict with surviving evidence and names only saved comparisons", () => {
@@ -351,13 +503,35 @@ test("the final report retains a solved verdict with surviving evidence and name
   copyFileSync(join(directory, image), join(directory, surviving));
   rmSync(join(directory, image));
   Object.assign(manifest.pictures[0], { file: surviving, shows: "Overview" });
-  manifest.missing.push({ file: image, reason: "Browser did not reach the focused Inbox question." });
+  manifest.missing.push({
+    file: image,
+    reason: "Browser did not reach the focused Inbox question.",
+  });
   writeFileSync(join(directory, "shots.json"), JSON.stringify(manifest));
   f.known.steps.after = done(proof("ORCHARDWAY"));
   f.known.steps.claude_after = done(
-    reviewer("ORCHARDWAY", 9, [], [{ point: "D1", verdict: "solved", note: "The revised action is visible on the Overview.", box: { picture: surviving, x: 1, y: 1, width: 16, height: 12 } }]),
+    reviewer(
+      "ORCHARDWAY",
+      9,
+      [],
+      [
+        {
+          point: "D1",
+          verdict: "solved",
+          note: "The revised action is visible on the Overview.",
+          box: { picture: surviving, x: 1, y: 1, width: 16, height: 12 },
+        },
+      ],
+    ),
   );
-  f.known.steps.codex_after = done(reviewer("ORCHARDWAY", 9, [], [{ point: "D1", verdict: "solved", note: "No picture to support this.", box: null }]));
+  f.known.steps.codex_after = done(
+    reviewer(
+      "ORCHARDWAY",
+      9,
+      [],
+      [{ point: "D1", verdict: "solved", note: "No picture to support this.", box: null }],
+    ),
+  );
   f.known.steps.agy_after = done(reviewer("", 0));
   const report = f.run("report");
   expect(report).toMatchObject({ code: 0 });

@@ -9,7 +9,11 @@ import { createStore, openFiles, openLogs, openStore, openVault } from "@runvo/d
 import { fakeBackend, fakeClock } from "@runvo/fakes";
 import { makeServices, UNREADABLE } from "@runvo/services";
 
-const who: Caller = { actor: { user: "01890000-0000-7000-8000-000000000009" as UserId }, entry: "app" };
+const who: Caller = {
+  actor: { user: "01890000-0000-7000-8000-000000000009" as UserId },
+  entry: "app",
+};
+
 const request = (name: string) => name as RequestId;
 const FILE = "01900000-0000-7000-8000-00000000000f" as FileId;
 // A real database takes some seconds to make.
@@ -31,16 +35,32 @@ async function rig(secrets: Record<string, string>) {
   const vault = openVault(store, join(folder, "keys"));
   if (!vault.ok) throw new Error("no vault");
   const begin = (withKeys: boolean) => {
-    const services = makeServices({ store, logs, files: openFiles(join(folder, "files")), backend, clock, ...(withKeys && { vault: vault.value }) });
+    const services = makeServices({
+      store,
+      logs,
+      files: openFiles(join(folder, "files")),
+      backend,
+      clock,
+      ...(withKeys && { vault: vault.value }),
+    });
     void services.runs.reconcile();
     return { services, work: services.runs.work() };
   };
   let server = begin(true);
-  for (const [name, value] of Object.entries(secrets)) await server.services.connections["secret.save"](who, { name, value }, request(name));
-  const project = await server.services.projects["project.save"](who, { name: "site" }, request("project"));
+  for (const [name, value] of Object.entries(secrets))
+    await server.services.connections["secret.save"](who, { name, value }, request(name));
+  const project = await server.services.projects["project.save"](
+    who,
+    { name: "site" },
+    request("project"),
+  );
   if (!project.ok) throw new Error("no project");
   const yaml = `version: 1\nname: Build\nsteps:\n  - id: one\n    type: script\n    image: alpine:3\n    run: ./one.sh\n    secrets: [${Object.keys(secrets).join(", ")}]\n`;
-  const pipeline = await server.services.pipelines["pipeline.save"](who, { project: project.value.id, yaml }, request("pipeline"));
+  const pipeline = await server.services.pipelines["pipeline.save"](
+    who,
+    { project: project.value.id, yaml },
+    request("pipeline"),
+  );
   if (!pipeline.ok) throw new Error("no pipeline");
   const until = async (done: () => boolean) => {
     // By the real clock: on a busy disk one round can take long.
@@ -50,7 +70,11 @@ async function rig(secrets: Record<string, string>) {
     }
     expect(done()).toBe(true);
   };
-  const started = await server.services.starts["start.now"](who, { pipeline: pipeline.value.id, inputs: {} }, request("start"));
+  const started = await server.services.starts["start.now"](
+    who,
+    { pipeline: pipeline.value.id, inputs: {} },
+    request("start"),
+  );
   const run = started.ok ? started.value.run : undefined;
   if (!run) throw new Error("not started");
   await until(() => backend.executions.size === 1);
@@ -64,12 +88,19 @@ async function rig(secrets: Record<string, string>) {
       await (await server.work).stop();
       server = begin(withKeys);
     },
-    over: () => until(() => store.read((tx) => tx.table("executions").get(one))?.logOver === true && ["succeeded", "failed"].includes(attempt()?.state ?? "")),
+    over: () =>
+      until(
+        () =>
+          store.read((tx) => tx.table("executions").get(one))?.logOver === true &&
+          ["succeeded", "failed"].includes(attempt()?.state ?? ""),
+      ),
     artifacts: () => store.read((tx) => tx.table("artifacts").find()).map(({ name }) => name),
     /** Everything on the disk except the key itself. */
     disk: () =>
       readdirSync(folder, { recursive: true, withFileTypes: true }).flatMap((entry) =>
-        entry.isFile() && !entry.parentPath.endsWith("keys") ? [readFileSync(join(entry.parentPath, entry.name))] : [],
+        entry.isFile() && !entry.parentPath.endsWith("keys")
+          ? [readFileSync(join(entry.parentPath, entry.name))]
+          : [],
       ),
     end: async () => {
       await (await server.work).stop();
@@ -81,9 +112,16 @@ async function rig(secrets: Record<string, string>) {
 test("a secret is nowhere on the disk: not in the log, the result, the names of files or the reason of an end", async () => {
   const values = { TOKEN: "kX9-first-secret", LONGER: "secret-and-more-Zq7" };
   const joined = "kX9-first-secret-and-more-Zq7";
-  const { store, backend, one, until, lines, over, attempt, artifacts, disk, end } = await rig(values);
-  expect(backend.executions.get(one)?.spec.secrets.map(({ value }) => value)).toEqual(Object.values(values));
-  backend.collect = async () => ok({ output: `made with ${values.TOKEN}`, artifacts: [{ id: FILE, name: `${values.TOKEN}.txt`, size: 0 }] });
+  const { store, backend, one, until, lines, over, attempt, artifacts, disk, end } =
+    await rig(values);
+  expect(backend.executions.get(one)?.spec.secrets.map(({ value }) => value)).toEqual(
+    Object.values(values),
+  );
+  backend.collect = async () =>
+    ok({
+      output: `made with ${values.TOKEN}`,
+      artifacts: [{ id: FILE, name: `${values.TOKEN}.txt`, size: 0 }],
+    });
   backend.read_artifact = async function* () {};
   backend.say(one, `both ${joined}.`);
   backend.say(one, `cut ${values.TOKEN.slice(0, 8)}`);
@@ -94,10 +132,18 @@ test("a secret is nowhere on the disk: not in the log, the result, the names of 
   backend.say(one, Buffer.from(values.TOKEN).toString("base64"));
   backend.end(one, { success: true });
   await over();
-  expect((await lines()).map(({ text }) => text)).toEqual([`both ${"*".repeat(joined.length)}.`, "cut ********", "beside it", "********", "*".repeat(24)]);
+  expect((await lines()).map(({ text }) => text)).toEqual([
+    `both ${"*".repeat(joined.length)}.`,
+    "cut ********",
+    "beside it",
+    "********",
+    "*".repeat(24),
+  ]);
   expect(attempt()?.output).toBe(`made with ${"*".repeat(values.TOKEN.length)}`);
   expect(artifacts()).toEqual([`${"*".repeat(values.TOKEN.length)}.txt`]);
-  for (const bytes of disk()) for (const text of [...Object.values(values), values.TOKEN.slice(0, 8), "more-Zq7"]) expect(bytes.includes(text)).toBe(false);
+  for (const bytes of disk())
+    for (const text of [...Object.values(values), values.TOKEN.slice(0, 8), "more-Zq7"])
+      expect(bytes.includes(text)).toBe(false);
   await end();
 });
 

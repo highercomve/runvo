@@ -1,4 +1,13 @@
-import { failureText, ok, type PushItem, type PushNotice, type RunTriggerEnding, refuse, notificationRules as rules, type UserId } from "@runvo/core";
+import {
+  failureText,
+  ok,
+  type PushItem,
+  type PushNotice,
+  type RunTriggerEnding,
+  refuse,
+  notificationRules as rules,
+  type UserId,
+} from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../connections";
 import type { Handles } from "../interfaces";
@@ -13,20 +22,36 @@ import { runWebhook, secretWebhook, webhookHandlers } from "./webhooks";
 const KEY = "push_vapid";
 const DEVICES = 8;
 const standby = (tx: ReadTx) => tx.table("settings").get("standby") !== undefined;
-const restored = () => refuse("paused", "Go live before turning on notifications or sending a test.");
+
+const restored = () =>
+  refuse("paused", "Go live before turning on notifications or sending a test.");
+
 const unavailable = () => refuse("unavailable", "Notifications are unavailable.");
 type Batch = Row<"push_batches">;
 type Address = Pick<Batch, "user" | "step" | "pipeline">;
 type Key = { publicKey: string; sealed: string };
-export type PushTask = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
+
+export type PushTask = {
+  done(work?: (tx: Tx) => void): void;
+  again(milliseconds: number, work?: (tx: Tx) => void): void;
+};
 
 function savedKey(tx: ReadTx): Key | undefined {
   const value = tx.table("settings").get(KEY)?.value;
-  if (value && typeof value === "object" && "publicKey" in value && typeof value.publicKey === "string" && "sealed" in value && typeof value.sealed === "string") {
+  if (
+    value &&
+    typeof value === "object" &&
+    "publicKey" in value &&
+    typeof value.publicKey === "string" &&
+    "sealed" in value &&
+    typeof value.sealed === "string"
+  ) {
     return { publicKey: value.publicKey, sealed: value.sealed };
   }
 }
-const onDevice = (tx: ReadTx, user: UserId, device: string) => tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
+
+const onDevice = (tx: ReadTx, user: UserId, device: string) =>
+  tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
 
 const itemId = (item: PushItem) =>
   "ask" in item
@@ -59,9 +84,19 @@ function enqueue(tx: Tx, clock: Clock, id: string, address: Address, item: PushI
 export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Row<"runs">) {
   if (standby(tx)) return;
   if (run) telegramAsk(tx, clock, ask, run);
-  if (run && unfinished(run.state) && ask.attempt && rules.waits(ask.state, ask.until, clock.now())) {
+  if (
+    run &&
+    unfinished(run.state) &&
+    ask.attempt &&
+    rules.waits(ask.state, ask.until, clock.now())
+  ) {
     const others = tx.table("asks").find({ run: run.id, state: "open" });
-    if (!others.some((row) => row.id !== ask.id && row.attempt && rules.waits(row.state, row.until, clock.now()))) runWebhook(tx, clock, run, "waiting");
+    if (
+      !others.some(
+        (row) => row.id !== ask.id && row.attempt && rules.waits(row.state, row.until, clock.now()),
+      )
+    )
+      runWebhook(tx, clock, run, "waiting");
   }
   const step = ask.step ?? run?.facts.attempts.find((attempt) => attempt.id === ask.attempt)?.step;
   const pipeline = run?.facts.compiled.pipeline.name;
@@ -69,18 +104,37 @@ export function askNotification(tx: Tx, clock: Clock, ask: Row<"asks">, run?: Ro
   if (preference && !preference.includes("waiting")) return;
   for (const user of ask.mayAnswer) {
     if (!tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) continue;
-    enqueue(tx, clock, rules.askGroup(user, ask.id, run?.id, step), { user, step, pipeline }, { ask: ask.id });
+    enqueue(
+      tx,
+      clock,
+      rules.askGroup(user, ask.id, run?.id, step),
+      { user, step, pipeline },
+      { ask: ask.id },
+    );
   }
 }
 
-export function chatNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_cards">["id"], conversation: Row<"conversations">["id"]) {
+export function chatNotification(
+  tx: Tx,
+  clock: Clock,
+  user: UserId,
+  card: Row<"chat_cards">["id"],
+  conversation: Row<"conversations">["id"],
+) {
   if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
   enqueue(tx, clock, user + "/chat/" + conversation, { user }, { chat: card });
 }
 
 export function secretNotification(tx: Tx, clock: Clock, user: UserId, card: Row<"chat_secrets">) {
   if (standby(tx)) return;
-  if (tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) enqueue(tx, clock, user + "/chat-secret/" + (card.conversation ?? "inbox"), { user }, { secretRequest: card.id });
+  if (tx.table("push_subscriptions").find({ user }, { limit: 1 }).length)
+    enqueue(
+      tx,
+      clock,
+      user + "/chat-secret/" + (card.conversation ?? "inbox"),
+      { user },
+      { secretRequest: card.id },
+    );
   telegramSecret(tx, clock, card);
   secretWebhook(tx, clock, card);
 }
@@ -88,25 +142,48 @@ export function secretNotification(tx: Tx, clock: Clock, user: UserId, card: Row
 export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
   if (projectNotices(tx, run.project, "browser")) return;
   const user = rules.failed(before.state, run.state, run.by);
-  if (!user || standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
-  enqueue(tx, clock, rules.failureGroup(user, run.id), { user, pipeline: run.facts.compiled.pipeline.name }, { failed: run.id });
+  if (!user || standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length)
+    return;
+  enqueue(
+    tx,
+    clock,
+    rules.failureGroup(user, run.id),
+    { user, pipeline: run.facts.compiled.pipeline.name },
+    { failed: run.id },
+  );
 }
 
-export function projectBrowserEnding(tx: Tx, clock: Clock, run: Row<"runs">, ending: RunTriggerEnding) {
+export function projectBrowserEnding(
+  tx: Tx,
+  clock: Clock,
+  run: Row<"runs">,
+  ending: RunTriggerEnding,
+) {
   const chosen = projectNotices(tx, run.project, "browser");
   if (!chosen?.includes(ending) || standby(tx)) return;
   const user = ownerOf(tx)?.id;
   if (!user || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return;
-  enqueue(tx, clock, `${user}/ending/${ending}/${run.id}`, { user, pipeline: run.facts.compiled.pipeline.name }, { ended: run.id, ending });
+  enqueue(
+    tx,
+    clock,
+    `${user}/ending/${ending}/${run.id}`,
+    { user, pipeline: run.facts.compiled.pipeline.name },
+    { ended: run.id, ending },
+  );
 }
 
 export function backupNotification(tx: Tx, clock: Clock, user: UserId, text: string) {
-  if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length) return false;
+  if (standby(tx) || !tx.table("push_subscriptions").find({ user }, { limit: 1 }).length)
+    return false;
   enqueue(tx, clock, `${user}/backup`, { user }, { backup: text });
   return true;
 }
 
-export function notificationHandlers(ports: Ports, session?: string, keyUser?: UserId): Handles<"notification"> {
+export function notificationHandlers(
+  ports: Ports,
+  session?: string,
+  keyUser?: UserId,
+): Handles<"notification"> {
   const { store, clock, push, vault } = ports;
   const user = (tx: ReadTx) => {
     if (!session) return keyUser;
@@ -120,7 +197,9 @@ export function notificationHandlers(ports: Ports, session?: string, keyUser?: U
     async "notification.status"(_who, { device }) {
       return store.read((tx) => {
         const id = user(tx);
-        return id ? ok({ enabled: Boolean(onDevice(tx, id, device)), standby: standby(tx) }) : signedOut();
+        return id
+          ? ok({ enabled: Boolean(onDevice(tx, id, device)), standby: standby(tx) })
+          : signedOut();
       });
     },
     async "notification.prepare"() {
@@ -151,7 +230,8 @@ export function notificationHandlers(ports: Ports, session?: string, keyUser?: U
     async "notification.enable"(_who, { device, ...subscription }) {
       if (!session) return signedOut();
       if (!push || !vault) return unavailable();
-      if (!push.valid(subscription)) return refuse("invalid", "This browser's push subscription isn't valid.");
+      if (!push.valid(subscription))
+        return refuse("invalid", "This browser's push subscription isn't valid.");
       return store.change((tx) => {
         const id = user(tx);
         if (!id) return signedOut();
@@ -159,8 +239,14 @@ export function notificationHandlers(ports: Ports, session?: string, keyUser?: U
         if (!savedKey(tx)) return unavailable();
         const table = tx.table("push_subscriptions");
         const devices = table.find({ user: id });
-        const replace = devices.filter((row) => row.device === device || row.endpoint === subscription.endpoint);
-        if (!replace.length && devices.length >= DEVICES) return refuse("not_allowed", "Turn off notifications on another device first. You can use up to eight devices.");
+        const replace = devices.filter(
+          (row) => row.device === device || row.endpoint === subscription.endpoint,
+        );
+        if (!replace.length && devices.length >= DEVICES)
+          return refuse(
+            "not_allowed",
+            "Turn off notifications on another device first. You can use up to eight devices.",
+          );
         for (const row of replace) table.remove(row.id);
         table.add({ ...subscription, device, user: id, session, id: clock.newId() });
         return ok(null);
@@ -194,36 +280,68 @@ function whyFailed(tx: ReadTx, vault: Vault | undefined, run: Row<"runs">): { wh
   const attempt = causeOf(run, "failed");
   if (!attempt?.words || privateRun(tx, run)) return {};
   const text = `${attempt.step}: ${failureText(attempt)}`;
-  return { why: visibleTelegramText(explainerMask(tx, vault)(maskRunText(tx, vault, run.id)(text))) };
+  return {
+    why: visibleTelegramText(explainerMask(tx, vault)(maskRunText(tx, vault, run.id)(text))),
+  };
 }
 
-function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
+function message(
+  tx: ReadTx,
+  vault: Vault | undefined,
+  batch: Batch,
+  active: NonNullable<Batch["active"]>,
+  now: number,
+) {
   const items = active.items.flatMap<PushNotice>((item) => {
     if ("secretRequest" in item) {
       const card = tx.table("chat_secrets").get(item.secretRequest);
-      return card?.state === "open" && card.at + 86_400_000 > now ? [card.conversation ? { kind: "chat", conversation: card.conversation, secret: true } : { kind: "secret_inbox" }] : [];
+      return card?.state === "open" && card.at + 86_400_000 > now
+        ? [
+            card.conversation
+              ? { kind: "chat", conversation: card.conversation, secret: true }
+              : { kind: "secret_inbox" },
+          ]
+        : [];
     }
     if ("chat" in item) {
       const card = tx.table("chat_cards").get(item.chat);
-      return card?.state === "open" && card.at + 24 * 60 * 60_000 > now ? [{ kind: "chat", conversation: card.conversation }] : [];
+      return card?.state === "open" && card.at + 24 * 60 * 60_000 > now
+        ? [{ kind: "chat", conversation: card.conversation }]
+        : [];
     }
     if ("backup" in item) return [{ kind: "backup", text: item.backup }];
-    if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
+    if ("test" in item)
+      return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
     if ("failed" in item) {
       const run = tx.table("runs").get(item.failed);
-      return run?.state === "failed" ? [{ kind: "failed", run: item.failed, ...whyFailed(tx, vault, run) }] : [];
+      return run?.state === "failed"
+        ? [{ kind: "failed", run: item.failed, ...whyFailed(tx, vault, run) }]
+        : [];
     }
     if ("ended" in item) {
       const run = tx.table("runs").get(item.ended);
-      return run && runEnding(run) === item.ending ? [{ kind: "ending", ending: item.ending, run: item.ended, ...(item.ending === "failed" && whyFailed(tx, vault, run)) }] : [];
+      return run && runEnding(run) === item.ending
+        ? [
+            {
+              kind: "ending",
+              ending: item.ending,
+              run: item.ended,
+              ...(item.ending === "failed" && whyFailed(tx, vault, run)),
+            },
+          ]
+        : [];
     }
     const row = tx.table("asks").get(item.ask);
-    if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
+    if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user))
+      return [];
     const run = row.run && tx.table("runs").get(row.run);
     const tracked =
       run &&
       rules.shownInChat(row.kind) &&
-      [...tx.table("chat_cards").find({ run: run.id }), ...tx.table("chat_cards").find({ checking: run.startKey })].find((card) => {
+      [
+        ...tx.table("chat_cards").find({ run: run.id }),
+        ...tx.table("chat_cards").find({ checking: run.startKey }),
+      ].find((card) => {
         const chat = tx.table("conversations").get(card.conversation);
         return chat && !chat.deleted;
       });
@@ -280,7 +398,10 @@ export async function sendPush({ store, clock, push, vault }: Ports, id: string,
     return Promise.all(
       devices.map(async (device) => {
         try {
-          return { device, result: await push.send(device, content, { publicKey: key.publicKey, privateKey }, now) };
+          return {
+            device,
+            result: await push.send(device, content, { publicKey: key.publicKey, privateKey }, now),
+          };
         } catch {
           return { device, result: "retry" };
         }
@@ -292,7 +413,8 @@ export async function sendPush({ store, clock, push, vault }: Ports, id: string,
   const retry = results.filter(({ result }) => result === "retry").map(({ device }) => device.id);
   const after = rules.sent(active, retry, nextAt, clock.now());
   task.again(after.delay, (tx) => {
-    for (const { device, result } of results) if (result === "gone") tx.table("push_subscriptions").remove(device.id);
+    for (const { device, result } of results)
+      if (result === "gone") tx.table("push_subscriptions").remove(device.id);
     const table = tx.table("push_batches");
     const batch = table.get(id);
     if (!batch || batch.active?.tag !== active.tag) return;

@@ -34,7 +34,8 @@ const brokenP1: BrokenCase[] = [
   {
     target: "runs",
     law: "fail_fast stops a sibling when the failure is tolerated by continue_on_error",
-    before: 'if (entry?.group && !good(attempt) && !mayFail && (outcome === "failed" || outcome === "lost")) {',
+    before:
+      'if (entry?.group && !good(attempt) && !mayFail && (outcome === "failed" || outcome === "lost")) {',
     after: 'if (entry?.group && (outcome === "failed" || outcome === "lost")) {',
     test: "group",
     matches: "replays every group-model move across all setups",
@@ -62,12 +63,14 @@ const brokenP1: BrokenCase[] = [
     after:
       'const rootList = typeof roots === "string" ? [roots] : roots; const set = new Set([...rootList, ...rootList.flatMap((r) => { const g = entryOf(facts, r)?.group; return g ? membersOf(facts, g) : []; })]);',
     test: "group",
-    matches: "row 38: resume of a tolerated group member while its sibling runs and after followers run",
+    matches:
+      "row 38: resume of a tolerated group member while its sibling runs and after followers run",
   },
   {
     target: "runs",
     law: "resume_run only restarts the first blocked member of a group",
-    before: "return blockedSteps.filter((entry) => deps(facts, entry.step).every((dep) => !blockedIds.has(dep)));",
+    before:
+      "return blockedSteps.filter((entry) => deps(facts, entry.step).every((dep) => !blockedIds.has(dep)));",
     after: "return blockedSteps.slice(0, 1);",
     test: "group",
     matches: "replays every group-model move across all setups",
@@ -75,18 +78,23 @@ const brokenP1: BrokenCase[] = [
   {
     target: "runs",
     law: "group when skips only the first member instead of the whole group",
-    before: 'for (const member of pending) {\n      if (member.state !== "pending") continue;\n      member.when = { run: false, saw };\n      member.state = "skipped";\n    }',
-    after: 'const first = pending.find((m) => m.state === "pending"); if (first) { first.when = { run: false, saw }; first.state = "skipped"; }',
+    before:
+      'for (const member of pending) {\n      if (member.state !== "pending") continue;\n      member.when = { run: false, saw };\n      member.state = "skipped";\n    }',
+    after:
+      'const first = pending.find((m) => m.state === "pending"); if (first) { first.when = { run: false, saw }; first.state = "skipped"; }',
     test: "group",
     matches: "row 65: group when is decided once per epoch and skips all members together",
   },
   {
     target: "runs",
     law: "runsAgain omits followers of a group member",
-    before: "const runningAgain = (facts: RunFacts, steps: Attempt[], roots: string | string[]) =>\n  affected(facts, steps, roots)",
-    after: "const runningAgain = (facts: RunFacts, steps: Attempt[], roots: string | string[]) =>\n  affected(facts, steps, roots).slice(0, 1)",
+    before:
+      "const runningAgain = (facts: RunFacts, steps: Attempt[], roots: string | string[]) =>\n  affected(facts, steps, roots)",
+    after:
+      "const runningAgain = (facts: RunFacts, steps: Attempt[], roots: string | string[]) =>\n  affected(facts, steps, roots).slice(0, 1)",
     test: "group",
-    matches: "row 38: resume of a tolerated group member while its sibling runs and after followers run",
+    matches:
+      "row 38: resume of a tolerated group member while its sibling runs and after followers run",
   },
   {
     target: "queue",
@@ -107,7 +115,8 @@ const brokenP1: BrokenCase[] = [
   {
     target: "queue",
     law: "skip mode drops the arriving run even when idle",
-    before: 'if (mode === "skip") return busy ? { hold: false, replace: [], skip: true } : { hold: true, replace: [], skip: false };',
+    before:
+      'if (mode === "skip") return busy ? { hold: false, replace: [], skip: true } : { hold: true, replace: [], skip: false };',
     after: 'if (mode === "skip") return { hold: false, replace: [], skip: true };',
     test: "queue",
     matches: "replays every queue-model move across all modes",
@@ -115,7 +124,8 @@ const brokenP1: BrokenCase[] = [
   {
     target: "queue",
     law: "cancel_previous forgets to replace waiting runs",
-    before: "const replace = [...(holder !== undefined && holder !== arriving ? [holder] : []), ...waiting.filter((run) => run !== arriving)];",
+    before:
+      "const replace = [...(holder !== undefined && holder !== arriving ? [holder] : []), ...waiting.filter((run) => run !== arriving)];",
     after: "const replace = holder !== undefined && holder !== arriving ? [holder] : [];",
     test: "queue",
     matches: "replays every queue-model move across all modes",
@@ -128,20 +138,40 @@ test("each P1 broken copy is caught by group or queue replay", async () => {
     for (let start = 0; start < brokenP1.length; start += 4) {
       const results = await Promise.allSettled(
         brokenP1.slice(start, start + 4).map(async (broken, offset) => {
-          const file = await brokenCopy(broken.target, join(dir, `broken-p1-${start + offset}`), broken);
-          const env = broken.target === "runs" ? { RUNVO_BROKEN_RULES: file } : { RUNVO_BROKEN_QUEUE: file };
-          const child = Bun.spawn([process.execPath, "test", join(import.meta.dir, `${broken.test}.test.ts`), "--test-name-pattern", broken.matches], {
-            env,
-            stderr: "pipe",
-            stdout: "pipe",
-          });
-          const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+          const file = await brokenCopy(
+            broken.target,
+            join(dir, `broken-p1-${start + offset}`),
+            broken,
+          );
+          const env =
+            broken.target === "runs" ? { RUNVO_BROKEN_RULES: file } : { RUNVO_BROKEN_QUEUE: file };
+          const child = Bun.spawn(
+            [
+              process.execPath,
+              "test",
+              join(import.meta.dir, `${broken.test}.test.ts`),
+              "--test-name-pattern",
+              broken.matches,
+            ],
+            {
+              env,
+              stderr: "pipe",
+              stdout: "pipe",
+            },
+          );
+          const [out, err, code] = await Promise.all([
+            new Response(child.stdout).text(),
+            new Response(child.stderr).text(),
+            child.exited,
+          ]);
           equal(code, 1, `${broken.law}: ${out}${err}`);
           match(out + err, /1 fail/, broken.law);
           ok((out + err).includes(`(fail) ${broken.matches}`), `${broken.law}: ${out}${err}`);
         }),
       );
-      const failed = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+      const failed = results.flatMap((result) =>
+        result.status === "rejected" ? [result.reason] : [],
+      );
       if (failed.length) throw new AggregateError(failed, failed.map(String).join("\n"));
     }
   } finally {

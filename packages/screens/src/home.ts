@@ -6,7 +6,12 @@ import { scheduleAt, type TimerApi } from "./time";
 const EXAMPLE_NAME = "Hello";
 const ACTIVE_OR_DONE_STATES: readonly c.RunState[] = ["queued", "running", "waiting", "succeeded"];
 
-export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _device: Parameters<OpenScreen<null, HomeScreen>>[1], _input: null, timers?: TimerApi): HomeScreen => {
+export const openHome = (
+  client: Parameters<OpenScreen<null, HomeScreen>>[0],
+  _device: Parameters<OpenScreen<null, HomeScreen>>[1],
+  _input: null,
+  timers?: TimerApi,
+): HomeScreen => {
   let projectsView = client.watch("project.list", {});
   let statusView = client.watch("system.status", {});
   const succeededRunsView = client.watch("run.list", { state: "succeeded" });
@@ -14,7 +19,9 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
   let liveAsks: number | undefined;
   let problems: c.Problem[] = [];
   let runningExample = false;
-  let exampleInFlight: Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>> | undefined;
+  let exampleInFlight:
+    | Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>>
+    | undefined;
   let closed = false;
   let cancelStatusTimer = () => {};
   let cancelProjectsTimer = () => {};
@@ -28,17 +35,47 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
     settings: ReturnType<typeof settingsView.now>,
     paused: string | undefined,
   ): GettingStarted | undefined => {
-    if (projects.is !== "ready" || status.is !== "ready" || succeededRuns.is !== "ready" || settings.is !== "ready") return undefined;
+    if (
+      projects.is !== "ready" ||
+      status.is !== "ready" ||
+      succeededRuns.is !== "ready" ||
+      settings.is !== "ready"
+    )
+      return undefined;
     const recoveryDone = status.value.recoveryConfirmed;
     const projectDone = projects.value.length > 0;
     const exampleDone = succeededRuns.value.items.length > 0;
     const allDone = recoveryDone && projectDone && exampleDone;
     const hidden = settings.value.onboardingHidden === true;
-    const blocked: GettingStarted["blocked"] = status.value.standby ? "standby" : status.value.locked !== undefined ? "locked" : paused !== undefined ? "paused" : undefined;
+    const blocked: GettingStarted["blocked"] = status.value.standby
+      ? "standby"
+      : status.value.locked !== undefined
+        ? "locked"
+        : paused !== undefined
+          ? "paused"
+          : undefined;
     const raw: Omit<GettingStartedStep, "next">[] = [
-      { id: "recovery", title: "Save your recovery key", why: "It opens your secrets again if you restore a backup.", done: recoveryDone, button: recoveryDone ? "Manage key" : "Save recovery key" },
-      { id: "project", title: "Make your first project", why: "Projects group your pipelines and runs together.", done: projectDone, button: projectDone ? "Open project" : "Create project" },
-      { id: "example", title: "Run an example", why: "Try a small script step to see Runvo working end to end.", done: exampleDone, button: "Run example" },
+      {
+        id: "recovery",
+        title: "Save your recovery key",
+        why: "It opens your secrets again if you restore a backup.",
+        done: recoveryDone,
+        button: recoveryDone ? "Manage key" : "Save recovery key",
+      },
+      {
+        id: "project",
+        title: "Make your first project",
+        why: "Projects group your pipelines and runs together.",
+        done: projectDone,
+        button: projectDone ? "Open project" : "Create project",
+      },
+      {
+        id: "example",
+        title: "Run an example",
+        why: "Try a small script step to see Runvo working end to end.",
+        done: exampleDone,
+        button: "Run example",
+      },
     ];
     let assignedNext = false;
     const steps: GettingStartedStep[] = raw.map((step) => {
@@ -55,10 +92,14 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
     const succeededRuns = succeededRunsView.now();
     const settings = settingsView.now();
     const now = timers ? timers.now() : Date.now();
-    const openAsks = liveAsks ?? (projects.is === "ready" ? projects.value.reduce((sum, p) => sum + p.asks, 0) : 0);
-    const runningCount = projects.is === "ready" ? projects.value.reduce((sum, p) => sum + p.running, 0) : 0;
+    const openAsks =
+      liveAsks ??
+      (projects.is === "ready" ? projects.value.reduce((sum, p) => sum + p.asks, 0) : 0);
+    const runningCount =
+      projects.is === "ready" ? projects.value.reduce((sum, p) => sum + p.running, 0) : 0;
     const rawPause = status.is === "ready" ? status.value.paused : undefined;
-    const pauseInfo = rawPause && (rawPause.until === undefined || now < rawPause.until) ? rawPause : undefined;
+    const pauseInfo =
+      rawPause && (rawPause.until === undefined || now < rawPause.until) ? rawPause : undefined;
     const paused = pauseInfo ? (pauseInfo.note ?? "Paused") : undefined;
     const stopping = status.is === "ready" ? status.value.stopping : undefined;
     const locked = status.is === "ready" ? status.value.locked : undefined;
@@ -76,7 +117,8 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
       ...(standby !== undefined && { standby }),
       ...(gettingStarted !== undefined && { gettingStarted }),
       runningExample,
-      ...(status.is === "ready" && status.value.backupProblem && { backupProblem: status.value.backupProblem }),
+      ...(status.is === "ready" &&
+        status.value.backupProblem && { backupProblem: status.value.backupProblem }),
       statusProblems: status.is === "ready" ? status.value.problems : [],
       connection: client.live.state.now(),
       problems,
@@ -109,7 +151,12 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
 
     cancelProjectsTimer();
     const projects = projectsView.now();
-    const projectUntils = projects.is === "ready" ? projects.value.flatMap((p) => (p.pause?.until !== undefined && p.pause.until > now ? [p.pause.until] : [])) : [];
+    const projectUntils =
+      projects.is === "ready"
+        ? projects.value.flatMap((p) =>
+            p.pause?.until !== undefined && p.pause.until > now ? [p.pause.until] : [],
+          )
+        : [];
     const nextProjectUntil = projectUntils.length > 0 ? Math.min(...projectUntils) : undefined;
     if (nextProjectUntil !== undefined && timers) {
       cancelProjectsTimer = scheduleAt(
@@ -148,12 +195,16 @@ export const openHome = (client: Parameters<OpenScreen<null, HomeScreen>>[0], _d
   });
   armTimers();
 
-  const doRunExample = async (): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>> => {
+  const doRunExample = async (): Promise<
+    c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>
+  > => {
     const current = readState();
     if (current.standby) return c.refuse("paused", "This copy is waiting to go live.");
     if (current.locked !== undefined) return c.refuse("locked", current.locked);
-    if (current.paused !== undefined) return c.refuse("paused", "Runvo is paused. Go on first to run the example.");
-    if (current.projects.is !== "ready" || current.projects.value.length === 0) return c.refuse("invalid", "Make a project first.");
+    if (current.paused !== undefined)
+      return c.refuse("paused", "Runvo is paused. Go on first to run the example.");
+    if (current.projects.is !== "ready" || current.projects.value.length === 0)
+      return c.refuse("invalid", "Make a project first.");
     const project = current.projects.value[0];
     if (!project) return c.refuse("invalid", "Make a project first.");
 

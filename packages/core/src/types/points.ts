@@ -1,4 +1,5 @@
-// Named places in the code where a crash test can kill the program (plan/TESTS.md). Outside such a test this does nothing.
+// Named places in the code where a crash test can kill the program (plan/TESTS.md). Outside such a
+// test this does nothing.
 export type Point =
   | "server.event_saved"
   | "server.quota_switch_saved"
@@ -58,9 +59,11 @@ export type Point =
   | "update.runner_before"
   | "update.runner_inside"
   | "update.runner_after";
+
 let hook: ((point: Point) => void) | undefined;
 /** Called by the code at each place. */
 export const reached = (point: Point): void => hook?.(point);
+
 /** Called once at the start of a program, only in a crash test. */
 export const onPoint = (work: (point: Point) => void): void => {
   hook = work;

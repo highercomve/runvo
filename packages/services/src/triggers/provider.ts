@@ -5,7 +5,13 @@ export async function repositoryReceipt(kind: EventProvider, id: string, deliver
 }
 
 export async function minimize(event: WebhookEvent) {
-  return { ...event, deliveryId: await fingerprint(event.deliveryId), texts: await Promise.all(event.texts.map(async (item) => ({ ...item, value: await fingerprint(item.value) }))) };
+  return {
+    ...event,
+    deliveryId: await fingerprint(event.deliveryId),
+    texts: await Promise.all(
+      event.texts.map(async (item) => ({ ...item, value: await fingerprint(item.value) })),
+    ),
+  };
 }
 
 export function numericId(value: unknown): value is number {
@@ -13,7 +19,9 @@ export function numericId(value: unknown): value is number {
 }
 
 export function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value))
+    : {};
 }
 
 export async function fingerprint(value: string): Promise<string> {

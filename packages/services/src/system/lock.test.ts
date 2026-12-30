@@ -1,10 +1,24 @@
 import { expect, test } from "bun:test";
-import type { AttemptId, Caller, ExecutionId, PipelineId, ProjectId, RequestId, RunId, StepName, UserId } from "@runvo/core";
+import type {
+  AttemptId,
+  Caller,
+  ExecutionId,
+  PipelineId,
+  ProjectId,
+  RequestId,
+  RunId,
+  StepName,
+  UserId,
+} from "@runvo/core";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "..";
 import { makeWork } from "../runs/work";
 
-const who: Caller = { actor: { user: "01890000-0000-7000-8000-000000000009" as UserId }, entry: "app" };
+const who: Caller = {
+  actor: { user: "01890000-0000-7000-8000-000000000009" as UserId },
+  entry: "app",
+};
+
 const request = "r-lock" as RequestId;
 const RUN = "01890000-0000-7000-8000-000000000050" as RunId;
 const PROJECT = "01890000-0000-7000-8000-000000000051" as ProjectId;
@@ -13,7 +27,13 @@ const ATTEMPT = "01890000-0000-7000-8000-000000000053" as AttemptId;
 const EXEC = "01890000-0000-7000-8000-000000000054" as ExecutionId;
 
 function setup() {
-  const ports = { store: fakeStore(), logs: fakeLogs(), files: fakeFiles(), backend: fakeBackend(), clock: fakeClock() };
+  const ports = {
+    store: fakeStore(),
+    logs: fakeLogs(),
+    files: fakeFiles(),
+    backend: fakeBackend(),
+    clock: fakeClock(),
+  };
   const services = makeServices(ports);
   const work = makeWork(ports, () => services);
   return { ...ports, services, work };
@@ -68,13 +88,38 @@ test("row 19: runner refuses launch with old_epoch -> app locks and does not sta
         id: RUN,
         compiled: {
           pipeline: { version: 1, name: "test", steps: [] },
-          steps: [{ step: { type: "script", id: "build" as StepName, run: "echo hi", image: "alpine", retry: 0, continue_on_error: false, replay_safe: false }, after: [] }],
+          steps: [
+            {
+              step: {
+                type: "script",
+                id: "build" as StepName,
+                run: "echo hi",
+                image: "alpine",
+                retry: 0,
+                continue_on_error: false,
+                replay_safe: false,
+              },
+              after: [],
+            },
+          ],
         },
         inputs: {},
         state: "running",
         wantStop: false,
         basis: 1,
-        attempts: [{ id: ATTEMPT, step: "build" as StepName, epoch: 1, tries: 0, state: "starting", quiet: false, held: false, launchVersion: 1, mayHaveRun: true }],
+        attempts: [
+          {
+            id: ATTEMPT,
+            step: "build" as StepName,
+            epoch: 1,
+            tries: 0,
+            state: "starting",
+            quiet: false,
+            held: false,
+            launchVersion: 1,
+            mayHaveRun: true,
+          },
+        ],
       },
     });
     tx.table("pipeline_versions").add({
@@ -84,7 +129,20 @@ test("row 19: runner refuses launch with old_epoch -> app locks and does not sta
       yaml: "",
       compiled: {
         pipeline: { version: 1, name: "test", steps: [] },
-        steps: [{ step: { type: "script", id: "build" as StepName, run: "echo hi", image: "alpine", retry: 0, continue_on_error: false, replay_safe: false }, after: [] }],
+        steps: [
+          {
+            step: {
+              type: "script",
+              id: "build" as StepName,
+              run: "echo hi",
+              image: "alpine",
+              retry: 0,
+              continue_on_error: false,
+              replay_safe: false,
+            },
+            after: [],
+          },
+        ],
       },
       images: { alpine: { digest: `alpine@sha256:${"a".repeat(64)}` } },
       by: who.actor,
@@ -102,7 +160,11 @@ test("row 19: runner refuses launch with old_epoch -> app locks and does not sta
       cleaned: false,
       begin: clock.now(),
     });
-    tx.jobs.add({ key: `launch:${ATTEMPT}:1`, run: RUN, job: { do: "launch", attempt: ATTEMPT, launchVersion: 1 } });
+    tx.jobs.add({
+      key: `launch:${ATTEMPT}:1`,
+      run: RUN,
+      job: { do: "launch", attempt: ATTEMPT, launchVersion: 1 },
+    });
   });
 
   // Simulate runner knowing a newer epoch (older app.db restored).
@@ -112,7 +174,9 @@ test("row 19: runner refuses launch with old_epoch -> app locks and does not sta
   await Bun.sleep(50);
   await loop.stop();
 
-  expect(services.system.locked()).toBe("The runner knows a newer round of a step than the database.");
+  expect(services.system.locked()).toBe(
+    "The runner knows a newer round of a step than the database.",
+  );
   expect((await services.system["system.status"](who, {}, request)).ok).toBe(true);
 });
 
@@ -137,13 +201,37 @@ test("row 56: vanished container with unread log records gap and still finishes 
         id: RUN,
         compiled: {
           pipeline: { version: 1, name: "test", steps: [] },
-          steps: [{ step: { type: "script", id: "build" as StepName, run: "echo hi", image: "alpine", retry: 0, continue_on_error: false, replay_safe: false }, after: [] }],
+          steps: [
+            {
+              step: {
+                type: "script",
+                id: "build" as StepName,
+                run: "echo hi",
+                image: "alpine",
+                retry: 0,
+                continue_on_error: false,
+                replay_safe: false,
+              },
+              after: [],
+            },
+          ],
         },
         inputs: {},
         state: "running",
         wantStop: false,
         basis: 1,
-        attempts: [{ id: ATTEMPT, step: "build" as StepName, epoch: 1, tries: 0, state: "running", quiet: false, held: false, mayHaveRun: true }],
+        attempts: [
+          {
+            id: ATTEMPT,
+            step: "build" as StepName,
+            epoch: 1,
+            tries: 0,
+            state: "running",
+            quiet: false,
+            held: false,
+            mayHaveRun: true,
+          },
+        ],
       },
     });
     tx.table("executions").add({

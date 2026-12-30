@@ -1,5 +1,18 @@
 import type { RunDrawing, RunLine, RunView, StepLine, StepView } from "@runvo/api";
-import { type Actor, type Attempt, type Caller, type Compiled, fixAnswer, id, isCommitSha, pipelineText, repairPlan, resolveTools, runRules, type Step } from "@runvo/core";
+import {
+  type Actor,
+  type Attempt,
+  type Caller,
+  type Compiled,
+  fixAnswer,
+  id,
+  isCommitSha,
+  pipelineText,
+  repairPlan,
+  resolveTools,
+  runRules,
+  type Step,
+} from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
 import { maskRunText } from "../connections";
@@ -20,16 +33,31 @@ const IN_LIST = 200;
 
 type Run = Row<"runs">;
 
-export function runLineFor(who: Caller, tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>): RunLine {
+export function runLineFor(
+  who: Caller,
+  tx: ReadTx,
+  run: Run,
+  vault: Vault | undefined,
+  knownHolders?: Map<string, { id: Run["id"]; name: string }>,
+): RunLine {
   const line = runLine(tx, run, vault, knownHolders, undefined, who);
-  if (run.trust === "trusted" || (who.entry !== "main_agent" && (canReadOutside(who) || (run.trust === "run_as_trusted" && who.key?.may !== "use_everything")))) return line;
+  if (
+    run.trust === "trusted" ||
+    (who.entry !== "main_agent" &&
+      (canReadOutside(who) ||
+        (run.trust === "run_as_trusted" && who.key?.may !== "use_everything")))
+  )
+    return line;
   const { title: _title, waitingFor: _waiting, ...state } = line;
   return { ...state, progress: line.progress.map(({ name, state }) => ({ name, state })) };
 }
 
 const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIST) ?? "";
 
-/** What the pipeline calls its runs, as soon as everything in it is known. Until then the first text that was given: a commit id says nothing to a person. */
+/**
+ * What the pipeline calls its runs, as soon as everything in it is known. Until then the first text
+ * that was given: a commit id says nothing to a person.
+ */
 export function titleOf(facts: Run["facts"], mask: (text: string) => string): string | undefined {
   const { compiled, inputs } = facts;
   const { title } = compiled.pipeline;
@@ -42,28 +70,45 @@ export function titleOf(facts: Run["facts"], mask: (text: string) => string): st
     );
   for (const name of ["title", ...Object.keys(compiled.pipeline.inputs ?? {})]) {
     const text = inputs[name];
-    if (typeof text === "string" && text.trim() && !isCommitSha(text.trim().toLowerCase())) return oneLine(mask(text));
+    if (typeof text === "string" && text.trim() && !isCommitSha(text.trim().toLowerCase()))
+      return oneLine(mask(text));
   }
   return undefined;
 }
 
 /** What this person or program sees a run called. */
-export function runNameFor(who: Caller, tx: ReadTx, { id, facts, trust }: Run, vault: Vault | undefined): string {
+export function runNameFor(
+  who: Caller,
+  tx: ReadTx,
+  { id, facts, trust }: Run,
+  vault: Vault | undefined,
+): string {
   const title =
-    (trust === "untrusted" || (trust === "run_as_trusted" && who.key?.may === "use_everything")) && !canReadOutside(who) ? undefined : titleOf(facts, (text) => maskRunText(tx, vault, id)(text));
+    (trust === "untrusted" || (trust === "run_as_trusted" && who.key?.may === "use_everything")) &&
+    !canReadOutside(who)
+      ? undefined
+      : titleOf(facts, (text) => maskRunText(tx, vault, id)(text));
   return title ?? facts.compiled.pipeline.name;
 }
 
-const wordsOf = (attempt: Attempt | undefined) => (attempt?.state === "failed" ? attempt.words : undefined);
+const wordsOf = (attempt: Attempt | undefined) =>
+  attempt?.state === "failed" ? attempt.words : undefined;
 
 /** Every id is a UUIDv7, which begins with the time it was made. */
 const madeAt = (id: string) => Number.parseInt(id.replace("-", "").slice(0, 12), 16);
 
-function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[], executions: Row<"executions">[], asks: Row<"asks">[]): StepLine {
+function stepLine(
+  { step, group }: Compiled["steps"][number],
+  attempts: Attempt[],
+  executions: Row<"executions">[],
+  asks: Row<"asks">[],
+): StepLine {
   const attempt = attempts.findLast((entry) => entry.step === step.id);
   const reason = attempt && (attempt.reason ?? pauseOf(attempt, undefined));
   const words = wordsOf(attempt);
-  const own = executions.filter((entry) => entry.attempt === attempt?.id).sort((a, b) => a.begin - b.begin);
+  const own = executions
+    .filter((entry) => entry.attempt === attempt?.id)
+    .sort((a, b) => a.begin - b.begin);
   const end = own.at(-1)?.end;
   const ask = asks.find((entry) => entry.attempt === attempt?.id);
   return {
@@ -74,21 +119,40 @@ function stepLine({ step, group }: Compiled["steps"][number], attempts: Attempt[
     ...(reason && { reason: oneLine(reason) }),
     ...(words && { words }),
     ...(attempt?.state === "running" &&
-      attempt.agent && { attempt: attempt.id, ...(attempt.agent.lastActivity && { doing: { title: oneLine(attempt.agent.lastActivity), ...attempt.agent.lastTold } }) }),
+      attempt.agent && {
+        attempt: attempt.id,
+        ...(attempt.agent.lastActivity && {
+          doing: { title: oneLine(attempt.agent.lastActivity), ...attempt.agent.lastTold },
+        }),
+      }),
     ...(own[0] && { begin: own[0].begin }),
     ...(end !== undefined && { end }),
     ...(ask && { ask: { id: ask.id, text: oneLine(ask.text), since: madeAt(ask.id) } }),
   };
 }
 
-const stateOf = (attempt: Attempt | undefined): StepView["state"] => (!attempt || attempt.state === "pending" ? "waiting" : attempt.state);
+const stateOf = (attempt: Attempt | undefined): StepView["state"] =>
+  !attempt || attempt.state === "pending" ? "waiting" : attempt.state;
 
-export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHolders?: Map<string, { id: Run["id"]; name: string }>, mask?: (text: string) => string, who?: Caller): RunLine {
+export function runLine(
+  tx: ReadTx,
+  run: Run,
+  vault: Vault | undefined,
+  knownHolders?: Map<string, { id: Run["id"]; name: string }>,
+  mask?: (text: string) => string,
+  who?: Caller,
+): RunLine {
   const { id, project, pipeline, facts, state, by, begin, end, trust } = run;
   const executions = unfinished(state) ? tx.table("executions").find({ run: id }) : [];
   const asks = unfinished(state) ? tx.table("asks").find({ run: id, state: "open" }) : [];
   const startedBy = formatStartedBy(tx, by, begin);
-  const waitingFor = waitingForOf(tx, run, vault, knownHolders, who?.key?.may === "use_everything" || who?.entry === "main_agent");
+  const waitingFor = waitingForOf(
+    tx,
+    run,
+    vault,
+    knownHolders,
+    who?.key?.may === "use_everything" || who?.entry === "main_agent",
+  );
   const title = titleOf(facts, (text) => (mask ?? maskRunText(tx, vault, id))(text));
   return {
     id,
@@ -106,19 +170,35 @@ export function runLine(tx: ReadTx, run: Run, vault: Vault | undefined, knownHol
   };
 }
 
-function progressOf({ compiled, attempts }: Run["facts"], executions: Row<"executions">[], asks: Row<"asks">[]) {
+function progressOf(
+  { compiled, attempts }: Run["facts"],
+  executions: Row<"executions">[],
+  asks: Row<"asks">[],
+) {
   const latest = new Map<string, string>();
   const states = new Map(attempts.map(({ step, state }) => [step, state]));
   for (const { step, recheck } of compiled.steps) {
     const state = states.get(step.id);
-    if (recheck && state && state !== "skipped" && state !== "pending") latest.set(recheck.original, step.id);
+    if (recheck && state && state !== "skipped" && state !== "pending")
+      latest.set(recheck.original, step.id);
   }
   return compiled.steps.flatMap((entry) => {
     const { step, recheck, repair, fixResult } = entry;
     const state = states.get(step.id);
     const newer = latest.get(recheck?.original ?? step.id);
-    if ((newer && newer !== step.id) || (recheck && !newer) || (repair && state === "skipped") || (fixResult && state === "skipped")) return [];
-    return [{ ...stepLine(entry, attempts, executions, asks), ...(fixResult && { fixResult: true as const }) }];
+    if (
+      (newer && newer !== step.id) ||
+      (recheck && !newer) ||
+      (repair && state === "skipped") ||
+      (fixResult && state === "skipped")
+    )
+      return [];
+    return [
+      {
+        ...stepLine(entry, attempts, executions, asks),
+        ...(fixResult && { fixResult: true as const }),
+      },
+    ];
   });
 }
 
@@ -128,23 +208,46 @@ function decidedBy(by: Actor | undefined, users: Row<"users">[]): string | undef
 }
 
 /** What only an agent step has. */
-function agentView(step: Compiled["steps"][number]["step"], { agent, state }: Attempt, calls: number, moreWork: number, mask: (text: string) => string): Partial<StepView> {
+function agentView(
+  step: Compiled["steps"][number]["step"],
+  { agent, state }: Attempt,
+  calls: number,
+  moreWork: number,
+  mask: (text: string) => string,
+): Partial<StepView> {
   if (step.type !== "agent" || !agent) return {};
   const waitsFor = agent.waits.flatMap(({ for: kind, ask, until, decision }) =>
-    decision || (kind === "quota" && !ask) ? [] : [{ kind: kind === "quota" ? ("work_limit" as const) : kind, ...(ask && { ask }), until }],
+    decision || (kind === "quota" && !ask)
+      ? []
+      : [{ kind: kind === "quota" ? ("work_limit" as const) : kind, ...(ask && { ask }), until }],
   );
-  const quotaDeadlines = state === "waiting_input" ? agent.waits.flatMap((wait) => (wait.for === "quota" && !wait.ask ? [wait.until] : [])) : [];
+  const quotaDeadlines =
+    state === "waiting_input"
+      ? agent.waits.flatMap((wait) => (wait.for === "quota" && !wait.ask ? [wait.until] : []))
+      : [];
   const reset = quotaDeadlines.length ? Math.max(...quotaDeadlines) : undefined;
-  const quotaUntil = reset === undefined || waitsFor.length ? reset : Math.max(reset, agent.tryAt ?? reset);
+  const quotaUntil =
+    reset === undefined || waitsFor.length ? reset : Math.max(reset, agent.tryAt ?? reset);
   const deadline = agent.quota?.deadline;
-  const quotaExpiresAt = reset !== undefined && deadline !== undefined && deadline <= reset ? deadline : undefined;
-  const answers = agent.messages.filter((message) => message.state === "in_doubt").map(() => ({ kind: "answer" as const }));
-  const inDoubt = [...answers, ...agent.inDoubt.map(({ kind, text }) => ({ kind: kind === "turn" ? ("call" as const) : kind, text: mask(text) }))];
+  const quotaExpiresAt =
+    reset !== undefined && deadline !== undefined && deadline <= reset ? deadline : undefined;
+  const answers = agent.messages
+    .filter((message) => message.state === "in_doubt")
+    .map(() => ({ kind: "answer" as const }));
+  const inDoubt = [
+    ...answers,
+    ...agent.inDoubt.map(({ kind, text }) => ({
+      kind: kind === "turn" ? ("call" as const) : kind,
+      text: mask(text),
+    })),
+  ];
   return {
     ...(agent.model && { model: agent.model }),
     calls,
     callLimit: callLimitOf(step) * (1 + moreWork),
-    ...(quotaExpiresAt !== undefined ? { quotaExpiresAt } : quotaUntil !== undefined && { quotaUntil }),
+    ...(quotaExpiresAt !== undefined
+      ? { quotaExpiresAt }
+      : quotaUntil !== undefined && { quotaUntil }),
     ...(waitsFor.length && { waitsFor }),
     ...(inDoubt.length && { inDoubt }),
   };
@@ -155,21 +258,29 @@ function pauseOf({ state, agent }: Attempt, notStarted: string | undefined): str
   if (state !== "waiting_input" || !agent) return undefined;
   const quota = agent.waits.find((wait) => wait.for === "quota");
   if (quota) return quota.ask ? quota.text : `The usage limit is reached. ${quota.text}`.trim();
-  return agent.tryAt === undefined ? undefined : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
+  return agent.tryAt === undefined
+    ? undefined
+    : `${notStarted ?? "The agent couldn't go on."} Runvo tries again by itself.`;
 }
 
 function skipReason(entry: Compiled["steps"][number], { compiled, attempts }: Run["facts"]) {
   const round = entry.repair ?? entry.recheck;
   if (round) {
     const lastAnswer = compiled.steps
-      .flatMap(({ step, repair }) => (repair?.of === round.of && repair.round <= round.round ? [fixAnswer(attempts.findLast((attempt) => attempt.step === step.id)?.output)] : []))
+      .flatMap(({ step, repair }) =>
+        repair?.of === round.of && repair.round <= round.round
+          ? [fixAnswer(attempts.findLast((attempt) => attempt.step === step.id)?.output)]
+          : [],
+      )
       .findLast((answer) => answer !== undefined);
     if (lastAnswer?.fixed === false) return "The agent made no fix.";
   }
   if (entry.repair) return "No fix needed";
   if (entry.fixResult) return "No required check failed.";
   if (!round) return undefined;
-  const fixer = compiled.steps.find(({ repair }) => repair?.of === round.of && repair.round === round.round)?.step;
+  const fixer = compiled.steps.find(
+    ({ repair }) => repair?.of === round.of && repair.round === round.round,
+  )?.step;
   const attempt = fixer && attempts.findLast(({ step }) => step === fixer.id);
   if (attempt?.state === "skipped") return "No fix needed";
 }
@@ -190,15 +301,34 @@ function stepView(
   const ask = asks.find((item) => item.attempt === attempt?.id);
   const own = executions.filter((entry) => !entry.explanation && entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
-  const used = own.findLast((entry) => entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started");
+  const used = own.findLast(
+    (entry) =>
+      entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started",
+  );
   const configured =
-    !current?.tools && step.type !== "approval" && step.tools?.length ? resolveTools(step.tools, project, tx.table("tool_logins").find(), step.id, tx.table("tool_definitions").find()) : undefined;
-  const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(({ tool, name }) => ({ name: tool, ...(name && { login: name }) }));
+    !current?.tools && step.type !== "approval" && step.tools?.length
+      ? resolveTools(
+          step.tools,
+          project,
+          tx.table("tool_logins").find(),
+          step.id,
+          tx.table("tool_definitions").find(),
+        )
+      : undefined;
+  const tools = (current?.tools ?? (configured?.ok ? configured.value : [])).map(
+    ({ tool, name }) => ({ name: tool, ...(name && { login: name }) }),
+  );
   const state = stateOf(attempt);
   const fix = entry.repair ? fixAnswer(attempt?.output) : undefined;
-  const signIn = state === "starting" && asks.find((item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open");
+  const signIn =
+    state === "starting" &&
+    asks.find(
+      (item) => item.attempt === attempt?.id && item.kind === "sign_in" && item.state === "open",
+    );
   const plain = attempt && knownFailure(attempt, current);
-  const explain = attempt ? explanationView(tx, run, attempt, executions, agents, plain) : undefined;
+  const explain = attempt
+    ? explanationView(tx, run, attempt, executions, agents, plain)
+    : undefined;
   const choice = attempt?.modelPick?.choice;
   const cli = choice?.agent ?? (step.type === "agent" ? step.agent : undefined);
   const quotaChanges = facts.attempts.flatMap((next) => {
@@ -231,19 +361,34 @@ function stepView(
   const words = wordsOf(attempt);
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
-    (signIn && cli ? `Sign in to ${agents?.facts(cli).name ?? cli}. Then this step starts.` : undefined) ??
+    (signIn && cli
+      ? `Sign in to ${agents?.facts(cli).name ?? cli}. Then this step starts.`
+      : undefined) ??
     attempt?.reason ??
     (state === "skipped" ? skipReason(entry, facts) : undefined) ??
     (attempt && pauseOf(attempt, current?.notStarted)) ??
-    (state === "starting" || state === "waiting" ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted) : undefined);
+    (state === "starting" || state === "waiting"
+      ? (current?.waitReason ?? (current ?? own.at(-1))?.notStarted)
+      : undefined);
   return {
     name: step.id,
     ...(attempt && { attempt: attempt.id }),
     ...(quotaChanges.length > 0 && { quotaChanges }),
     ...(attempt?.modelPick && {
-      modelPick: { choice: choice && { agent: mask(choice.agent), model: mask(choice.model), effort: choice.effort && mask(choice.effort) }, reasons: attempt.modelPick.reasons.map(mask) },
+      modelPick: {
+        choice: choice && {
+          agent: mask(choice.agent),
+          model: mask(choice.model),
+          effort: choice.effort && mask(choice.effort),
+        },
+        reasons: attempt.modelPick.reasons.map(mask),
+      },
     }),
-    ...(attempt?.state === "waiting_input" && attempt.modelPick?.quota && { quotaUntil: attempt.modelPickAt, ...(attempt.modelPickAt === undefined && { quotaExpiresAt: attempt.modelPickDeadline }) }),
+    ...(attempt?.state === "waiting_input" &&
+      attempt.modelPick?.quota && {
+        quotaUntil: attempt.modelPickAt,
+        ...(attempt.modelPickAt === undefined && { quotaExpiresAt: attempt.modelPickDeadline }),
+      }),
     ...(explain && { explain }),
     ...(plain && { failureHelp: plain }),
     ...(fix && { fix: { ...fix, why: mask(fix.why).slice(0, SHOWN) } }),
@@ -251,13 +396,21 @@ function stepView(
     ...(tools.length && { tool: tools[0], tools }),
     ...(reason && { reason }),
     ...(words && { words }),
-    ...(current && { begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin }),
+    ...(current && {
+      begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin,
+    }),
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
     ...(current && { currentExecution: current.id }),
     ...((used?.memories?.entries.length || used?.fittingKnowledge?.length) && {
-      memories: [...new Set([...(used?.memories?.entries ?? []), ...(used?.fittingKnowledge ?? [])].map(({ title }) => title))],
+      memories: [
+        ...new Set(
+          [...(used?.memories?.entries ?? []), ...(used?.fittingKnowledge ?? [])].map(
+            ({ title }) => title,
+          ),
+        ),
+      ],
     }),
     ...(used?.skills?.entries.length && { skills: used.skills.entries.map(({ name }) => name) }),
     ...(attempt &&
@@ -265,16 +418,34 @@ function stepView(
         step,
         attempt,
         current?.activity?.calls ?? 0,
-        asks.filter((item) => item.attempt === attempt.id && item.kind === "work_limit" && !item.choices && item.state === "answered").length,
+        asks.filter(
+          (item) =>
+            item.attempt === attempt.id &&
+            item.kind === "work_limit" &&
+            !item.choices &&
+            item.state === "answered",
+        ).length,
         mask,
       )),
-    ...(attempt?.when && { when: { run: attempt.when.run, saw: Object.fromEntries(Object.entries(attempt.when.saw).map(([key, value]) => [key, summarizeSeen(value, mask)])) } }),
+    ...(attempt?.when && {
+      when: {
+        run: attempt.when.run,
+        saw: Object.fromEntries(
+          Object.entries(attempt.when.saw).map(([key, value]) => [key, summarizeSeen(value, mask)]),
+        ),
+      },
+    }),
     ...(attempt?.approval && {
       approval: {
         id: id<"ask">().parse(attempt.id),
         message: attempt.approval.message.slice(0, SHOWN),
-        shown: approvalResults(attempt.approval.shown).map(({ name, value }) => ({ name, value: value.slice(0, SHOWN) })),
-        ...([attempt.approval.message, ...attempt.approval.shown.map((item) => item.value)].some((text) => text.length > SHOWN) && { shortened: true }),
+        shown: approvalResults(attempt.approval.shown).map(({ name, value }) => ({
+          name,
+          value: value.slice(0, SHOWN),
+        })),
+        ...([attempt.approval.message, ...attempt.approval.shown.map((item) => item.value)].some(
+          (text) => text.length > SHOWN,
+        ) && { shortened: true }),
         facts: ask?.parts?.facts ?? [],
         ...(attempt.approval.until !== undefined && { until: attempt.approval.until }),
         ...(attempt.approval.answer && { answer: attempt.approval.answer }),
@@ -303,7 +474,14 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
     const stopped = members.find((member) => member.state === "stopped");
     let state: StepView["state"];
     let reason: string | undefined;
-    if (members.some((member) => member.state === "starting" || member.state === "running" || member.state === "collecting")) {
+    if (
+      members.some(
+        (member) =>
+          member.state === "starting" ||
+          member.state === "running" ||
+          member.state === "collecting",
+      )
+    ) {
       state = "running";
     } else if (members.length > 0 && members.every((member) => member.state === "skipped")) {
       state = "skipped";
@@ -316,7 +494,12 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
     } else if (stopped) {
       state = "stopped";
       reason = stopped.reason;
-    } else if (members.every((member) => member.state === "succeeded" || member.state === "skipped" || member.continuedAnyway)) {
+    } else if (
+      members.every(
+        (member) =>
+          member.state === "succeeded" || member.state === "skipped" || member.continuedAnyway,
+      )
+    ) {
       state = "succeeded";
     } else {
       state = "waiting";
@@ -329,7 +512,10 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
 function maskSeen(value: unknown, mask: (text: string) => string): unknown {
   if (typeof value === "string") return mask(value);
   if (Array.isArray(value)) return value.map((item) => maskSeen(item, mask));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskSeen(item, mask)]));
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, maskSeen(item, mask)]),
+    );
   if (typeof value === "number" || typeof value === "boolean") {
     const safe = mask(String(value));
     return safe === String(value) ? value : safe;
@@ -344,10 +530,22 @@ function summarizeSeen(value: unknown, mask: (text: string) => string): unknown 
 }
 
 function drawingOf(compiled: Compiled): RunDrawing {
-  const drawStep = (step: Step) => ({ id: step.id, type: step.type, ...(step.type !== "approval" && step.continue_on_error && { continue_on_error: true }) });
+  const drawStep = (step: Step) => ({
+    id: step.id,
+    type: step.type,
+    ...(step.type !== "approval" && step.continue_on_error && { continue_on_error: true }),
+  });
   return {
     pipeline: {
-      steps: compiled.pipeline.steps.map((item) => ("parallel" in item ? { id: item.id, parallel: item.parallel.map(drawStep), ...(item.fail_fast && { fail_fast: true }) } : drawStep(item))),
+      steps: compiled.pipeline.steps.map((item) =>
+        "parallel" in item
+          ? {
+              id: item.id,
+              parallel: item.parallel.map(drawStep),
+              ...(item.fail_fast && { fail_fast: true }),
+            }
+          : drawStep(item),
+      ),
     },
     steps: compiled.steps.map(({ step, group, repair, recheck, fixResult }) => ({
       step: drawStep(step),
@@ -368,7 +566,12 @@ function maskInputs(inputs: Run["facts"]["inputs"], mask: (text: string) => stri
   );
 }
 
-export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Ports, "agents" | "vault" | "clock">, who?: Caller): RunView {
+export function runView(
+  tx: ReadTx,
+  run: Run,
+  { agents, vault, clock }: Pick<Ports, "agents" | "vault" | "clock">,
+  who?: Caller,
+): RunView {
   if (who?.key?.may === "use_everything" && run.trust !== "trusted") {
     const { id, project, pipeline, state, begin, end, trust, version, facts } = run;
     return {
@@ -396,7 +599,10 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
   const users = tx.table("users").find();
   const mask = maskRunText(tx, vault, run.id);
   const safeInputs = maskInputs(inputs, mask);
-  const showRepair = run.trust === "trusted" && run.state !== "queued" && !executions.some((row) => row.explanation && !row.cleaned);
+  const showRepair =
+    run.trust === "trusted" &&
+    run.state !== "queued" &&
+    !executions.some((row) => row.explanation && !row.cleaned);
   const buttons = runRules.buttons(run.facts);
   const space = spaceToFree(tx, clock.now(), run.id);
   const steps = compiled.steps.map((entry) => {
@@ -405,7 +611,12 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
     const repair = repairPlan(run.facts, entry.step.id);
     if (!repair.ok) return view;
     const { runsAgain, warning, defaults } = repair.value;
-    buttons.push({ name: "fix_failure", step: entry.step.id, runsAgain, ...(warning && { warning }) });
+    buttons.push({
+      name: "fix_failure",
+      step: entry.step.id,
+      runsAgain,
+      ...(warning && { warning }),
+    });
     const choice = defaults ?? repairDefault(tx, agents);
     return choice ? { ...view, repairDefault: choice } : view;
   });
@@ -430,9 +641,18 @@ export function runView(tx: ReadTx, run: Run, { agents, vault, clock }: Pick<Por
     steps,
     ...(groups && { groups }),
     // A new run isn't a change of this one, so the rules don't know this button.
-    buttons: [...buttons, ...(unfinished(run.state) || run.facts.spaceReleasedAt !== undefined ? [] : [{ name: "restart_run" as const, runsAgain: [] }])],
+    buttons: [
+      ...buttons,
+      ...(unfinished(run.state) || run.facts.spaceReleasedAt !== undefined
+        ? []
+        : [{ name: "restart_run" as const, runsAgain: [] }]),
+    ],
     ...(space.ok && space.value.runs > 0 && { canFreeSpace: true }),
-    ...(run.spaceFreedAt !== undefined ? { spaceFreedAt: run.spaceFreedAt } : run.facts.spaceReleasedAt !== undefined && !run.spaceCleanupEnded ? { spaceCleanupPending: true } : {}),
+    ...(run.spaceFreedAt !== undefined
+      ? { spaceFreedAt: run.spaceFreedAt }
+      : run.facts.spaceReleasedAt !== undefined && !run.spaceCleanupEnded
+        ? { spaceCleanupPending: true }
+        : {}),
     basis: String(basis),
   };
 }

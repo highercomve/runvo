@@ -12,20 +12,42 @@ test("the same question is one, with its choices; it is in the spool before the 
   at.start();
   const server = await line(at.folder);
   const question = '{"question":"Which colour?","choices":["red","blue"]}';
-  await server.ask({ do: "message", text: `ask ${question}\nrun grep -c Which ../shim/spool.ndjson\nask ${question}\nask {"question":"Which animal?"}\nask {"question":""}` });
+  await server.ask({
+    do: "message",
+    text: `ask ${question}\nrun grep -c Which ../shim/spool.ndjson\nask ${question}\nask {"question":"Which animal?"}\nask {"question":""}`,
+  });
   await until("the turn ends", () => at.count("turn_ended") === 1);
-  expect(at.events().flatMap((one) => (one.is === "asks" ? [[one.kind, one.text, one.choices]] : []))).toEqual([
+  expect(
+    at.events().flatMap((one) => (one.is === "asks" ? [[one.kind, one.text, one.choices]] : [])),
+  ).toEqual([
     ["question", "Which colour?", ["red", "blue"]],
     ["question", "Which animal?", undefined],
   ]);
-  const results = at.events().flatMap((one) => (one.is === "activity" && one.activity.kind === "question" && one.activity.status !== "running" ? [JSON.stringify(one.activity.result)] : []));
-  expect(results.map((text) => text.includes("The answer will come as the next message."))).toEqual([true, true, true, false]);
+  const results = at
+    .events()
+    .flatMap((one) =>
+      one.is === "activity" && one.activity.kind === "question" && one.activity.status !== "running"
+        ? [JSON.stringify(one.activity.result)]
+        : [],
+    );
+  expect(results.map((text) => text.includes("The answer will come as the next message."))).toEqual(
+    [true, true, true, false],
+  );
   expect(at.last("turn_ended")?.calls.total).toBe(1);
   // In another turn it is a new question.
   await server.ask({ do: "message", text: `ask ${question}` });
   await until("the second turn ends", () => at.count("turn_ended") === 2);
   expect(at.count("asks")).toBe(3);
-  expect(at.events().some((one) => one.is === "activity" && one.activity.kind === "question" && one.activity.title === "Which animal?")).toBe(true);
+  expect(
+    at
+      .events()
+      .some(
+        (one) =>
+          one.is === "activity" &&
+          one.activity.kind === "question" &&
+          one.activity.title === "Which animal?",
+      ),
+  ).toBe(true);
 });
 
 test("at most 20 questions are open and 200 are asked in all; outside of a turn there are none", async () => {
@@ -54,7 +76,12 @@ test("at most 20 questions are open and 200 are asked in all; outside of a turn 
   // It can do nothing else there.
   await server.ask({ do: "message", text: "until never" });
   const before = at.events().length;
-  for (const odd of [`{"token":"${token}","after":0}\n`, '{"id":"x","do":"finish","turn":12}\n', "nothing\n", `{"question":"${"x".repeat(9000)}"}\n`])
+  for (const odd of [
+    `{"token":"${token}","after":0}\n`,
+    '{"id":"x","do":"finish","turn":12}\n',
+    "nothing\n",
+    `{"question":"${"x".repeat(9000)}"}\n`,
+  ])
     expect(await agent(odd)).not.toContain('"sent":true');
   expect(await agent("x".repeat(200_000))).toBe("");
   expect(
@@ -69,13 +96,25 @@ test("work limit: running calls end, the agent is paused, also without a server,
   const at = lab({ callLimit: 3 });
   at.start();
   const server = await line(at.folder);
-  await server.ask({ do: "message", text: "start sleep 0.5; echo a >> did\nstart sleep 0.3; echo b >> did\nstart sleep 0.4; echo c >> did\nwait\nsleep 5000\nrun echo d >> did\nsay All" });
+  await server.ask({
+    do: "message",
+    text: "start sleep 0.5; echo a >> did\nstart sleep 0.3; echo b >> did\nstart sleep 0.4; echo c >> did\nwait\nsleep 5000\nrun echo d >> did\nsay All",
+  });
   server.close();
   await until("it is paused", () => at.count("turn_ended") === 1);
-  expect(at.last("turn_ended")).toMatchObject({ how: "work_limit", calls: { total: 3, open: [], failed: [] } });
+  expect(at.last("turn_ended")).toMatchObject({
+    how: "work_limit",
+    calls: { total: 3, open: [], failed: [] },
+  });
   expect(readFileSync(at.file("did"), "utf8").split("\n").sort().join("")).toBe("abc");
   const back = await line(at.folder, at.events().length);
-  expect(await back.ask({ do: "message", text: "run echo e >> did\nrun echo f >> did\nsay On", moreCalls: 3 })).toEqual(done);
+  expect(
+    await back.ask({
+      do: "message",
+      text: "run echo e >> did\nrun echo f >> did\nsay On",
+      moreCalls: 3,
+    }),
+  ).toEqual(done);
   await until("the next turn ends", () => at.count("turn_ended") === 2);
   expect(at.last("turn_ended")).toMatchObject({ how: "normal", text: "On" });
 });
@@ -84,7 +123,10 @@ test("work limit: an agent that starts more and more is cut off, and its command
   const at = lab({ callLimit: 2 });
   at.start();
   const server = await line(at.folder);
-  await server.ask({ do: "message", text: `${Array.from({ length: 40 }, (_, i) => `start sleep 3; touch did-${i}\nsleep 50`).join("\n")}\nwait\nsay All` });
+  await server.ask({
+    do: "message",
+    text: `${Array.from({ length: 40 }, (_, i) => `start sleep 3; touch did-${i}\nsleep 50`).join("\n")}\nwait\nsay All`,
+  });
   await until("it is cut off", () => at.count("turn_ended") === 1);
   const end = at.last("turn_ended");
   expect(end?.how).toBe("work_limit");
@@ -102,7 +144,10 @@ test("work limit: one more call and a while later it is cut off too", async () =
   await server.ask({ do: "message", text: "start sleep 30\nstart sleep 31\nwait" });
   await until("it is cut off", () => at.count("turn_ended") === 1);
   expect(Date.now() - from).toBeGreaterThan(600);
-  expect(at.last("turn_ended")).toMatchObject({ how: "work_limit", calls: { open: ["sleep 30", "sleep 31"] } });
+  expect(at.last("turn_ended")).toMatchObject({
+    how: "work_limit",
+    calls: { open: ["sleep 30", "sleep 31"] },
+  });
 });
 
 test("a CLI that doesn't pause is ended, and the program with it", async () => {
@@ -110,7 +155,11 @@ test("a CLI that doesn't pause is ended, and the program with it", async () => {
   const shim = at.start();
   await (await line(at.folder)).ask({ do: "message", text: "deaf\nrun touch did\nsleep 20000" });
   expect(await shim.exited).toBe(1);
-  expect(at.last("turn_ended")).toMatchObject({ how: "work_limit", cutOff: true, calls: { total: 1, open: [] } });
+  expect(at.last("turn_ended")).toMatchObject({
+    how: "work_limit",
+    cutOff: true,
+    calls: { total: 1, open: [] },
+  });
   expect(at.agents()).toEqual([]);
 });
 
@@ -132,7 +181,10 @@ test("a spool that is full ends the program: `log_limit` is its last event, and 
   const limit = 20_000;
   const shim = at.start({ LAB_SPOOL: `${limit}` });
   const server = await line(at.folder);
-  await server.ask({ do: "message", text: `${"run head -c 300 /dev/zero | tr '\\0' x\n".repeat(40)}say Done` });
+  await server.ask({
+    do: "message",
+    text: `${"run head -c 300 /dev/zero | tr '\\0' x\n".repeat(40)}say Done`,
+  });
   expect(await shim.exited).toBe(1);
   expect(at.count("log_limit")).toBe(1);
   expect(at.events().at(-1)?.is).toBe("log_limit");
@@ -186,11 +238,14 @@ test("an answer to a permission counts once and only for that request", async ()
   expect(await server.ask({ do: "decide", ask: first.ask, allow: true }, "yes")).toEqual(done);
   await until("it asks again", () => at.count("asks") === 2);
   expect(await server.ask({ do: "decide", ask: first.ask, allow: true }, "yes")).toEqual(done);
-  expect(await server.ask({ do: "decide", ask: first.ask, allow: true }, "another yes")).toEqual(no("too_late"));
+  expect(await server.ask({ do: "decide", ask: first.ask, allow: true }, "another yes")).toEqual(
+    no("too_late"),
+  );
   await Bun.sleep(100);
   expect(readFileSync(at.file("did"), "utf8")).toBe("1\n");
   const second = at.last("asks");
-  if (second) expect(await server.ask({ do: "decide", ask: second.ask, allow: false })).toEqual(done);
+  if (second)
+    expect(await server.ask({ do: "decide", ask: second.ask, allow: false })).toEqual(done);
   await until("the turn ends", () => at.count("turn_ended") === 1);
   expect(readFileSync(at.file("did"), "utf8")).toBe("1\n");
   expect(at.count("settled")).toBe(2);
@@ -204,12 +259,17 @@ test("messages sent just before, at and after the end of a turn are answered exa
   for (let i = 0; i < 8; i++) {
     await server.ask({ do: "message", text: `sleep 100\nsay A${i}` });
     await Bun.sleep(i * 15);
-    for (let answer: ShimAnswer | undefined; !answer?.done; ) answer = await server.ask({ do: "message", text: `say B${i}` });
+    for (let answer: ShimAnswer | undefined; !answer?.done; )
+      answer = await server.ask({ do: "message", text: `say B${i}` });
     given += 2;
     await until("both turns end", () => at.count("turn_ended") === given);
   }
-  expect(at.events().flatMap((one) => (one.is === "turn_ended" ? [one.text] : []))).toEqual(Array.from({ length: 8 }, (_, i) => [`A${i}`, `B${i}`]).flat());
-  expect(at.kinds()).toEqual(Array.from({ length: 16 }, () => ["turn_began", "turn_ended"] as const).flat());
+  expect(at.events().flatMap((one) => (one.is === "turn_ended" ? [one.text] : []))).toEqual(
+    Array.from({ length: 8 }, (_, i) => [`A${i}`, `B${i}`]).flat(),
+  );
+  expect(at.kinds()).toEqual(
+    Array.from({ length: 16 }, () => ["turn_began", "turn_ended"] as const).flat(),
+  );
   expect(at.given("say B")).toBe(8);
 });
 
@@ -217,7 +277,12 @@ test("a CLI that never gets ready is ended, with an error that says so", async (
   const at = lab();
   const shim = at.start({ LAB_SILENT: "1" });
   expect(await shim.exited).toBe(1);
-  expect(at.events()).toMatchObject([{ is: "activity", activity: { kind: "error", status: "failed", title: "The agent didn't get ready in time." } }]);
+  expect(at.events()).toMatchObject([
+    {
+      is: "activity",
+      activity: { kind: "error", status: "failed", title: "The agent didn't get ready in time." },
+    },
+  ]);
   expect(at.agents()).toEqual([]);
 });
 
@@ -233,7 +298,10 @@ test("each turn's end says what was used so far, also after a restart of the pro
   await first.exited;
   at.start();
   await until("it is ready again", () => at.count("ready") === 2);
-  await (await line(at.folder, at.events().length)).ask({ do: "message", text: "run true\nsay Two" });
+  await (await line(at.folder, at.events().length)).ask({
+    do: "message",
+    text: "run true\nsay Two",
+  });
   await until("the second turn ends", () => at.count("turn_ended") === 2);
   expect(at.last("turn_ended")?.used.calls).toBe(2);
   expect(at.last("turn_ended")?.used.milliseconds).toBeGreaterThan(used?.milliseconds ?? 0);

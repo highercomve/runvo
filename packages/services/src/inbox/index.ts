@@ -1,4 +1,19 @@
-import { type Action, type AgentEvent, type AskId, accessRules, type Caller, canChangeModel, id, notificationRules, ok, type RequestId, type Result, type RunId, reached, refuse } from "@runvo/core";
+import {
+  type Action,
+  type AgentEvent,
+  type AskId,
+  accessRules,
+  type Caller,
+  canChangeModel,
+  id,
+  notificationRules,
+  ok,
+  type RequestId,
+  type Result,
+  type RunId,
+  reached,
+  refuse,
+} from "@runvo/core";
 import type { Row } from "@runvo/ports";
 import { openSecretCount } from "../chat/secrets";
 import type { Inbox, Make } from "../interfaces";
@@ -20,29 +35,60 @@ type Answer = Extract<AgentEvent, { ask: unknown }>;
 export const makeInbox: Make<Inbox> = (ports, all) => {
   const { store, clock, agents, vault } = ports;
   /** The first valid answer counts. It becomes a message for the agent in the same transaction. */
-  function answer(who: Caller, action: Action, ask: AskId, kinds: Kind[], request: RequestId, event: Exclude<Answer, { is: "decision_taken" }>, basis?: string): Result<null> {
+  function answer(
+    who: Caller,
+    action: Action,
+    ask: AskId,
+    kinds: Kind[],
+    request: RequestId,
+    event: Exclude<Answer, { is: "decision_taken" }>,
+    basis?: string,
+  ): Result<null> {
     if (who.entry === "telegram") reached("server.telegram_before_answer");
     let switched = false;
     const result = telegramChange(store, clock, who, request, action, ask, (tx) => {
       const row = tx.table("asks").get(ask);
       const owner = tx.table("users").find()[0]?.id;
-      if (!row || !kinds.includes(row.kind)) return refuse("not_found", "There is no such question.");
+      if (!row || !kinds.includes(row.kind))
+        return refuse("not_found", "There is no such question.");
       const project = row.run ? tx.table("runs").get(row.run)?.project : row.project;
-      if (!owner || accessRules.can(who, action, { owner, project }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
+      if (
+        !owner ||
+        accessRules.can(who, action, { owner, project }) !== "yes" ||
+        !("user" in who.actor) ||
+        !row.mayAnswer.includes(who.actor.user)
+      )
         return refuse("not_allowed", "You can't answer this.");
-      if (basis !== undefined && row.basis !== basis) return refuse("changed_meanwhile", "This question changed. Open it again.");
-      if (row.state === "answered") return refuse("changed_meanwhile", "This was already answered.");
-      if (row.state === "expired") return refuse("changed_meanwhile", "This expired before your answer.");
-      if (row.state !== "open" || !row.run || !row.attempt) return refuse("changed_meanwhile", "This is closed. The step no longer waits for it.");
+      if (basis !== undefined && row.basis !== basis)
+        return refuse("changed_meanwhile", "This question changed. Open it again.");
+      if (row.state === "answered")
+        return refuse("changed_meanwhile", "This was already answered.");
+      if (row.state === "expired")
+        return refuse("changed_meanwhile", "This expired before your answer.");
+      if (row.state !== "open" || !row.run || !row.attempt)
+        return refuse("changed_meanwhile", "This is closed. The step no longer waits for it.");
       let done: Result<null>;
       if (row.kind === "quota_switch" && event.is === "work") {
         const run = tx.table("runs").get(row.run);
         const attempt = run?.facts.attempts.find(({ id }) => id === row.attempt);
         const offer = attempt?.quotaReached?.offer;
-        if (!run || !attempt || !offer) return refuse("changed_meanwhile", "The quota wait has changed or ended.");
-        if (event.goOn && (all().system.locked() || all().system.standby())) return refuse("paused", "The app is paused.");
-        const { choices: _, nextReset: _reset, ...pick } = event.goOn ? pickAfterQuota(tx, run, attempt, agents, clock.now(), offer.choice) : { reasons: [] };
-        done = all().runs.apply(tx, row.run, { is: "quota_answer", attempt: attempt.id, ask, ...(event.goOn && { pick }) });
+        if (!run || !attempt || !offer)
+          return refuse("changed_meanwhile", "The quota wait has changed or ended.");
+        if (event.goOn && (all().system.locked() || all().system.standby()))
+          return refuse("paused", "The app is paused.");
+        const {
+          choices: _,
+          nextReset: _reset,
+          ...pick
+        } = event.goOn
+          ? pickAfterQuota(tx, run, attempt, agents, clock.now(), offer.choice)
+          : { reasons: [] };
+        done = all().runs.apply(tx, row.run, {
+          is: "quota_answer",
+          attempt: attempt.id,
+          ask,
+          ...(event.goOn && { pick }),
+        });
         if (done.ok && event.goOn) {
           queueAgain(tx, clock, run);
           switched = true;
@@ -51,7 +97,12 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       if (!done.ok) return done;
       const now = tx.table("asks").get(ask);
       if (now?.state !== "answered")
-        return refuse("changed_meanwhile", row.until !== undefined && clock.now() >= row.until ? "This expired before your answer." : "The step can't take this now. Look at the run.");
+        return refuse(
+          "changed_meanwhile",
+          row.until !== undefined && clock.now() >= row.until
+            ? "This expired before your answer."
+            : "The step can't take this now. Look at the run.",
+        );
       tx.table("asks").replace(now, { ...now, by: who.actor, at: clock.now() });
       return ok(null);
     });
@@ -81,7 +132,12 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       };
       tx.table("asks").add(row);
       askNotification(tx, clock, row, run);
-      tx.events.add({ at: clock.now(), about: { ...(request.run && { run: request.run }) }, is: "asks", data: null });
+      tx.events.add({
+        at: clock.now(),
+        about: { ...(request.run && { run: request.run }) },
+        is: "asks",
+        data: null,
+      });
       return askId;
     },
     close(tx, id, why) {
@@ -89,30 +145,63 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       if (!row || row.state !== "open") return;
       tx.table("asks").replace(row, { ...row, state: why });
       telegramClosed(tx, clock, id);
-      tx.events.add({ at: clock.now(), about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) }, is: "asks", data: null });
+      tx.events.add({
+        at: clock.now(),
+        about: { ...(row.run && { run: row.run }), ...(row.project && { project: row.project }) },
+        is: "asks",
+        data: null,
+      });
     },
     async "inbox.list"(who, { project, next, focus, group }) {
       return ok(
         store.read((tx) => {
           const owner = tx.table("users").find()[0]?.id;
-          if (!owner || accessRules.can(who, "inbox.list", { owner, project }) !== "yes") return { items: [] };
+          if (!owner || accessRules.can(who, "inbox.list", { owner, project }) !== "yes")
+            return { items: [] };
           if (who.entry === "main_agent") {
             const items = tx
               .table("asks")
-              .find({ state: "open", ...(project && { project }) }, { limit: PAGE + 1, ...(next && { next }) })
-              .filter((ask) => ask.mayAnswer.includes(owner) && notificationRules.waits(ask.state, ask.until, clock.now()))
-              .map(({ id, run, kind, step, until }) => ({ id, run, kind, step, until, title: "Owner decision", text: "The owner can decide in the Inbox.", basis: "" }));
-            return { items: items.slice(0, PAGE), ...(items.length > PAGE && { next: items[PAGE - 1]?.id }) };
+              .find(
+                { state: "open", ...(project && { project }) },
+                { limit: PAGE + 1, ...(next && { next }) },
+              )
+              .filter(
+                (ask) =>
+                  ask.mayAnswer.includes(owner) &&
+                  notificationRules.waits(ask.state, ask.until, clock.now()),
+              )
+              .map(({ id, run, kind, step, until }) => ({
+                id,
+                run,
+                kind,
+                step,
+                until,
+                title: "Owner decision",
+                text: "The owner can decide in the Inbox.",
+                basis: "",
+              }));
+            return {
+              items: items.slice(0, PAGE),
+              ...(items.length > PAGE && { next: items[PAGE - 1]?.id }),
+            };
           }
           const maySee = (row: Row<"asks">) => {
             if (!("user" in who.actor) || !row.mayAnswer.includes(who.actor.user)) return false;
             if (who.key?.may !== "use_everything") return true;
             const run = row.run && tx.table("runs").get(row.run);
             const scope = run ? run.project : row.project;
-            return (!row.run || run?.trust === "trusted") && (!project || project === scope) && (who.key.projects === "all" || (scope !== undefined && who.key.projects.includes(scope)));
+            return (
+              (!row.run || run?.trust === "trusted") &&
+              (!project || project === scope) &&
+              (who.key.projects === "all" ||
+                (scope !== undefined && who.key.projects.includes(scope)))
+            );
           };
           const rows: Row<"asks">[] = [];
-          const where = { state: "open" as const, ...(project && who.key?.may !== "use_everything" && { project }) };
+          const where = {
+            state: "open" as const,
+            ...(project && who.key?.may !== "use_everything" && { project }),
+          };
           let cursor = next;
           while (rows.length <= PAGE) {
             const batch = tx.table("asks").find(where, { limit: PAGE + 1, next: cursor });
@@ -125,15 +214,24 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
           // The first request still identifies the step after someone answers it.
           const anchor = group && !next ? tx.table("asks").get(group) : undefined;
           const groupRun = anchor?.run ? tx.table("runs").get(anchor.run) : undefined;
-          const stepOf = (row: Row<"asks">) => row.step ?? groupRun?.facts.attempts.find((attempt) => attempt.id === row.attempt)?.step;
+          const stepOf = (row: Row<"asks">) =>
+            row.step ??
+            groupRun?.facts.attempts.find((attempt) => attempt.id === row.attempt)?.step;
           const step = anchor && stepOf(anchor);
           const prioritized =
             groupRun && anchor && step && maySee(anchor)
               ? tx
                   .table("asks")
                   .find({ ...where, run: groupRun.id })
-                  .filter((row) => maySee(row) && stepOf(row) === step && notificationRules.waits(row.state, row.until, clock.now()))
-              : target?.state === "open" && (!where.project || target.project === where.project) && maySee(target)
+                  .filter(
+                    (row) =>
+                      maySee(row) &&
+                      stepOf(row) === step &&
+                      notificationRules.waits(row.state, row.until, clock.now()),
+                  )
+              : target?.state === "open" &&
+                  (!where.project || target.project === where.project) &&
+                  maySee(target)
                 ? [target]
                 : [];
           const first = new Set(prioritized.map((row) => row.id));
@@ -143,34 +241,44 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
             const run = id && !names.has(id) && tx.table("runs").get(id);
             if (run) names.set(run.id, runNameFor(who, tx, run, vault));
           }
-          const items = shown.map(({ id, run, attempt, step, kind, title, text, choices, until, basis, tool }) => ({
-            id,
-            ...(run && { run, runName: names.get(run) }),
-            ...(step && { step }),
-            kind,
-            ...(kind === "quota_switch" &&
-              run &&
-              tx
-                .table("runs")
-                .get(run)
-                ?.facts.attempts.some((item) => item.id === attempt && item.state === "lost") && { waitLeavesUnclear: true as const }),
-            ...(tool && { tool }),
-            title,
-            text: text.length > LISTED ? `${text.slice(0, LISTED)}…` : text,
-            ...(choices && { choices }),
-            ...(until !== undefined && { until }),
-            basis,
-          }));
+          const items = shown.map(
+            ({ id, run, attempt, step, kind, title, text, choices, until, basis, tool }) => ({
+              id,
+              ...(run && { run, runName: names.get(run) }),
+              ...(step && { step }),
+              kind,
+              ...(kind === "quota_switch" &&
+                run &&
+                tx
+                  .table("runs")
+                  .get(run)
+                  ?.facts.attempts.some((item) => item.id === attempt && item.state === "lost") && {
+                  waitLeavesUnclear: true as const,
+                }),
+              ...(tool && { tool }),
+              title,
+              text: text.length > LISTED ? `${text.slice(0, LISTED)}…` : text,
+              ...(choices && { choices }),
+              ...(until !== undefined && { until }),
+              basis,
+            }),
+          );
           const last = rows.length > PAGE ? page.at(-1)?.id : undefined;
           const textReviews =
-            !who.key && (who.entry === "app" || who.entry === "public_app") && !next && !focus && !group
+            !who.key &&
+            (who.entry === "app" || who.entry === "public_app") &&
+            !next &&
+            !focus &&
+            !group
               ? tx
                   .table("start_requests")
                   .find({ state: "held" })
                   .concat(tx.table("start_requests").find({ state: "checking", textReview: true }))
                   .flatMap((row) => {
                     const pipeline = openTextReview(tx, row, clock.now());
-                    return pipeline && (!project || pipeline.project === project) ? [reviewSummary(row, pipeline)] : [];
+                    return pipeline && (!project || pipeline.project === project)
+                      ? [reviewSummary(row, pipeline)]
+                      : [];
                   })
               : undefined;
           const outsideOverflow =
@@ -178,9 +286,21 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
             tx
               .table("start_requests")
               .find({ state: "held" })
-              .filter((row) => row.outside?.overflow && row.at + eventLifetime > clock.now() && (!project || tx.table("pipelines").get(row.pipeline)?.project === project)).length;
-          const openSecretRequests = textReviews && !project ? openSecretCount(tx, undefined, clock.now()) : 0;
-          return { items, ...(last && { next: last }), ...(textReviews?.length && { textReviews }), ...(outsideOverflow && { outsideOverflow }), ...(openSecretRequests && { openSecretRequests }) };
+              .filter(
+                (row) =>
+                  row.outside?.overflow &&
+                  row.at + eventLifetime > clock.now() &&
+                  (!project || tx.table("pipelines").get(row.pipeline)?.project === project),
+              ).length;
+          const openSecretRequests =
+            textReviews && !project ? openSecretCount(tx, undefined, clock.now()) : 0;
+          return {
+            items,
+            ...(last && { next: last }),
+            ...(textReviews?.length && { textReviews }),
+            ...(outsideOverflow && { outsideOverflow }),
+            ...(openSecretRequests && { openSecretRequests }),
+          };
         }),
       );
     },
@@ -189,7 +309,13 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
         const row = tx.table("asks").get(id);
         const owner = tx.table("users").find()[0]?.id;
         const project = row?.run ? tx.table("runs").get(row.run)?.project : row?.project;
-        if (!row?.parts || !owner || accessRules.can(who, "inbox.get", { owner, project }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
+        if (
+          !row?.parts ||
+          !owner ||
+          accessRules.can(who, "inbox.get", { owner, project }) !== "yes" ||
+          !("user" in who.actor) ||
+          !row.mayAnswer.includes(who.actor.user)
+        )
           return refuse("not_found", "There is no such question.");
         return ok({ message: row.parts.message, shown: row.parts.results });
       });
@@ -198,28 +324,58 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
       if (who.entry === "telegram") reached("server.telegram_before_answer");
       const decided = telegramChange(store, clock, who, request, "inbox.approve", id, (tx) => {
         const row = tx.table("asks").get(id);
-        if (!row || row.kind !== "approval") return refuse("not_found", "There is no such approval.");
+        if (!row || row.kind !== "approval")
+          return refuse("not_found", "There is no such approval.");
         const owner = tx.table("users").find()[0]?.id;
-        if (!owner || accessRules.can(who, "inbox.approve", { owner }) !== "yes" || !("user" in who.actor) || !row.mayAnswer.includes(who.actor.user))
+        if (
+          !owner ||
+          accessRules.can(who, "inbox.approve", { owner }) !== "yes" ||
+          !("user" in who.actor) ||
+          !row.mayAnswer.includes(who.actor.user)
+        )
           return refuse("not_allowed", "You can't decide this approval.");
-        if (row.basis !== basis) return refuse("changed_meanwhile", "This approval changed. Open it again.");
-        if (row.state === "answered") return refuse("changed_meanwhile", "This was already answered.");
-        if (row.state !== "open" || !row.run || !row.attempt) return refuse("changed_meanwhile", "This approval is closed.");
+        if (row.basis !== basis)
+          return refuse("changed_meanwhile", "This approval changed. Open it again.");
+        if (row.state === "answered")
+          return refuse("changed_meanwhile", "This was already answered.");
+        if (row.state !== "open" || !row.run || !row.attempt)
+          return refuse("changed_meanwhile", "This approval is closed.");
         if (row.until !== undefined && clock.now() >= row.until) {
           all().runs.apply(tx, row.run, { is: "approval_expired", attempt: row.attempt });
           return refuse("changed_meanwhile", "This approval expired.");
         }
-        const result = all().runs.apply(tx, row.run, { is: "approval_decided", attempt: row.attempt, approve, by: who.actor, ...(comment !== undefined && { comment }) });
+        const result = all().runs.apply(tx, row.run, {
+          is: "approval_decided",
+          attempt: row.attempt,
+          approve,
+          by: who.actor,
+          ...(comment !== undefined && { comment }),
+        });
         return result.ok ? ok(null) : result;
       });
       if (decided.ok && who.entry === "telegram") reached("server.telegram_answer_saved");
       return decided;
     },
     async "inbox.answer"(who, { id: ask, text }, request) {
-      return answer(who, "inbox.answer", ask, who.entry === "telegram" || who.key ? ["question"] : ["question", "finish"], request, { is: "answer", ask, text });
+      return answer(
+        who,
+        "inbox.answer",
+        ask,
+        who.entry === "telegram" || who.key ? ["question"] : ["question", "finish"],
+        request,
+        { is: "answer", ask, text },
+      );
     },
     async "inbox.permit"(who, { id: ask, allow, basis }, request) {
-      return answer(who, "inbox.permit", ask, ["permission"], request, { is: "permission", ask, allow }, basis);
+      return answer(
+        who,
+        "inbox.permit",
+        ask,
+        ["permission"],
+        request,
+        { is: "permission", ask, allow },
+        basis,
+      );
     },
     async "inbox.allow_more_work"(who, { id: ask, goOn }, request) {
       if (goOn && !all().system.locked() && !all().system.standby()) {
@@ -240,12 +396,29 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
             const run = tx.table("runs").get(row.run);
             const attempt = run?.facts.attempts.find(({ id }) => id === row.attempt);
             const offer = attempt?.quotaReached?.offer;
-            if (run && attempt && offer?.ask === ask && offer.until > clock.now() && canChangeModel(run.facts, attempt)) return { run, attempt };
+            if (
+              run &&
+              attempt &&
+              offer?.ask === ask &&
+              offer.until > clock.now() &&
+              canChangeModel(run.facts, attempt)
+            )
+              return { run, attempt };
           });
         const current = wanted();
-        if (current) await refreshQuotaChoice(ports, current.run, current.attempt, () => !!wanted() && !all().system.locked() && !all().system.standby());
+        if (current)
+          await refreshQuotaChoice(
+            ports,
+            current.run,
+            current.attempt,
+            () => !!wanted() && !all().system.locked() && !all().system.standby(),
+          );
       }
-      return answer(who, "inbox.allow_more_work", ask, ["work_limit", "quota_switch"], request, { is: "work", ask, goOn });
+      return answer(who, "inbox.allow_more_work", ask, ["work_limit", "quota_switch"], request, {
+        is: "work",
+        ask,
+        goOn,
+      });
     },
     async "inbox.finish"(who, { id: ask }, request) {
       return answer(who, "inbox.finish", ask, ["finish"], request, { is: "finish", ask });

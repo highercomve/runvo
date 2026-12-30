@@ -1,5 +1,17 @@
 import { API, type Operations, programSettings } from "@runvo/api";
-import { type Actor, type ExecutionId, type FileId, id, nextScheduleTime, ok, type ProjectId, parseScheduleSettings, reached, refuse, type Time } from "@runvo/core";
+import {
+  type Actor,
+  type ExecutionId,
+  type FileId,
+  id,
+  nextScheduleTime,
+  ok,
+  type ProjectId,
+  parseScheduleSettings,
+  reached,
+  refuse,
+  type Time,
+} from "@runvo/core";
 import type { Ports, ReadTx, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { resumeLearningSchedules, stopLearning } from "../knowledge/learner";
@@ -10,7 +22,13 @@ import { stopCheckingStarts } from "../starts/check";
 import { endToolCheck } from "../tools";
 import { toolImageCheckPrefix } from "../tools/definitions";
 import { aboutRunvo } from "./about";
-import { type BackupRuntimeOptions, beginBackupHold, isBackupHoldActive, type StandbyInfo, waitForRetention } from "./backup";
+import {
+  type BackupRuntimeOptions,
+  beginBackupHold,
+  isBackupHoldActive,
+  type StandbyInfo,
+  waitForRetention,
+} from "./backup";
 import { scheduledBackups } from "./scheduled-backups";
 
 const PAGE = 50;
@@ -19,20 +37,39 @@ const MAX_PAUSE_HISTORY = 200;
 const STOP_ALL_KEY = "stop_all";
 type Pause = { since?: Time; until?: Time; note?: string };
 type PauseEntry = Pause & { endedAt?: Time };
-type StopAllRecord = { at: Time; attempts?: { run: string; attempt: string }[]; checks?: string[]; signIns?: string[]; explainers?: ExecutionId[]; learning?: ExecutionId[]; chat?: ExecutionId[] };
+
+type StopAllRecord = {
+  at: Time;
+  attempts?: { run: string; attempt: string }[];
+  checks?: string[];
+  signIns?: string[];
+  explainers?: ExecutionId[];
+  learning?: ExecutionId[];
+  chat?: ExecutionId[];
+};
+
 const pauseId = (project?: ProjectId): string => (project ? `pause:${project}` : "pause");
-const pauseHistoryId = (project?: ProjectId): string => (project ? `pause_history:${project}` : "pause_history");
+
+const pauseHistoryId = (project?: ProjectId): string =>
+  project ? `pause_history:${project}` : "pause_history";
 
 const isPauseActive = (entry: PauseEntry, at: Time): boolean =>
-  (entry.since === undefined || at >= entry.since) && (entry.until === undefined || at < entry.until) && (entry.endedAt === undefined || at < entry.endedAt);
+  (entry.since === undefined || at >= entry.since) &&
+  (entry.until === undefined || at < entry.until) &&
+  (entry.endedAt === undefined || at < entry.endedAt);
 
-const isPauseClosed = (entry: PauseEntry, now: Time): boolean => entry.endedAt !== undefined || (entry.until !== undefined && entry.until <= now);
+const isPauseClosed = (entry: PauseEntry, now: Time): boolean =>
+  entry.endedAt !== undefined || (entry.until !== undefined && entry.until <= now);
 
 export function globalPaused(tx: ReadTx, at: Time) {
   return scopePausedAt((key) => tx.table("settings").get(key)?.value, undefined, at);
 }
 
-function scopePausedAt(get: (key: string) => unknown, project: ProjectId | undefined, at: Time): boolean {
+function scopePausedAt(
+  get: (key: string) => unknown,
+  project: ProjectId | undefined,
+  at: Time,
+): boolean {
   const active = get(pauseId(project)) as Pause | undefined;
   if (active && isPauseActive(active, at)) return true;
   const history = get(pauseHistoryId(project)) as PauseEntry[] | undefined;
@@ -48,7 +85,14 @@ function liveAttemptsSnapshot(tx: ReadTx): { run: string; attempt: string }[] {
   const tracked: { run: string; attempt: string }[] = [];
   for (const run of tx.table("runs").find()) {
     for (const attempt of run.facts?.attempts ?? []) {
-      if (!attempt.quiet && (attempt.stopRequested || attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting" || attempt.state === "lost")) {
+      if (
+        !attempt.quiet &&
+        (attempt.stopRequested ||
+          attempt.state === "starting" ||
+          attempt.state === "running" ||
+          attempt.state === "collecting" ||
+          attempt.state === "lost")
+      ) {
         tracked.push({ run: run.id, attempt: attempt.id });
       } else if (attempt.epochConfirmed === false) {
         tracked.push({ run: run.id, attempt: attempt.id });
@@ -66,7 +110,10 @@ function liveChecksSnapshot(tx: ReadTx): string[] {
   return checks;
 }
 
-function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number; done: boolean; unclear: number } {
+function countStoppingStatus(
+  tx: ReadTx,
+  record: StopAllRecord,
+): { left: number; done: boolean; unclear: number } {
   let left = 0;
   let unclear = 0;
   const attempts = record.attempts;
@@ -83,7 +130,14 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
       if (run.begin > record.at) continue;
       for (const attempt of run.facts?.attempts ?? []) {
         if (attempt.state === "lost") unclear++;
-        if (!attempt.quiet && (attempt.stopRequested || attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting" || attempt.state === "lost")) {
+        if (
+          !attempt.quiet &&
+          (attempt.stopRequested ||
+            attempt.state === "starting" ||
+            attempt.state === "running" ||
+            attempt.state === "collecting" ||
+            attempt.state === "lost")
+        ) {
           left++;
         } else if (attempt.epochConfirmed === false) {
           left++;
@@ -113,7 +167,12 @@ function countStoppingStatus(tx: ReadTx, record: StopAllRecord): { left: number;
 }
 
 /** Tells open pages that a list has changed. */
-export function changed(tx: Tx, at: Time, what: "projects" | "pipelines" | "agents" | "tools" | "triggers" | "system", by?: Actor) {
+export function changed(
+  tx: Tx,
+  at: Time,
+  what: "projects" | "pipelines" | "agents" | "tools" | "triggers" | "system",
+  by?: Actor,
+) {
   tx.events.add({ at, about: {}, is: "changed", data: { what }, ...(by && { by }) });
 }
 
@@ -135,15 +194,28 @@ const nameOf = (tx: ReadTx, by?: Actor): string => {
   return "user" in by ? (tx.table("users").get(by.user)?.name ?? by.user) : by.service;
 };
 
-/** Works on the job `lock_runner`. Throws if the runner can't be reached, so that the job is tried again. */
-export async function lockRunner({ store, backend }: Pick<Ports, "store" | "backend">): Promise<void> {
-  const reason = store.read((tx) => tx.table("settings").get("locked")?.value) as string | undefined;
+/**
+ * Works on the job `lock_runner`. Throws if the runner can't be reached, so that the job is tried
+ * again.
+ */
+export async function lockRunner({
+  store,
+  backend,
+}: Pick<Ports, "store" | "backend">): Promise<void> {
+  const reason = store.read((tx) => tx.table("settings").get("locked")?.value) as
+    | string
+    | undefined;
   if (reason !== undefined) await backend.lock(reason);
 }
 
-export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, telegram }, all) => {
-  // Only this module writes these settings. Kept in memory, because others ask in the middle of their own transaction.
-  const read = () => new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
+export const makeSystem: Make<System> = (
+  { store, clock, backend, vault, about, telegram },
+  all,
+) => {
+  // Only this module writes these settings. Kept in memory, because others ask in the middle of
+  // their own transaction.
+  const read = () =>
+    new Map(store.read((tx) => tx.table("settings").find()).map((row) => [row.id, row.value]));
   let saved = read();
   let backupOptions: BackupRuntimeOptions | undefined;
   let liveClaimed = false;
@@ -169,11 +241,25 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
     const keepClosed = Math.max(0, MAX_PAUSE_HISTORY - open.length);
     return [...closed.slice(-keepClosed), ...open];
   };
-  const recordPauseOn = (tx: Tx, project: ProjectId | undefined, now: Time, until?: Time, note?: string) => {
+  const recordPauseOn = (
+    tx: Tx,
+    project: ProjectId | undefined,
+    now: Time,
+    until?: Time,
+    note?: string,
+  ) => {
     const history = readHistory(tx, project).map((entry) =>
-      entry.endedAt === undefined && (entry.until === undefined || entry.until > now) && (entry.since === undefined || entry.since <= now) ? { ...entry, endedAt: now } : entry,
+      entry.endedAt === undefined &&
+      (entry.until === undefined || entry.until > now) &&
+      (entry.since === undefined || entry.since <= now)
+        ? { ...entry, endedAt: now }
+        : entry,
     );
-    const next: Pause = { since: now, ...(until !== undefined && { until }), ...(note && { note }) };
+    const next: Pause = {
+      since: now,
+      ...(until !== undefined && { until }),
+      ...(note && { note }),
+    };
     history.push(next);
     put(tx, pauseHistoryId(project), trimHistory(history, now));
     put(tx, pauseId(project), next);
@@ -181,7 +267,11 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
   const recordPauseOff = (tx: Tx, project: ProjectId | undefined, now: Time) => {
     const existing = readHistory(tx, project);
     if (existing.length > 0) {
-      const updated = existing.map((entry) => (entry.endedAt === undefined && (entry.until === undefined || entry.until > now) ? { ...entry, endedAt: now } : entry));
+      const updated = existing.map((entry) =>
+        entry.endedAt === undefined && (entry.until === undefined || entry.until > now)
+          ? { ...entry, endedAt: now }
+          : entry,
+      );
       put(tx, pauseHistoryId(project), trimHistory(updated, now));
     }
     tx.table("settings").remove(pauseId(project));
@@ -199,7 +289,8 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
 
   async function backup(hooksEnabled?: boolean) {
     if (!backupOptions) return refuse("unavailable", "Backups are not configured for this server.");
-    if (isBackupHoldActive()) return refuse("unavailable", "A backup is already running. Wait for it to finish.");
+    if (isBackupHoldActive())
+      return refuse("unavailable", "A backup is already running. Wait for it to finish.");
     const opts = backupOptions;
     const release = beginBackupHold();
     try {
@@ -210,14 +301,19 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
       const result = await opts.createBackup({ to: target, now, hooksEnabled });
       return ok({ file: fileId, path: result.path, size: result.size, sealed: result.sealed });
     } catch (error) {
-      return refuse("unavailable", error instanceof Error ? error.message : "Could not create the backup.");
+      return refuse(
+        "unavailable",
+        error instanceof Error ? error.message : "Could not create the backup.",
+      );
     } finally {
       release();
     }
   }
 
   return {
-    pausedAt: (project, at) => scopePausedAt((key) => saved.get(key), undefined, at) || scopePausedAt((key) => saved.get(key), project, at),
+    pausedAt: (project, at) =>
+      scopePausedAt((key) => saved.get(key), undefined, at) ||
+      scopePausedAt((key) => saved.get(key), project, at),
     locked,
     standby,
     tickBackups: backups.tick,
@@ -235,12 +331,19 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
       if (!backupOptions?.installation) return true;
       if (standby()) return false;
       const storedOriginals = store.read((tx) => tx.table("settings").get("originals")?.value);
-      const originals = Array.isArray(storedOriginals) && storedOriginals.every((id) => typeof id === "string") && storedOriginals.length > 0 ? storedOriginals : originalsOf();
+      const originals =
+        Array.isArray(storedOriginals) &&
+        storedOriginals.every((id) => typeof id === "string") &&
+        storedOriginals.length > 0
+          ? storedOriginals
+          : originalsOf();
       const first = originals[0];
       if (!first) return false;
       const claim = await backend.claim_live(first, originals);
       liveClaimed = claim.ok;
-      const reason = claim.ok ? undefined : (claim.problems[0]?.text ?? "Another copy is already live.");
+      const reason = claim.ok
+        ? undefined
+        : (claim.problems[0]?.text ?? "Another copy is already live.");
       if (problems.get("live_claim") !== reason) {
         if (reason) problems.set("live_claim", reason);
         else problems.delete("live_claim");
@@ -270,54 +373,97 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
     async "system.status"(who) {
       const { needsSetUp, updating } = store.read((tx) => {
         const settings = tx.table("settings");
-        return { needsSetUp: !ownerOf(tx) && !settings.get("owner_set_up"), updating: settings.get("update")?.value === true };
+        return {
+          needsSetUp: !ownerOf(tx) && !settings.get("owner_set_up"),
+          updating: settings.get("update")?.value === true,
+        };
       });
       const signedIn = "user" in who.actor;
-      const status: Operations["system.status"]["out"] = { version: signedIn ? (about?.build.version ?? "") : "", api: API, needsSetUp, signedIn, problems: [], recoveryConfirmed: false };
-      if (who.entry === "main_agent" && "service" in who.actor && who.actor.setUpBy === store.read(ownerOf)?.id && who.actor.setUpBy) {
+      const status: Operations["system.status"]["out"] = {
+        version: signedIn ? (about?.build.version ?? "") : "",
+        api: API,
+        needsSetUp,
+        signedIn,
+        problems: [],
+        recoveryConfirmed: false,
+      };
+      if (
+        who.entry === "main_agent" &&
+        "service" in who.actor &&
+        who.actor.setUpBy === store.read(ownerOf)?.id &&
+        who.actor.setUpBy
+      ) {
         const paused = pause(pauseId(), clock.now());
         return ok({ ...status, signedIn: true, ...(paused && { paused }), locked: locked() });
       }
       // A stranger learns nothing about the state of the app, nor its version.
       if (!signedIn) return ok(status);
-      if (who.key?.may === "use_everything" && who.key.projects !== "all") return ok({ ...status, ...(updating && { updating: true }) });
+      if (who.key?.may === "use_everything" && who.key.projects !== "all")
+        return ok({ ...status, ...(updating && { updating: true }) });
       const paused = pause(pauseId(), clock.now());
       const why = locked();
       const sb = standby();
-      const currentProblems = [...problems.values()].map((text) => ({ code: "unavailable" as const, text }));
+      const currentProblems = [...problems.values()].map((text) => ({
+        code: "unavailable" as const,
+        text,
+      }));
       const stopping = store.read((tx) => {
         const record = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
         if (!record) return undefined;
         return countStoppingStatus(tx, record);
       });
       const backupProblem = !who.key && !sb ? backups.problem() : undefined;
-      const openChatCards = !who.key && (who.entry === "app" || who.entry === "public_app") ? all().chat.openCount() : 0;
+      const openChatCards =
+        !who.key && (who.entry === "app" || who.entry === "public_app")
+          ? all().chat.openCount()
+          : 0;
       return ok({
         ...status,
         ...(openChatCards && { openChatCards }),
         ...(backupProblem && { backupProblem }),
-        ...(!who.key && !sb && why === undefined && backups.needsZone() && { backupTimeZoneNeeded: true }),
+        ...(!who.key &&
+          !sb &&
+          why === undefined &&
+          backups.needsZone() && { backupTimeZoneNeeded: true }),
         ...(updating && { updating: true as const }),
-        recoveryConfirmed: Boolean((saved.get("recovery") as { confirmedAt?: Time } | undefined)?.confirmedAt),
-        problems: [...currentProblems, ...(store.read((tx) => nobodyLinked(tx, telegram)) ? [{ code: "unavailable" as const, text: NOBODY_LINKED }] : [])],
+        recoveryConfirmed: Boolean(
+          (saved.get("recovery") as { confirmedAt?: Time } | undefined)?.confirmedAt,
+        ),
+        problems: [
+          ...currentProblems,
+          ...(store.read((tx) => nobodyLinked(tx, telegram))
+            ? [{ code: "unavailable" as const, text: NOBODY_LINKED }]
+            : []),
+        ],
         ...(paused && { paused }),
         ...(stopping && { stopping }),
         ...(why !== undefined && { locked: why }),
-        ...(sb && { standby: { ...(sb.backupAt !== undefined && { backupAt: sb.backupAt }), originals: sb.originals, ...(sb.recoveryMissing && { recoveryMissing: true }) } }),
+        ...(sb && {
+          standby: {
+            ...(sb.backupAt !== undefined && { backupAt: sb.backupAt }),
+            originals: sb.originals,
+            ...(sb.recoveryMissing && { recoveryMissing: true }),
+          },
+        }),
       });
     },
     "system.about": aboutRunvo({ store, backend, about, clock }),
     async "system.pause"(who, { project, on, until, note }) {
       if (project) {
         const found = store.read((tx) => tx.table("projects").get(project));
-        if (!found || found.removedAt !== undefined) return refuse("not_found", "There is no such project.");
+        if (!found || found.removedAt !== undefined)
+          return refuse("not_found", "There is no such project.");
       }
       const now = clock.now();
-      if (on && until !== undefined && until <= now) return refuse("invalid", "The end time must be in the future.");
+      if (on && until !== undefined && until <= now)
+        return refuse("invalid", "The end time must be in the future.");
       change((tx) => {
         if (on) {
           recordPauseOn(tx, project, now, until, note);
-          stopLearning(tx, clock, "Runvo was paused before learning started.", { project, pendingOnly: true });
+          stopLearning(tx, clock, "Runvo was paused before learning started.", {
+            project,
+            pendingOnly: true,
+          });
         } else recordPauseOff(tx, project, now);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);
@@ -335,7 +481,11 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
         stopLearning(tx, clock, "Learning was stopped.");
         stopCheckingStarts(tx, clock);
         const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
-        const signIns = new Set([...(earlier?.signIns ?? []), ...all().agents.stopSignIns(tx), ...all().tools.stopSignIns(tx)]);
+        const signIns = new Set([
+          ...(earlier?.signIns ?? []),
+          ...all().agents.stopSignIns(tx),
+          ...all().tools.stopSignIns(tx),
+        ]);
         for (const setting of tx.table("settings").find()) {
           if (!setting.id.startsWith(toolImageCheckPrefix)) continue;
           const execution = id<"execution">().parse(setting.value);
@@ -346,7 +496,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
         for (const tool of tx
           .table("executions")
           .find({ cleaned: false })
-          .flatMap(({ logOver, tools }) => (tools ?? []).flatMap(({ check, renewalCheck }) => [!logOver ? check : undefined, renewalCheck]))) {
+          .flatMap(({ logOver, tools }) =>
+            (tools ?? []).flatMap(({ check, renewalCheck }) => [
+              !logOver ? check : undefined,
+              renewalCheck,
+            ]),
+          )) {
           if (!tool) continue;
           const key = `tool-check/${tool}`;
           endToolCheck(tx, tool, key);
@@ -361,7 +516,15 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
           .table("learning_sessions")
           .find({ active: true })
           .map(({ id }) => id);
-        const record: StopAllRecord = { at: now, learning, chat, attempts: liveAttemptsSnapshot(tx), checks: liveChecksSnapshot(tx), signIns: [...signIns], explainers };
+        const record: StopAllRecord = {
+          at: now,
+          learning,
+          chat,
+          attempts: liveAttemptsSnapshot(tx),
+          checks: liveChecksSnapshot(tx),
+          signIns: [...signIns],
+          explainers,
+        };
         put(tx, STOP_ALL_KEY, record);
         changed(tx, now, "system", who.actor);
         changed(tx, now, "projects", who.actor);
@@ -378,14 +541,27 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
     async "system.settings"(who) {
       const app = (saved.get("app") ?? {}) as Record<string, unknown>;
       if (who.key?.may !== "use_everything") return ok(app);
-      return ok(Object.fromEntries(Object.entries(app).filter(([key]) => Object.hasOwn(programSettings.shape, key))));
+      return ok(
+        Object.fromEntries(
+          Object.entries(app).filter(([key]) => Object.hasOwn(programSettings.shape, key)),
+        ),
+      );
     },
     async "system.save_settings"(who, input) {
       const limit = input.modelPickUsageLimit;
-      if (limit !== undefined && (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0 || limit > 100))
-        return refuse("invalid", "Set the model pick usage limit to a percentage above 0 and at most 100.");
+      if (
+        limit !== undefined &&
+        (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0 || limit > 100)
+      )
+        return refuse(
+          "invalid",
+          "Set the model pick usage limit to a percentage above 0 and at most 100.",
+        );
       change((tx) => {
-        put(tx, "app", { ...(tx.table("settings").get("app")?.value as object | undefined), ...input });
+        put(tx, "app", {
+          ...(tx.table("settings").get("app")?.value as object | undefined),
+          ...input,
+        });
         changed(tx, clock.now(), "system", who.actor);
       });
       return ok(null);
@@ -396,7 +572,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
           const rows = tx.table("audit").find({}, { limit: PAGE + 1, ...(next && { next }) });
           const items = rows.slice(0, PAGE).map((row) => ({
             at: row.at,
-            who: row.key !== undefined ? `${nameOf(tx, row.by)}, key "${row.key}"` : row.entry === "telegram" ? `${nameOf(tx, row.by)} (Telegram)` : nameOf(tx, row.by),
+            who:
+              row.key !== undefined
+                ? `${nameOf(tx, row.by)}, key "${row.key}"`
+                : row.entry === "telegram"
+                  ? `${nameOf(tx, row.by)} (Telegram)`
+                  : nameOf(tx, row.by),
             action: row.action,
             about: row.about,
           }));
@@ -410,7 +591,14 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
       const result = await backups.now();
       if (!result.ok) return result;
       const file = result.value;
-      return file ? ok({ file: file.name as FileId, path: file.name, size: file.size, sealed: file.sealed === true }) : refuse("changed_meanwhile", "Nothing changed since the last backup.");
+      return file
+        ? ok({
+            file: file.name as FileId,
+            path: file.name,
+            size: file.size,
+            sealed: file.sealed === true,
+          })
+        : refuse("changed_meanwhile", "Nothing changed since the last backup.");
     },
     backupFromHost: backup,
     async "system.standby"() {
@@ -420,11 +608,15 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
         const rows = tx
           .table("triggers")
           .find({ kind: "schedule", on: true })
-          .filter((row) => row.removedAt === undefined && row.nextAt !== undefined && row.nextAt < now);
+          .filter(
+            (row) => row.removedAt === undefined && row.nextAt !== undefined && row.nextAt < now,
+          );
         return rows.map((row) => ({
           id: row.id,
           pipeline: row.pipeline,
-          ...(typeof row.settings.name === "string" && row.settings.name.trim() ? { name: row.settings.name.trim() } : {}),
+          ...(typeof row.settings.name === "string" && row.settings.name.trim()
+            ? { name: row.settings.name.trim() }
+            : {}),
           nextAt: row.nextAt as Time,
         }));
       });
@@ -446,10 +638,12 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
     async "system.go_live"(who, { confirmOriginalOff }) {
       const sb = standby();
       if (!sb) return refuse("invalid", "This installation is already live.");
-      if (!confirmOriginalOff) return refuse("invalid", "Confirm that the original installation is off for good.");
+      if (!confirmOriginalOff)
+        return refuse("invalid", "Confirm that the original installation is off for good.");
       const originals = originalsOf();
       const firstOriginal = originals[0];
-      if (!firstOriginal) return refuse("unavailable", "This installation has no original id recorded.");
+      if (!firstOriginal)
+        return refuse("unavailable", "This installation has no original id recorded.");
       const claim = await backend.claim_live(firstOriginal, originals);
       if (!claim.ok) return claim;
       liveClaimed = true;
@@ -466,8 +660,16 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
           if (!parsed.ok) continue;
           const next = nextScheduleTime(parsed.value.cron, parsed.value.timeZone, now);
           if (!next.ok) continue;
-          tx.table("triggers").replace(row, { ...row, ...(next.value !== undefined ? { nextAt: next.value } : { nextAt: undefined }) });
-          if (next.value !== undefined) tx.jobs.add({ key: `schedule_due:${row.id}:${next.value}`, notBefore: next.value, job: { do: "schedule_due", trigger: row.id, at: next.value } });
+          tx.table("triggers").replace(row, {
+            ...row,
+            ...(next.value !== undefined ? { nextAt: next.value } : { nextAt: undefined }),
+          });
+          if (next.value !== undefined)
+            tx.jobs.add({
+              key: `schedule_due:${row.id}:${next.value}`,
+              notBefore: next.value,
+              job: { do: "schedule_due", trigger: row.id, at: next.value },
+            });
         }
         changed(tx, now, "system", who.actor);
         changed(tx, now, "triggers", who.actor);
@@ -491,7 +693,13 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
       const passwordCheck = await all().people.verifyPassword(password);
       if (!passwordCheck.ok) return passwordCheck;
       const pending = saved.get("recovery_pending");
-      if (typeof pending !== "object" || pending === null || !("publicKey" in pending) || !("sealed" in pending) || typeof pending.publicKey !== "string")
+      if (
+        typeof pending !== "object" ||
+        pending === null ||
+        !("publicKey" in pending) ||
+        !("sealed" in pending) ||
+        typeof pending.publicKey !== "string"
+      )
         return refuse("not_found", "Make a recovery key first.");
       const sealed = pending.sealed;
       if (
@@ -505,10 +713,18 @@ export const makeSystem: Make<System> = ({ store, clock, backend, vault, about, 
         typeof sealed.box !== "string"
       )
         return refuse("unavailable", "The recovery key cannot be checked.");
-      const staged = vault.stageRecovery({ from: sealed.from, nonce: sealed.nonce, box: sealed.box }, key);
+      const staged = vault.stageRecovery(
+        { from: sealed.from, nonce: sealed.nonce, box: sealed.box },
+        key,
+      );
       if (!staged.ok) return staged;
       change((tx) => {
-        put(tx, "recovery", { publicKey: pending.publicKey, sealed, version: 1, confirmedAt: clock.now() });
+        put(tx, "recovery", {
+          publicKey: pending.publicKey,
+          sealed,
+          version: 1,
+          confirmedAt: clock.now(),
+        });
         put(tx, "seal_hash", staged.value);
         tx.table("settings").remove("recovery_pending");
         changed(tx, clock.now(), "system");

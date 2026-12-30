@@ -83,7 +83,15 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
         ) : null}
         <form className="card p-4 flex flex-col gap-3" onSubmit={(event) => void make(event)}>
           <label htmlFor="recovery-password">Your password</label>
-          <input id="recovery-password" className="input min-h-11" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          <input
+            id="recovery-password"
+            className="input min-h-11"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+          />
           <button type="submit" className="btn btn-primary min-h-11 self-start" disabled={busy}>
             Make a new recovery key
           </button>
@@ -91,9 +99,20 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
         {key ? (
           <section aria-label="New recovery key" className="card p-4 flex flex-col gap-3">
             <p className="font-semibold">Save this key now. It will not be shown again.</p>
-            <textarea aria-label="Recovery key shown once" className="input font-mono min-h-40 w-full break-all" rows={8} readOnly value={key} onFocus={(event) => event.currentTarget.select()} />
+            <textarea
+              aria-label="Recovery key shown once"
+              className="input font-mono min-h-40 w-full break-all"
+              rows={8}
+              readOnly
+              value={key}
+              onFocus={(event) => event.currentTarget.select()}
+            />
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn min-h-11" onClick={() => void navigator.clipboard.writeText(key)}>
+              <button
+                type="button"
+                className="btn min-h-11"
+                onClick={() => void navigator.clipboard.writeText(key)}
+              >
                 Copy
               </button>
               <button type="button" className="btn min-h-11" onClick={saveFile}>
@@ -105,7 +124,14 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
             </div>
             <form onSubmit={(event) => void confirm(event)} className="flex flex-col gap-3">
               <label htmlFor="recovery-typed">Type the key again to confirm</label>
-              <textarea id="recovery-typed" className="input" value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" required />
+              <textarea
+                id="recovery-typed"
+                className="input"
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                autoComplete="off"
+                required
+              />
               <button type="submit" className="btn btn-primary min-h-11 self-start" disabled={busy}>
                 Confirm key
               </button>

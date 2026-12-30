@@ -1,4 +1,5 @@
-// The shared library: words and rules. No network, disk, clock or database, so it runs in the server, a browser, a phone and the CLI.
+// The shared library: words and rules. No network, disk, clock or database, so it runs in the
+// server, a browser, a phone and the CLI.
 export * from "./access";
 export * from "./agents";
 export * from "./agents/pick";
@@ -15,7 +16,13 @@ export * from "./pipeline/tools";
 export * from "./queue";
 export * from "./runs";
 export { failureText } from "./runs/words";
-export { type RunTriggerEnding, readRunTrigger, runEndings, runInputRef, runTrigger } from "./runTriggers";
+export {
+  type RunTriggerEnding,
+  readRunTrigger,
+  runEndings,
+  runInputRef,
+  runTrigger,
+} from "./runTriggers";
 export * from "./schedules";
 export * from "./secretMask";
 export * from "./skills";

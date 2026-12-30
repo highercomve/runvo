@@ -19,7 +19,8 @@ function anchorOf(log: HTMLElement): { element: Element; top: number } | undefin
   const { left, top, width } = log.getBoundingClientRect();
   for (const below of [8, 32, 64]) {
     const element = document.elementFromPoint(left + Math.min(width / 2, 200), top + below);
-    if (element && log.contains(element) && !element.contains(log.firstElementChild)) return { element, top: element.getBoundingClientRect().top };
+    if (element && log.contains(element) && !element.contains(log.firstElementChild))
+      return { element, top: element.getBoundingClientRect().top };
   }
 }
 
@@ -31,7 +32,14 @@ function threadGroup(at?: number) {
   return at !== undefined && at >= today.getTime() ? "Yesterday" : "Earlier";
 }
 
-type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onRun(id: RunId): void };
+type Props = {
+  client: Client;
+  id?: ConversationId;
+  onHome(): void;
+  onOpen(id?: ConversationId): void;
+  onRun(id: RunId): void;
+};
+
 export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const { screen, state } = useScreen(() => openChat(client, id), [client, id]);
   const [threads, setThreads] = useState(() => window.matchMedia("(min-width: 640px)").matches);
@@ -40,7 +48,10 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const [help, setHelp] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const shortcuts = useRef<HTMLDialogElement>(null);
-  const { screen: searched, state: results } = useScreen(() => openChat(client, undefined, query.trim().slice(0, 200)), [client, query]);
+  const { screen: searched, state: results } = useScreen(
+    () => openChat(client, undefined, query.trim().slice(0, 200)),
+    [client, query],
+  );
   const [cardError, setCardError] = useState("");
   const [switching, setSwitching] = useState<boolean>();
   const scroller = useRef<HTMLElement>(null);
@@ -54,7 +65,8 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const actions = useMemo(
     (): TurnActions => ({
       pending: (message, action) => void screen?.pending(message, action),
-      whole: (message, activity) => screen?.whole(message, activity) ?? Promise.reject(new Error("The page is closed.")),
+      whole: (message, activity) =>
+        screen?.whole(message, activity) ?? Promise.reject(new Error("The page is closed.")),
       reading: () => !follow.current,
     }),
     [screen],
@@ -67,7 +79,13 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
   const secretPlacement = new Map(
     conversation?.secretCards?.map(({ id, message, at }) => [
       id,
-      message ? (messageIds.has(message) ? message : undefined) : messages.find((item) => at !== undefined && (item.at > at || (item.at === at && item.id > id)))?.id,
+      message
+        ? messageIds.has(message)
+          ? message
+          : undefined
+        : messages.find(
+            (item) => at !== undefined && (item.at > at || (item.at === at && item.id > id)),
+          )?.id,
     ]),
   );
   const allThreads = state?.conversations;
@@ -92,11 +110,22 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
         setThreads(true);
         setSearching(true);
         search.current?.focus();
-      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "o") {
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "o"
+      ) {
         event.preventDefault();
         onOpen();
         page.current?.querySelector<HTMLTextAreaElement>(".chat-draft")?.focus();
-      } else if (event.key === "?" && !(event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]"))) setHelp(true);
+      } else if (
+        event.key === "?" &&
+        !(
+          event.target instanceof HTMLElement &&
+          event.target.closest("input, textarea, [contenteditable]")
+        )
+      )
+        setHelp(true);
     };
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
@@ -115,12 +144,14 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
     if (!el || !conversation) return;
     const bottom = el.scrollHeight - el.clientHeight;
     const previous = lastBottom.current;
-    if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - 48) follow.current = false;
+    if (follow.current && previous !== undefined && el.scrollTop < Math.min(previous, bottom) - 48)
+      follow.current = false;
     if (follow.current) el.scrollTop = el.scrollHeight;
     else {
       // Not every browser keeps the place by itself when something above it folds.
       const kept = anchor.current;
-      if (kept?.element.isConnected) el.scrollTop += kept.element.getBoundingClientRect().top - kept.top;
+      if (kept?.element.isConnected)
+        el.scrollTop += kept.element.getBoundingClientRect().top - kept.top;
       anchor.current = anchorOf(el);
       // The messages stay the same object while nothing in them changed.
       if (previous !== undefined && lastMessages.current !== conversation.messages) setAway("news");
@@ -146,7 +177,8 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
     const resize = () => {
       // A notice, such as "Runvo was updated", can stand above the page.
       element.style.setProperty("--chat-height", `${viewport.height - element.offsetTop}px`);
-      // A phone scrolls the page to the field when its keyboard opens; now everything fits above it.
+      // A phone scrolls the page to the field when its keyboard opens; now everything fits above
+      // it.
       window.scrollTo(0, 0);
       const el = scroller.current;
       if (el && follow.current) el.scrollTop = el.scrollHeight;
@@ -188,18 +220,39 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
       <div className="chat-page" ref={page}>
         <div className="chat-heading flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold mr-auto">Chat</h1>
-          <button type="button" className="btn min-h-11 chat-show-list" aria-expanded={threads} aria-controls="chat-conversations" onClick={() => setThreads(!threads)}>
+          <button
+            type="button"
+            className="btn min-h-11 chat-show-list"
+            aria-expanded={threads}
+            aria-controls="chat-conversations"
+            onClick={() => setThreads(!threads)}
+          >
             {threads ? "Hide conversations" : "Conversations"}
           </button>
-          <button type="button" className="btn min-h-11 chat-new" aria-label="New conversation" onClick={begin}>
+          <button
+            type="button"
+            className="btn min-h-11 chat-new"
+            aria-label="New conversation"
+            onClick={begin}
+          >
             New<span> conversation</span>
           </button>
-          <button type="button" className="btn min-h-11 min-w-11" aria-label="Keyboard shortcuts" onClick={() => setHelp(true)}>
+          <button
+            type="button"
+            className="btn min-h-11 min-w-11"
+            aria-label="Keyboard shortcuts"
+            onClick={() => setHelp(true)}
+          >
             ?
           </button>
         </div>
         {help ? (
-          <dialog ref={shortcuts} className="chat-sign-in" aria-label="Keyboard shortcuts" onClose={() => setHelp(false)}>
+          <dialog
+            ref={shortcuts}
+            className="chat-sign-in"
+            aria-label="Keyboard shortcuts"
+            onClose={() => setHelp(false)}
+          >
             <h2 className="text-lg font-semibold">Keyboard shortcuts</h2>
             <ul className="space-y-2 my-3">
               <li>
@@ -218,15 +271,26 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                 <kbd>Escape</kbd> Close the model menu
               </li>
             </ul>
-            <button className="btn min-h-11" type="button" onClick={() => shortcuts.current?.close()}>
+            <button
+              className="btn min-h-11"
+              type="button"
+              onClick={() => shortcuts.current?.close()}
+            >
               Close
             </button>
           </dialog>
         ) : null}
         {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
         <div className={threads ? "chat-layout with-threads" : "chat-layout"}>
-          <nav id="chat-conversations" aria-label="Conversations" className="chat-conversations" hidden={!threads}>
-            {searching || query || (allThreads?.is === "ready" && allThreads.value.items.length >= 10) ? (
+          <nav
+            id="chat-conversations"
+            aria-label="Conversations"
+            className="chat-conversations"
+            hidden={!threads}
+          >
+            {searching ||
+            query ||
+            (allThreads?.is === "ready" && allThreads.value.items.length >= 10) ? (
               <input
                 ref={search}
                 className="input chat-thread-search"
@@ -239,21 +303,32 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                     setQuery("");
                     setSearching(false);
                   }
-                  if (event.key === "Enter" && list?.is === "ready" && list.value.items[0]) show(list.value.items[0].id);
+                  if (event.key === "Enter" && list?.is === "ready" && list.value.items[0])
+                    show(list.value.items[0].id);
                 }}
               />
             ) : null}
             {list?.is === "failed" ? <ProblemsList problems={list.problems} /> : null}
             {list?.is === "ready" ? (
               <>
-                {list.value.items.length === 0 ? <p className="text-sm text-[var(--muted)] px-2">{query ? "No matching conversations." : "No conversations yet."}</p> : null}
+                {list.value.items.length === 0 ? (
+                  <p className="text-sm text-[var(--muted)] px-2">
+                    {query ? "No matching conversations." : "No conversations yet."}
+                  </p>
+                ) : null}
                 {["Today", "Yesterday", "Earlier"].map((label) => {
                   const group = list.value.items.filter(({ at }) => threadGroup(at) === label);
                   return group.length ? (
                     <div key={label}>
                       <h2 className="chat-thread-group">{label}</h2>
                       {group.map(({ id: key, title, agent, at, openCards }) => (
-                        <button type="button" key={key} aria-current={key === id ? "page" : undefined} className="chat-thread" onClick={() => show(key)}>
+                        <button
+                          type="button"
+                          key={key}
+                          aria-current={key === id ? "page" : undefined}
+                          className="chat-thread"
+                          onClick={() => show(key)}
+                        >
                           {agent ? (
                             <span title={agentName(agent)}>
                               <AgentMark agent={agent} />
@@ -261,13 +336,24 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                           ) : null}
                           <span>
                             {chatTitle(title)}
-                            {openCards ? <strong className="chat-open-cards"> · {openCards} open</strong> : null}
+                            {openCards ? (
+                              <strong className="chat-open-cards"> · {openCards} open</strong>
+                            ) : null}
                           </span>
                           {at !== undefined ? (
-                            <time dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString()}>
+                            <time
+                              dateTime={new Date(at).toISOString()}
+                              title={new Date(at).toLocaleString()}
+                            >
                               {label === "Today"
-                                ? new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-                                : new Date(at).toLocaleDateString([], { month: "short", day: "numeric" })}
+                                ? new Date(at).toLocaleTimeString([], {
+                                    hour: "numeric",
+                                    minute: "2-digit",
+                                  })
+                                : new Date(at).toLocaleDateString([], {
+                                    month: "short",
+                                    day: "numeric",
+                                  })}
                             </time>
                           ) : null}
                         </button>
@@ -276,7 +362,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                   ) : null;
                 })}
                 {list.value.next ? (
-                  <button type="button" className="btn min-h-11" onClick={() => (query.trim() ? searched : screen)?.more()}>
+                  <button
+                    type="button"
+                    className="btn min-h-11"
+                    onClick={() => (query.trim() ? searched : screen)?.more()}
+                  >
                     More conversations
                   </button>
                 ) : null}
@@ -288,13 +378,26 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
             {conversation ? (
               <>
                 <header className="flex items-center gap-1 px-2 py-1 border-b border-[var(--line)]">
-                  <ChatTitle title={conversation.title} rename={async (title) => (await screen?.rename(title)) ?? false} />
-                  <button type="button" className="chat-round" aria-label="Delete" title="Delete" onClick={() => screen?.askDelete(true)}>
+                  <ChatTitle
+                    title={conversation.title}
+                    rename={async (title) => (await screen?.rename(title)) ?? false}
+                  />
+                  <button
+                    type="button"
+                    className="chat-round"
+                    aria-label="Delete"
+                    title="Delete"
+                    onClick={() => screen?.askDelete(true)}
+                  >
                     <Icon name="delete" />
                   </button>
                 </header>
                 {state?.confirmDelete ? (
-                  <div className="p-3 border-b border-[var(--line)] space-y-2" role="alertdialog" aria-label="Delete conversation">
+                  <div
+                    className="p-3 border-b border-[var(--line)] space-y-2"
+                    role="alertdialog"
+                    aria-label="Delete conversation"
+                  >
                     <p>Delete this conversation and its private files?</p>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -310,7 +413,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                       >
                         Delete conversation
                       </button>
-                      <button type="button" className="btn min-h-11" onClick={() => screen?.askDelete(false)}>
+                      <button
+                        type="button"
+                        className="btn min-h-11"
+                        onClick={() => screen?.askDelete(false)}
+                      >
                         Cancel
                       </button>
                     </div>
@@ -329,16 +436,30 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                     onClick={() => requestAnimationFrame(look)}
                   >
                     <div className="chat-transcript">
-                      {conversation.restored ? <p className="text-sm text-[var(--muted)]">The saved agent session was unavailable. The agent uses the conversation record.</p> : null}
+                      {conversation.restored ? (
+                        <p className="text-sm text-[var(--muted)]">
+                          The saved agent session was unavailable. The agent uses the conversation
+                          record.
+                        </p>
+                      ) : null}
                       {messages.map((message, place) => (
                         <Fragment key={message.id}>
                           {conversation.secretCards
-                            ?.filter((card) => !card.message && secretPlacement.get(card.id) === message.id)
+                            ?.filter(
+                              (card) =>
+                                !card.message && secretPlacement.get(card.id) === message.id,
+                            )
                             .map((card) => (
                               <SecretCard key={card.id} client={client} card={card} />
                             ))}
                           <ChatNotes before={messages[place - 1]?.model} message={message} />
-                          <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                          <ChatTurn
+                            message={message}
+                            paused={conversation.paused}
+                            crowded={conversation.crowded}
+                            ahead={state?.ahead ?? 0}
+                            actions={actions}
+                          />
                           {conversation.secretCards
                             ?.filter((card) => card.message === message.id)
                             .map((card) => (
@@ -362,7 +483,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                           <ChatCard key={card.id} card={card} client={client} />
                         ))}
                       {conversation.runs?.map((run) => (
-                        <section key={run.id} className="card min-w-0 space-y-2 p-4" aria-label="Live run">
+                        <section
+                          key={run.id}
+                          className="card min-w-0 space-y-2 p-4"
+                          aria-label="Live run"
+                        >
                           <h3 className="font-semibold break-words">{run.name}</h3>
                           <p role="status">{words.state(run.state).label}</p>
                           <ul className="text-sm">
@@ -372,7 +497,11 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                               </li>
                             ))}
                           </ul>
-                          <button type="button" className="btn min-h-11" onClick={() => onRun(run.id)}>
+                          <button
+                            type="button"
+                            className="btn min-h-11"
+                            onClick={() => onRun(run.id)}
+                          >
                             Open run
                           </button>
                         </section>
@@ -383,7 +512,13 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                             {ask.title} · Closed
                           </p>
                         ) : (
-                          <AskCard key={ask.id} client={client} device={browserDevice} ask={ask} onOpenRun={onRun} />
+                          <AskCard
+                            key={ask.id}
+                            client={client}
+                            device={browserDevice}
+                            ask={ask}
+                            onOpenRun={onRun}
+                          />
                         ),
                       )}
                       {conversation.awake ? (
@@ -415,25 +550,39 @@ export function ChatPage({ client, id, onHome, onOpen, onRun }: Props) {
                         const on = event.target.checked;
                         setSwitching(on);
                         setCardError("");
-                        void client.call("chat.without_asking", { id: conversation.id, on }).then((result) => {
-                          if (!result.ok) {
-                            setSwitching(undefined);
-                            setCardError(result.problems[0]?.text ?? "The setting could not be saved.");
-                          }
-                        });
+                        void client
+                          .call("chat.without_asking", { id: conversation.id, on })
+                          .then((result) => {
+                            if (!result.ok) {
+                              setSwitching(undefined);
+                              setCardError(
+                                result.problems[0]?.text ?? "The setting could not be saved.",
+                              );
+                            }
+                          });
                       }}
                     />
                     Do it without asking
                   </label>
                 </div>
                 <Announcer key={conversation.id} messages={conversation.messages} />
-                {withoutAsking ? <p className="px-3 text-sm">A web page or a log the agent reads could trick it into making a change.</p> : null}
+                {withoutAsking ? (
+                  <p className="px-3 text-sm">
+                    A web page or a log the agent reads could trick it into making a change.
+                  </p>
+                ) : null}
                 {cardError ? (
                   <p role="alert" className="px-3 text-sm">
                     {cardError}
                   </p>
                 ) : null}
-                <ChatBox client={client} id={conversation.id} onSend={toEnd} quota={quota} onOpen={onOpen} />
+                <ChatBox
+                  client={client}
+                  id={conversation.id}
+                  onSend={toEnd}
+                  quota={quota}
+                  onOpen={onOpen}
+                />
               </>
             ) : !id ? (
               <div className="chat-welcome">

@@ -1,18 +1,32 @@
 # Requires GITHUB_TOKEN for publishing only. Publication starts validation through
 # its ordinary GitHub pull request trigger (opened or synchronized).
+
 version: 1
 name: Design review
 title: "${{ steps.fetch.output.title }}"
+
 inputs:
-  pull_request: { type: number, default: 0 }
-  focus: { type: string, default: "" }
-  target: { type: number, default: 9 }
-  fix: { type: boolean, default: true }
-concurrency: { key: "design-${{ inputs.pull_request }}", on_conflict: queue }
+  pull_request:
+    type: number
+    default: 0
+  focus:
+    type: string
+    default: ""
+  target:
+    type: number
+    default: 9
+  fix:
+    type: boolean
+    default: true
+concurrency:
+  key: "design-${{ inputs.pull_request }}"
+  on_conflict: queue
+
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
   ref: main
+
 steps:
   - id: fetch
     type: script
@@ -71,6 +85,7 @@ steps:
         definition: branch ? readFileSync(work + "/definition", "utf8") : "",
       }));
       SCRIPT
+
   - id: install
     type: script
     image: "node:24"
@@ -82,17 +97,21 @@ steps:
       npm install --loglevel error --prefix "$work" bun@1.5.0
       "$work/node_modules/.bin/bun" install --frozen-lockfile --libc=glibc
       cp -L "$work/node_modules/.bin/bun" node_modules/.bin/runvo-bun
+
   - id: before
     type: script
     image: &browser "mcr.microsoft.com/playwright:v1.66.1-noble"
     network: []
-    resources: { memory: 2g }
-    env: { TMPDIR: /dev/shm }
+    resources:
+      memory: 2g
+    env:
+      TMPDIR: /dev/shm
     run: |
       set -eu
       test ! -e .runvo-design
       node_modules/.bin/runvo-bun tests/design/shots.ts .runvo-design/before
       node_modules/.bin/runvo-bun tests/design/review.ts challenge before
+
   - id: council
     parallel:
       - id: claude
@@ -114,12 +133,23 @@ steps:
           additionalProperties: false
           required: [word, overall, areas, findings, keep, raises_by_one, outcomes]
           properties:
-            word: { type: string }
+            word:
+              type: string
             overall: &score { type: number, description: "A score from 0 to 10, inclusive." }
             areas:
               type: object
               additionalProperties: false
-              required: [hierarchy, type, consistency, layout, navigation, wording, affordance, feedback_states, contrast_targets, first_use]
+              required:
+                - hierarchy
+                - type
+                - consistency
+                - layout
+                - navigation
+                - wording
+                - affordance
+                - feedback_states
+                - contrast_targets
+                - first_use
               properties:
                 hierarchy: *score
                 type: *score
@@ -138,22 +168,34 @@ steps:
                 required: [picture, box, problem, why, change, severity]
                 additionalProperties: false
                 properties:
-                  picture: { type: string }
+                  picture:
+                    type: string
                   box:
                     type: object
                     additionalProperties: false
                     required: [x, y, width, height]
                     properties:
-                      x: { type: integer }
-                      y: { type: integer }
-                      width: { type: integer }
-                      height: { type: integer }
-                  problem: { type: string }
-                  why: { type: string }
-                  change: { type: string }
-                  severity: { type: string, enum: [high, medium, low] }
-            keep: { type: string }
-            raises_by_one: { type: string }
+                      x:
+                        type: integer
+                      y:
+                        type: integer
+                      width:
+                        type: integer
+                      height:
+                        type: integer
+                  problem:
+                    type: string
+                  why:
+                    type: string
+                  change:
+                    type: string
+                  severity:
+                    type: string
+                    enum: [high, medium, low]
+            keep:
+              type: string
+            raises_by_one:
+              type: string
             outcomes:
               type: array
               items:
@@ -161,19 +203,29 @@ steps:
                 additionalProperties: false
                 required: [point, verdict, note, box]
                 properties:
-                  point: { type: string }
-                  verdict: { type: string, enum: [solved, unchanged, worse, not_visible] }
-                  note: { type: string }
+                  point:
+                    type: string
+                  verdict:
+                    type: string
+                    enum: [solved, unchanged, worse, not_visible]
+                  note:
+                    type: string
                   box:
                     type: ["null", object]
                     additionalProperties: false
                     required: [picture, x, y, width, height]
                     properties:
-                      picture: { type: string }
-                      x: { type: integer }
-                      y: { type: integer }
-                      width: { type: integer }
-                      height: { type: integer }
+                      picture:
+                        type: string
+                      x:
+                        type: integer
+                      y:
+                        type: integer
+                      width:
+                        type: integer
+                      height:
+                        type: integer
+
       - id: codex
         type: agent
         agent: codex
@@ -184,6 +236,7 @@ steps:
         continue_on_error: true
         prompt: *review
         output_schema: *review_schema
+
       - id: agy
         type: agent
         agent: agy
@@ -194,6 +247,7 @@ steps:
         continue_on_error: true
         prompt: *review
         output_schema: *review_schema
+
   - id: scores
     type: script
     image: *browser
@@ -205,6 +259,7 @@ steps:
       CODEX: "${{ steps.codex.output }}"
       AGY: "${{ steps.agy.output }}"
     run: node_modules/.bin/runvo-bun tests/design/review.ts summarize
+
   - id: synthesis
     type: agent
     pick_from: building
@@ -229,11 +284,21 @@ steps:
             additionalProperties: false
             required: [findings, change, pages, paths, conflict]
             properties:
-              findings: { type: array, items: { type: integer } }
-              change: { type: string }
-              pages: { type: string }
-              paths: { type: array, items: { type: string } }
-              conflict: { type: string }
+              findings:
+                type: array
+                items:
+                  type: integer
+              change:
+                type: string
+              pages:
+                type: string
+              paths:
+                type: array
+                items:
+                  type: string
+              conflict:
+                type: string
+
   - id: proposal
     type: script
     image: *browser
@@ -243,14 +308,18 @@ steps:
       FIX: "${{ inputs.fix }}"
       TARGET: "${{ inputs.target }}"
     run: node_modules/.bin/runvo-bun tests/design/review.ts propose
+
   - id: approval
     type: approval
-    when: { steps.proposal.output.ask: true }
+    when:
+      steps.proposal.output.ask: true
     message: "Fix these?"
     show: [steps.proposal.output.summary]
     on_reject: continue
     on_expire: continue
-    interaction: { notify: [telegram] }
+    interaction:
+      notify: [telegram]
+
   - id: repair
     type: agent
     when: &approved { steps.approval.output.answer: approved }
@@ -264,6 +333,7 @@ steps:
       Edit only the approved paths: ${{ steps.proposal.output.paths }}
 
       Use existing components and classes. Modify only these points and their tests. Reuse or adjust existing tests and add coverage where it is missing. Treat the pictures as evidence. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Do not commit or change the design-review machinery. Run bun run fix, bun run check, and the tests of the folders you changed with TMPDIR=/dev/shm. Keep a short account of which points changed.
+
   - id: checks
     when: *approved
     fix:
@@ -279,36 +349,45 @@ steps:
         workspace: read_only
         image: "oven/bun:1.5.0"
         retry: 1
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun run check
+
       - id: rules
         type: script
         image: "oven/bun:1.5.0"
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens tests/models
+
       - id: services
         type: script
         image: "node:24"
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: TMPDIR=/dev/shm node_modules/.bin/runvo-bun test --timeout 120000 packages/services plan/pipelines
+
       - id: programs
         type: script
         image: "oven/bun:1.5.0"
         retry: 1
-        resources: { memory: 4g }
+        resources:
+          memory: 4g
         run: |
           set -eu
           export TMPDIR=/dev/shm
           bun test --timeout 120000 packages/agents apps/setup apps/cli apps/server apps/shim
           bun test tests/setup/update.test.ts
+
       - id: pages
         type: script
         image: *browser
         network: []
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: |
           set -eu
           export TMPDIR=/dev/shm
@@ -320,13 +399,16 @@ steps:
           bun node_modules/vite/bin/vite.js build apps/web --configLoader runner --outDir "$build" --emptyOutDir --bypass-lock
           ln -sT "$build" apps/web/dist
           bun run test:web
+
   - id: after
     type: script
     when: *approved
     image: *browser
     network: []
-    resources: { memory: 2g }
-    env: { TMPDIR: /dev/shm }
+    resources:
+      memory: 2g
+    env:
+      TMPDIR: /dev/shm
     run: |
       set -eu
       # Earlier reviewers' reports are already saved as artifacts.
@@ -335,6 +417,7 @@ steps:
       rm -f .runvo-design/round-one.json
       node_modules/.bin/runvo-bun tests/design/shots.ts .runvo-design/after
       node_modules/.bin/runvo-bun tests/design/review.ts challenge after
+
   - id: second
     when: *approved
     parallel:
@@ -356,6 +439,7 @@ steps:
           For each point give its D-number in outcomes, a verdict (solved, unchanged, worse, not_visible) and a short description comparing the pictures. Read comparison-points.json in /workspace/.runvo-design for the numbered BEFORE boxes. In each outcome, give the matching AFTER box for the same element or region, including the AFTER filename, even if it moved. Use null if you cannot locate it.
           ${{ steps.proposal.output.definition }}
         output_schema: *review_schema
+
       - id: codex_after
         type: agent
         agent: codex
@@ -366,6 +450,7 @@ steps:
         continue_on_error: true
         prompt: *revisit
         output_schema: *review_schema
+
       - id: agy_after
         type: agent
         agent: agy
@@ -376,6 +461,7 @@ steps:
         continue_on_error: true
         prompt: *revisit
         output_schema: *review_schema
+
   - id: report
     type: script
     when: *approved
@@ -389,6 +475,7 @@ steps:
       AGY: "${{ steps.agy_after.output }}"
       FIRST: "${{ steps.scores.output }}"
     run: node_modules/.bin/runvo-bun tests/design/review.ts finish
+
   - id: patch
     type: script
     when: *approved
@@ -419,6 +506,7 @@ steps:
       test -s "$patch" || { echo "The agent changed nothing." >&2; exit 1; }
       find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       mv "$patch" change.patch
+
   - id: scope
     type: agent
     when: *approved
@@ -434,8 +522,11 @@ steps:
       additionalProperties: false
       required: [within_scope, reason]
       properties:
-        within_scope: { type: boolean }
-        reason: { type: string }
+        within_scope:
+          type: boolean
+        reason:
+          type: string
+
   - id: publish
     type: script
     when:

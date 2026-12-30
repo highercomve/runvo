@@ -71,7 +71,9 @@ function countSteps(pipeline: Pipeline): number {
   return count;
 }
 
-type FoundStep = { rowIndex: number; inGroup: false; step: Step } | { rowIndex: number; inGroup: true; groupIndex: number; group: Group; step: Step };
+type FoundStep =
+  | { rowIndex: number; inGroup: false; step: Step }
+  | { rowIndex: number; inGroup: true; groupIndex: number; group: Group; step: Step };
 
 function findStep(pipeline: Pipeline, id: StepName): FoundStep | undefined {
   for (let rowIndex = 0; rowIndex < pipeline.steps.length; rowIndex++) {
@@ -111,7 +113,8 @@ function makeGroupId(members: StepName[], used: Set<StepName>): StepName {
 function problemsOf(error: z.ZodError, step?: StepName): Problem[] {
   return explain(error.issues).map(({ text, path }) => {
     const field = path.map(String).join(".") || undefined;
-    const at = step || field ? { ...(step ? { step } : {}), ...(field ? { field } : {}) } : undefined;
+    const at =
+      step || field ? { ...(step ? { step } : {}), ...(field ? { field } : {}) } : undefined;
     return { code: "invalid", text, ...(at ? { at } : {}) };
   });
 }
@@ -145,10 +148,14 @@ function removeFromLocation(pipeline: Pipeline, id: StepName): Result<Step> {
       } else {
         for (const [k, v] of Object.entries(group.when)) {
           if (Object.hasOwn(last.when, k) && !deepEqual(last.when[k], v)) {
-            return refuse("invalid", `Cannot unwrap group "${group.id}": its "when" conflicts with step "${last.id}" on "${k}". Remove one of the two conditions first`, {
-              step: last.id,
-              field: "when",
-            });
+            return refuse(
+              "invalid",
+              `Cannot unwrap group "${group.id}": its "when" conflicts with step "${last.id}" on "${k}". Remove one of the two conditions first`,
+              {
+                step: last.id,
+                field: "when",
+              },
+            );
           }
         }
         last.when = { ...clone(group.when), ...clone(last.when) };
@@ -172,20 +179,23 @@ function insertAt(pipeline: Pipeline, step: Step, at: Place): Result<void> {
 
   if ("before" in at) {
     const target = findStep(pipeline, at.before);
-    if (!target) return refuse("not_found", `Step "${at.before}" does not exist`, { step: at.before });
+    if (!target)
+      return refuse("not_found", `Step "${at.before}" does not exist`, { step: at.before });
     pipeline.steps.splice(target.rowIndex, 0, step);
     return ok(undefined);
   }
 
   if ("after" in at) {
     const target = findStep(pipeline, at.after);
-    if (!target) return refuse("not_found", `Step "${at.after}" does not exist`, { step: at.after });
+    if (!target)
+      return refuse("not_found", `Step "${at.after}" does not exist`, { step: at.after });
     pipeline.steps.splice(target.rowIndex + 1, 0, step);
     return ok(undefined);
   }
 
   const target = findStep(pipeline, at.beside);
-  if (!target) return refuse("not_found", `Step "${at.beside}" does not exist`, { step: at.beside });
+  if (!target)
+    return refuse("not_found", `Step "${at.beside}" does not exist`, { step: at.beside });
 
   if (target.inGroup) {
     target.group.parallel.splice(target.groupIndex + 1, 0, step);
@@ -207,7 +217,11 @@ function replaceRefInTemplate(text: string, from: string, to: string): string {
   return text.replace(/\$\{\{[\s\S]*?\}\}/g, (expr) => expr.replace(ref, to));
 }
 
-function renameConditionKeys(when: Record<string, unknown>, from: string, to: string): Record<string, unknown> {
+function renameConditionKeys(
+  when: Record<string, unknown>,
+  from: string,
+  to: string,
+): Record<string, unknown> {
   const keyRef = new RegExp(`^(\\s*)${escapeRegExp(from)}(?![a-zA-Z0-9_-])`);
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(when)) {
@@ -217,7 +231,8 @@ function renameConditionKeys(when: Record<string, unknown>, from: string, to: st
 }
 
 function renameMaker(item: Step | Group, from: StepName, to: StepName): void {
-  const setting = isGroup(item) || item.type === "script" ? item.fix : item.type === "agent" ? item : undefined;
+  const setting =
+    isGroup(item) || item.type === "script" ? item.fix : item.type === "agent" ? item : undefined;
   if (setting?.other_maker_than === from) setting.other_maker_than = to;
 }
 
@@ -272,7 +287,12 @@ function renameRefsInPipeline(pipeline: Pipeline, from: string, to: string): voi
   }
 }
 
-function applyFieldPath(target: Record<string, unknown>, path: string, value: unknown, stepId: StepName): Result<void> {
+function applyFieldPath(
+  target: Record<string, unknown>,
+  path: string,
+  value: unknown,
+  stepId: StepName,
+): Result<void> {
   const parts = path.split(".");
   if (parts.length === 0 || parts.some((p) => p.length === 0)) {
     return refuse("invalid", `Invalid field path "${path}"`, { step: stepId, field: path });
@@ -357,10 +377,15 @@ function validatePipeline(candidate: Pipeline): Result<Pipeline> {
 }
 
 function layoutSignature(pipeline: Pipeline): string {
-  return JSON.stringify(pipeline.steps.map((item) => (isGroup(item) ? item.parallel.map((m) => m.id) : item.id)));
+  return JSON.stringify(
+    pipeline.steps.map((item) => (isGroup(item) ? item.parallel.map((m) => m.id) : item.id)),
+  );
 }
 
-function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1]): Result<Pipeline> {
+function applyEdit(
+  pipeline: Pipeline,
+  edit: Parameters<PipelineEdit["apply"]>[1],
+): Result<Pipeline> {
   const next = clone(pipeline);
 
   switch (edit.do) {
@@ -389,16 +414,28 @@ function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1
         return refuse("not_found", `Step "${edit.step}" does not exist`, { step: edit.step });
       }
       if (typeof edit.at === "object") {
-        const refId = "before" in edit.at ? edit.at.before : "after" in edit.at ? edit.at.after : edit.at.beside;
+        const refId =
+          "before" in edit.at
+            ? edit.at.before
+            : "after" in edit.at
+              ? edit.at.after
+              : edit.at.beside;
         if (refId === edit.step) {
-          return refuse("invalid", `Cannot move step "${edit.step}" relative to itself`, { step: edit.step });
+          return refuse("invalid", `Cannot move step "${edit.step}" relative to itself`, {
+            step: edit.step,
+          });
         }
         const target = findStep(next, refId);
         if (!target) {
           return refuse("not_found", `Step "${refId}" does not exist`, { step: refId });
         }
         // Moving a step beside another member of the same group keeps the group unchanged.
-        if ("beside" in edit.at && source.inGroup && target.inGroup && source.rowIndex === target.rowIndex) {
+        if (
+          "beside" in edit.at &&
+          source.inGroup &&
+          target.inGroup &&
+          source.rowIndex === target.rowIndex
+        ) {
           const group = source.group;
           group.parallel.splice(source.groupIndex, 1);
           const newTargetIdx = group.parallel.findIndex((m) => m.id === refId);
@@ -433,10 +470,14 @@ function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1
       }
       const validName = stepName.safeParse(edit.to);
       if (!validName.success) {
-        return refuse("invalid", validName.error.issues[0]?.message ?? `Invalid step name "${edit.to}"`, {
-          step: edit.step,
-          field: "id",
-        });
+        return refuse(
+          "invalid",
+          validName.error.issues[0]?.message ?? `Invalid step name "${edit.to}"`,
+          {
+            step: edit.step,
+            field: "id",
+          },
+        );
       }
       if (edit.to === edit.step) return ok(next);
       if (allIds(next).has(edit.to)) {
@@ -447,25 +488,34 @@ function applyEdit(pipeline: Pipeline, edit: Parameters<PipelineEdit["apply"]>[1
       }
       found.step.id = edit.to;
       renameRefsInPipeline(next, `steps.${edit.step}`, `steps.${edit.to}`);
-      for (const item of next.steps) for (const step of isGroup(item) ? [item, ...item.parallel] : [item]) renameMaker(step, edit.step, edit.to);
+      for (const item of next.steps)
+        for (const step of isGroup(item) ? [item, ...item.parallel] : [item])
+          renameMaker(step, edit.step, edit.to);
       return validatePipeline(next);
     }
 
     case "rename_input": {
       const inputs = Object.entries(next.inputs ?? {});
       const refused = (text: string) => refuse("invalid", text, { field: "inputs" });
-      if (!inputs.some(([name]) => name === edit.input)) return refused(`Input "${edit.input}" does not exist`);
-      if (!parseRef(`inputs.${edit.to}`).ok) return refused(`"${edit.to}" can't be the name of an input. Use letters, digits, - and _`);
+      if (!inputs.some(([name]) => name === edit.input))
+        return refused(`Input "${edit.input}" does not exist`);
+      if (!parseRef(`inputs.${edit.to}`).ok)
+        return refused(`"${edit.to}" can't be the name of an input. Use letters, digits, - and _`);
       if (edit.to === edit.input) return ok(next);
-      if (inputs.some(([name]) => name === edit.to)) return refused(`An input named "${edit.to}" already exists`);
-      next.inputs = Object.fromEntries(inputs.map(([name, rule]) => [name === edit.input ? edit.to : name, rule]));
+      if (inputs.some(([name]) => name === edit.to))
+        return refused(`An input named "${edit.to}" already exists`);
+      next.inputs = Object.fromEntries(
+        inputs.map(([name, rule]) => [name === edit.input ? edit.to : name, rule]),
+      );
       renameRefsInPipeline(next, `inputs.${edit.input}`, `inputs.${edit.to}`);
       return validatePipeline(next);
     }
 
     case "change": {
       if (hasGroupId(next, edit.step)) {
-        return refuse("invalid", `"${edit.step}" is a parallel group, not a step`, { step: edit.step });
+        return refuse("invalid", `"${edit.step}" is a parallel group, not a step`, {
+          step: edit.step,
+        });
       }
       const found = findStep(next, edit.step);
       if (!found) {
@@ -558,7 +608,13 @@ function stripId(step: Step): Record<string, unknown> {
   return out;
 }
 
-function diffObjects(before: Record<string, unknown>, after: Record<string, unknown>, prefix: string, step: StepName | undefined, out: DiffEntry[]): void {
+function diffObjects(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  prefix: string,
+  step: StepName | undefined,
+  out: DiffEntry[],
+): void {
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   for (const key of keys) {
     if (step !== undefined && key === "id" && prefix === "") continue;
@@ -567,7 +623,11 @@ function diffObjects(before: Record<string, unknown>, after: Record<string, unkn
     if (b === undefined && a === undefined) continue;
     const field = prefix ? `${prefix}.${key}` : key;
     if (deepEqual(b, a)) continue;
-    if ((isPlainObject(b) && isPlainObject(a)) || (b === undefined && isPlainObject(a) && Object.keys(a).length > 0) || (a === undefined && isPlainObject(b) && Object.keys(b).length > 0)) {
+    if (
+      (isPlainObject(b) && isPlainObject(a)) ||
+      (b === undefined && isPlainObject(a) && Object.keys(a).length > 0) ||
+      (a === undefined && isPlainObject(b) && Object.keys(b).length > 0)
+    ) {
       diffObjects(isPlainObject(b) ? b : {}, isPlainObject(a) ? a : {}, field, step, out);
     } else {
       out.push({ ...(step !== undefined ? { step } : {}), field, before: b, after: a });
@@ -591,7 +651,10 @@ function describePlace(pipeline: Pipeline, entry: StepEntry): string {
   return `after ${prev.id}`;
 }
 
-function rowNeighbours(pipeline: Pipeline, entry: StepEntry): { prev: string | null; next: string | null } {
+function rowNeighbours(
+  pipeline: Pipeline,
+  entry: StepEntry,
+): { prev: string | null; next: string | null } {
   const rowKey = (index: number): string | null => {
     const item = pipeline.steps[index];
     if (!item) return null;
@@ -616,7 +679,10 @@ function normalizeStepRefs(step: Step, renamedIds: Map<StepName, StepName>): Ste
   return copy;
 }
 
-function normalizeConditionRefs(when: Record<string, unknown> | undefined, renamedIds: Map<StepName, StepName>): Record<string, unknown> | undefined {
+function normalizeConditionRefs(
+  when: Record<string, unknown> | undefined,
+  renamedIds: Map<StepName, StepName>,
+): Record<string, unknown> | undefined {
   if (!when || renamedIds.size === 0) return when;
   let current = clone(when);
   for (const [oldId, newId] of renamedIds) {
@@ -625,7 +691,10 @@ function normalizeConditionRefs(when: Record<string, unknown> | undefined, renam
   return current;
 }
 
-function normalizeTemplateRefs(text: string | undefined, renamedIds: Map<StepName, StepName>): string | undefined {
+function normalizeTemplateRefs(
+  text: string | undefined,
+  renamedIds: Map<StepName, StepName>,
+): string | undefined {
   if (text === undefined || renamedIds.size === 0) return text;
   let current = text;
   for (const [oldId, newId] of renamedIds) {
@@ -638,7 +707,9 @@ type MatchedPair = { before: StepEntry; after: StepEntry; exactRename: boolean }
 
 function findMovedPairs(pairs: MatchedPair[]): Set<MatchedPair> {
   if (pairs.length <= 1) return new Set();
-  const ordered = [...pairs].sort((a, b) => a.before.rowIndex - b.before.rowIndex || a.before.groupIndex - b.before.groupIndex);
+  const ordered = [...pairs].sort(
+    (a, b) => a.before.rowIndex - b.before.rowIndex || a.before.groupIndex - b.before.groupIndex,
+  );
   const n = ordered.length;
   const dp = new Array<number>(n).fill(1);
   const prev = new Array<number>(n).fill(-1);
@@ -649,10 +720,13 @@ function findMovedPairs(pairs: MatchedPair[]): Set<MatchedPair> {
     for (let i = 0; i < j; i++) {
       const pi = ordered[i];
       if (!pi) continue;
-      // Preserve both row order and group membership: two kept steps share a row after iff they shared one before.
+      // Preserve both row order and group membership: two kept steps share a row after iff they
+      // shared one before.
       const sameBefore = pj.before.rowIndex === pi.before.rowIndex;
       const sameAfter = pj.after.rowIndex === pi.after.rowIndex;
-      const follows = sameBefore ? sameAfter && pj.after.groupIndex > pi.after.groupIndex : pj.after.rowIndex > pi.after.rowIndex;
+      const follows = sameBefore
+        ? sameAfter && pj.after.groupIndex > pi.after.groupIndex
+        : pj.after.rowIndex > pi.after.rowIndex;
       if (follows && (dp[i] ?? 0) + 1 > (dp[j] ?? 0)) {
         dp[j] = (dp[i] ?? 0) + 1;
         prev[j] = i;
@@ -723,7 +797,9 @@ export const pipelineEdit: PipelineEdit = {
     // Pass 1: exact body match (ignoring id).
     for (const r of removed) {
       const body = stripId(r.step);
-      const match = added.find((a) => !usedAdded.has(a.step.id) && deepEqual(body, stripId(a.step)));
+      const match = added.find(
+        (a) => !usedAdded.has(a.step.id) && deepEqual(body, stripId(a.step)),
+      );
       if (match) {
         usedAdded.add(match.step.id);
         renamedIds.set(r.step.id, match.step.id);
@@ -797,7 +873,13 @@ export const pipelineEdit: PipelineEdit = {
       }
       if (!pair.exactRename) {
         const normalizedBefore = normalizeStepRefs(pair.before.step, renamedIds);
-        diffObjects(normalizedBefore as Record<string, unknown>, pair.after.step as Record<string, unknown>, "", pair.after.step.id, diffs);
+        diffObjects(
+          normalizedBefore as Record<string, unknown>,
+          pair.after.step as Record<string, unknown>,
+          "",
+          pair.after.step.id,
+          diffs,
+        );
       }
     }
 
@@ -811,12 +893,19 @@ export const pipelineEdit: PipelineEdit = {
       if (!deepEqual(oldWhen, item.when)) {
         diffs.push({ step: item.id, field: "when", before: oldGroup.when, after: item.when });
       }
-      const oldFix = oldGroup.fix?.prompt ? { ...oldGroup.fix, prompt: normalizeTemplateRefs(oldGroup.fix.prompt, renamedIds) } : oldGroup.fix;
+      const oldFix = oldGroup.fix?.prompt
+        ? { ...oldGroup.fix, prompt: normalizeTemplateRefs(oldGroup.fix.prompt, renamedIds) }
+        : oldGroup.fix;
       if (!deepEqual(oldFix, item.fix)) {
         diffs.push({ step: item.id, field: "fix", before: oldGroup.fix, after: item.fix });
       }
       if (!deepEqual(oldGroup.fail_fast, item.fail_fast)) {
-        diffs.push({ step: item.id, field: "fail_fast", before: oldGroup.fail_fast, after: item.fail_fast });
+        diffs.push({
+          step: item.id,
+          field: "fail_fast",
+          before: oldGroup.fail_fast,
+          after: item.fail_fast,
+        });
       }
     }
 

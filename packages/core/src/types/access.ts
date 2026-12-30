@@ -2,7 +2,10 @@ import type { ConversationId, PipelineId, ProjectId, Result, RunId, UserId } fro
 import type { Compiled } from "./pipeline";
 import type { Actor } from "./runs";
 
-/** Every action of the app by name. `api.ts` must describe each one, and `AccessTable` must decide on each one, or it doesn't compile. */
+/**
+ * Every action of the app by name. `api.ts` must describe each one, and `AccessTable` must decide
+ * on each one, or it doesn't compile.
+ */
 export type Action =
   | "project.list"
   | "project.setup"
@@ -177,32 +180,76 @@ export type Action =
   | "system.recovery_make"
   | "system.recovery_confirm"
   | "system.audit";
-/** What the audit log names: also what is only done at the computer itself, never through the `Door`. */
-export type AuditAction = Action | "person.reset_password" | "knowledge.suggest" | "run.explain_failure" | "run.fix_failure" | "trigger.trust" | "system.backup_scheduled";
+
+/**
+ * What the audit log names: also what is only done at the computer itself, never through the
+ * `Door`.
+ */
+export type AuditAction =
+  | Action
+  | "person.reset_password"
+  | "knowledge.suggest"
+  | "run.explain_failure"
+  | "run.fix_failure"
+  | "trigger.trust"
+  | "system.backup_scheduled";
+
 /** Where a request came in. The same person may do less from some places. */
-export type Entry = "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
+export type Entry =
+  "app" | "public_app" | "cli" | "telegram" | "slack" | "email_link" | "main_agent" | "service";
+
 /** The scope of a CLI key, carried on the caller when authenticated by `Authorization: Bearer`. */
-export type KeyScope = { id: string; name: string; may: "read" | "read_and_run" | "use_everything"; projects: ProjectId[] | "all"; pipelines?: PipelineId[]; propose?: boolean };
-export type Caller = { actor: Actor; entry: Entry; key?: KeyScope; chatStart?: ConversationId; chatStops?: RunId[] };
+export type KeyScope = {
+  id: string;
+  name: string;
+  may: "read" | "read_and_run" | "use_everything";
+  projects: ProjectId[] | "all";
+  pipelines?: PipelineId[];
+  propose?: boolean;
+};
+
+export type Caller = {
+  actor: Actor;
+  entry: Entry;
+  key?: KeyScope;
+  chatStart?: ConversationId;
+  chatStops?: RunId[];
+};
+
 export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";
-export type Subject = { pipeline?: PipelineId; project?: ProjectId; owner?: UserId; fields?: string[]; trust?: Trust };
+
+export type Subject = {
+  pipeline?: PipelineId;
+  project?: ProjectId;
+  owner?: UserId;
+  fields?: string[];
+  trust?: Trust;
+};
+
 /** Every action needs a line. An entry that isn't named in it gets "no". */
 export type AccessTable = Record<Action, Partial<Record<Entry, Verdict>>>;
+
 export interface AccessRules {
   table: AccessTable;
   can(caller: Caller, action: Action, on: Subject): Verdict;
 }
+
 /** Limits that hold for everybody. Asked when saving and again before every start and Resume. */
 export interface PolicyRules {
-  check(compiled: Compiled, context: { project: ProjectId; trust: Trust; images: string[] }): Result<null>;
+  check(
+    compiled: Compiled,
+    context: { project: ProjectId; trust: Trust; images: string[] },
+  ): Result<null>;
 }
 
 export type Trust = "trusted" | "untrusted" | "run_as_trusted";
+
 export type Origin = {
   starter: "owner" | "trusted_author" | "authenticated" | "stranger" | "chat_rule";
   code: { none: true } | { repositoryListed: boolean; sameRepository: boolean; onBranch: boolean };
   text: { by: "trusted" | "stranger" | "unknown" }[];
 };
+
 /** The lowest of who started it, the code and the text. A failed lookup counts as not trusted. */
 export interface TrustRules {
   of(origin: Origin): { trust: Trust; because: string };

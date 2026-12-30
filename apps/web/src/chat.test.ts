@@ -9,7 +9,9 @@ const first = "01900000-0000-7000-8000-000000000001";
 const login = id<"login">().parse("01900000-0000-7000-8000-000000000002");
 const title = "A private conversation";
 const at = Date.now();
-const mime = (path: string) => (path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html");
+
+const mime = (path: string) =>
+  path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
 
 test("chat can be configured and used with a keyboard at 360 and 1400 pixels", async () => {
   const ok = (value: unknown) => Response.json({ ok: true, value });
@@ -17,7 +19,10 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
   let event = 0;
   function changed(what = "chat") {
     const number = ++event;
-    for (const connection of subscribers) connection.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
+    for (const connection of subscribers)
+      connection.enqueue(
+        `id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`,
+      );
   }
   let ready = false;
   let chosen = false;
@@ -26,11 +31,29 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
   let messages: Message[] = [];
   let sentToMain = false;
   const thread = { id: first, title, kind: "normal" };
-  const older = Array.from({ length: 10 }, (_, index) => ({ ...thread, id: `previous-${index}`, title: `Previous chat ${index}`, at }));
-  const defaultModel = { agent: "claude", model: "cli-model", effort: "deep", name: "Offered model" };
+  const older = Array.from({ length: 10 }, (_, index) => ({
+    ...thread,
+    id: `previous-${index}`,
+    title: `Previous chat ${index}`,
+    at,
+  }));
+  const defaultModel = {
+    agent: "claude",
+    model: "cli-model",
+    effort: "deep",
+    name: "Offered model",
+  };
   const settings = () => ({
     agents: [
-      { login, agent: "claude", name: "Claude Code", state: ready ? "ready" : "signed_out", slots: 2, working: 0, workingOn: [] },
+      {
+        login,
+        agent: "claude",
+        name: "Claude Code",
+        state: ready ? "ready" : "signed_out",
+        slots: 2,
+        working: 0,
+        workingOn: [],
+      },
       { agent: "codex", name: "Codex", state: "signed_out", slots: 2, working: 0, workingOn: [] },
     ],
     ...(chosen && { choice: defaultModel, model: defaultModel }),
@@ -38,24 +61,46 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
   const open = () => ({
     ...thread,
     unsent: [],
-    ...(chosen && { model: { agent: "claude", model: "cli-model", effort: "deep", name: "Offered model" } }),
+    ...(chosen && {
+      model: { agent: "claude", model: "cli-model", effort: "deep", name: "Offered model" },
+    }),
     messages,
     paused,
     restored: false,
     crowded: false,
     working: messages.some(({ state }) => state === "running" || state === "waiting"),
   });
-  const raw = "<script>window.chatWasExecuted = true</script> [docs](https://example.org/help) [unsafe](javascript:alert) [mail](mailto:owner@example.org) hi\u202e";
+  const raw =
+    "<script>window.chatWasExecuted = true</script> [docs](https://example.org/help) [unsafe](javascript:alert) [mail](mailto:owner@example.org) hi\u202e";
   const replaceReply = (text: string) => {
     messages = messages.map((message, index) =>
       index === 0
         ? {
             ...message,
             reply: [
-              { is: "activity", activity: { id: "tool", kind: "command", status: "done", title: "Read folder", begin: at, result: { stdout: "private.txt", exitCode: 0 } } },
               {
                 is: "activity",
-                activity: { id: "agent", kind: "subagent", status: "done", title: "Look around", begin: at, end: at, input: { description: "Look around", prompt: "Look" }, result: "Looked" },
+                activity: {
+                  id: "tool",
+                  kind: "command",
+                  status: "done",
+                  title: "Read folder",
+                  begin: at,
+                  result: { stdout: "private.txt", exitCode: 0 },
+                },
+              },
+              {
+                is: "activity",
+                activity: {
+                  id: "agent",
+                  kind: "subagent",
+                  status: "done",
+                  title: "Look around",
+                  begin: at,
+                  end: at,
+                  input: { description: "Look around", prompt: "Look" },
+                  result: "Looked",
+                },
               },
               {
                 is: "activity",
@@ -66,7 +111,8 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
                   status: "done",
                   title: "Helper",
                   begin: at,
-                  result: "[nested mail](mailto:owner@example.org) [nested docs](https://example.org/nested)",
+                  result:
+                    "[nested mail](mailto:owner@example.org) [nested docs](https://example.org/nested)",
                 },
               },
               { is: "text", markdown: text },
@@ -93,14 +139,33 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
             subscribers.delete(controller);
           },
         });
-        return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
+        return new Response(stream.pipeThrough(new TextEncoderStream()), {
+          headers: { "content-type": "text/event-stream" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
-        const body: { input?: { text?: string; main?: boolean; message?: string; action?: string; model?: string; search?: string } } = req.method === "POST" ? await req.json() : {};
-        const input: typeof body.input = body.input ?? JSON.parse(url.searchParams.get("input") ?? "{}");
+        const body: {
+          input?: {
+            text?: string;
+            main?: boolean;
+            message?: string;
+            action?: string;
+            model?: string;
+            search?: string;
+          };
+        } = req.method === "POST" ? await req.json() : {};
+        const input: typeof body.input =
+          body.input ?? JSON.parse(url.searchParams.get("input") ?? "{}");
         switch (url.pathname.slice(5)) {
           case "system.status":
-            return ok({ version: "1", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+            return ok({
+              version: "1",
+              api: 1,
+              needsSetUp: false,
+              signedIn: true,
+              problems: [],
+              recoveryConfirmed: true,
+            });
           case "person.me":
             return ok({ id: first, name: "Owner", entry: "app", csrf: "fixture" });
           case "inbox.list":
@@ -118,7 +183,10 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
             changed("agents");
             return ok({ terminal: login });
           case "agent.choices":
-            return ok({ models: [{ id: "cli-model", name: "Offered model", efforts: ["deep"] }], at });
+            return ok({
+              models: [{ id: "cli-model", name: "Offered model", efforts: ["deep"] }],
+              at,
+            });
           case "chat.configure":
             chosen = input?.model === "cli-model";
             changed("agents");
@@ -128,7 +196,12 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
             changed();
             return ok(open());
           case "chat.list":
-            return ok({ items: (opened && messages.length ? [...older, thread] : older).filter(({ title }) => !input?.search || title.toLowerCase().includes(input.search.toLowerCase())) });
+            return ok({
+              items: (opened && messages.length ? [...older, thread] : older).filter(
+                ({ title }) =>
+                  !input?.search || title.toLowerCase().includes(input.search.toLowerCase()),
+              ),
+            });
           case "chat.get":
             return ok(open());
           case "chat.send": {
@@ -146,12 +219,19 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
           }
           case "chat.stop_turn":
             paused = false;
-            messages = messages.map((message) => ({ ...message, state: message.state === "waiting" ? "not_sent" : "stopped" }));
+            messages = messages.map((message) => ({
+              ...message,
+              state: message.state === "waiting" ? "not_sent" : "stopped",
+            }));
             changed();
             return ok(null);
           case "chat.pending":
             messages =
-              input?.action === "remove" ? messages.filter(({ id }) => id !== input.message) : messages.map((message) => (message.id === input?.message ? { ...message, state: "answered" } : message));
+              input?.action === "remove"
+                ? messages.filter(({ id }) => id !== input.message)
+                : messages.map((message) =>
+                    message.id === input?.message ? { ...message, state: "answered" } : message,
+                  );
             changed();
             return ok(null);
           case "chat.delete":
@@ -160,7 +240,13 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
             changed();
             return ok(null);
           default:
-            return Response.json({ ok: false, problems: [{ code: "unavailable", text: "Fixture action unavailable." }] }, { status: 503 });
+            return Response.json(
+              {
+                ok: false,
+                problems: [{ code: "unavailable", text: "Fixture action unavailable." }],
+              },
+              { status: 503 },
+            );
         }
       }
       const file = join(dist, url.pathname.startsWith("/assets/") ? url.pathname : "index.html");
@@ -191,13 +277,16 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         expect(opened).toBe(false);
         await browser(page.getByRole("region", { name: "Examples" })).toHaveCount(0);
         await page.getByRole("button", { name: "Connect Claude", exact: true }).press("Enter");
-        await browser(page.getByRole("dialog", { name: "Connect Claude", exact: true })).toBeVisible();
+        await browser(
+          page.getByRole("dialog", { name: "Connect Claude", exact: true }),
+        ).toBeVisible();
         expect(sentToMain).toBe(true);
         expect(new URL(page.url()).pathname).toBe("/chat");
         await page.keyboard.press("Escape");
         await browser(field).toHaveValue("Make a pipeline that ");
         await browser(page.getByText("Connected", { exact: true })).toBeVisible();
-        if (width < 640) await page.getByRole("button", { name: "Conversations", exact: true }).click();
+        if (width < 640)
+          await page.getByRole("button", { name: "Conversations", exact: true }).click();
         const search = page.getByRole("textbox", { name: "Search conversations" });
         await search.click();
         await search.pressSequentially("Previous chat 9");
@@ -212,7 +301,9 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await field.fill("A question");
         await field.press("Enter");
         await page.waitForURL("**/chat?conversation=*");
-        await browser(page.getByRole("region", { name: "Messages" }).getByText("A question", { exact: true })).toBeVisible();
+        await browser(
+          page.getByRole("region", { name: "Messages" }).getByText("A question", { exact: true }),
+        ).toBeVisible();
         await field.fill("Next question");
         paused = true;
         await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -227,15 +318,22 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await browser(waiting.getByText("Next question", { exact: true })).toBeInViewport();
         await browser(log.getByText(/^wide wide/)).toBeInViewport();
         expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
-        await browser(log.getByRole("link", { name: "docs" })).toHaveAttribute("href", "https://example.org/help");
+        await browser(log.getByRole("link", { name: "docs" })).toHaveAttribute(
+          "href",
+          "https://example.org/help",
+        );
         await browser(log.getByRole("link", { name: "unsafe" })).toHaveCount(0);
         await browser(log.getByRole("link", { name: "mail" })).toHaveCount(0);
         await browser(log.getByText(/\[U\+202E\]/)).toBeVisible();
         expect(await log.locator("script").count()).toBe(0);
-        expect(await log.locator(".code-block pre").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+        expect(
+          await log.locator(".code-block pre").evaluate((el) => el.scrollWidth > el.clientWidth),
+        ).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         const composerBounds = await field.boundingBox();
-        expect((composerBounds?.y ?? 1000) + (composerBounds?.height ?? 0)).toBeLessThan(width === 360 ? 520 : 820);
+        expect((composerBounds?.y ?? 1000) + (composerBounds?.height ?? 0)).toBeLessThan(
+          width === 360 ? 520 : 820,
+        );
         await log.evaluate((el) => {
           el.scrollTop = 0;
         });
@@ -248,7 +346,10 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
         await log.getByRole("button", { name: "Read folder" }).click();
         await browser(log.getByText("private.txt")).toBeVisible();
         await log.getByRole("button", { name: /Look around/ }).click();
-        await browser(log.getByRole("link", { name: "nested docs" })).toHaveAttribute("href", "https://example.org/nested");
+        await browser(log.getByRole("link", { name: "nested docs" })).toHaveAttribute(
+          "href",
+          "https://example.org/nested",
+        );
         await browser(log.getByRole("link", { name: "nested mail" })).toHaveCount(0);
         await page.getByRole("button", { name: "Stop", exact: true }).click();
         await browser(log.getByText("Not sent", { exact: true })).toBeVisible();
@@ -270,20 +371,32 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
 /** A server with one conversation that takes attachments. `steer` changes what it does next. */
 function chatServer(story = false) {
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const no = (text: string, code = "unavailable") => Response.json({ ok: false, problems: [{ code, text }] });
+  const no = (text: string, code = "unavailable") =>
+    Response.json({ ok: false, problems: [{ code, text }] });
   const lines = new Set<ReadableStreamDefaultController<string>>();
   let number = 0;
   let files = 0;
   const steer = { failUploads: 0, working: false };
   const calls: { action: string; input: Record<string, unknown> }[] = [];
-  const stored = new Map<string, { file: ChatFile; bytes: Uint8Array<ArrayBuffer>; sent?: boolean }>();
+  const stored = new Map<
+    string,
+    { file: ChatFile; bytes: Uint8Array<ArrayBuffer>; sent?: boolean }
+  >();
   const models = [
     { id: "opus", name: "Opus 5.6", efforts: ["medium", "high"] },
     { id: "sonnet", name: "Sonnet 5.6", efforts: ["medium"] },
     { id: "plain", name: "Plain Model" },
   ];
-  const state: { messages: Message[]; title: string; model: ChatModel } = { messages: [], title: "Plans", model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" } };
-  const proposal = { id: login, basis: "start-basis", shown: 'Start Guide, version 2.\nInputs: { "edition": "winter" }' };
+  const state: { messages: Message[]; title: string; model: ChatModel } = {
+    messages: [],
+    title: "Plans",
+    model: { agent: "claude", model: "opus", effort: "medium", name: "Opus 5.6" },
+  };
+  const proposal = {
+    id: login,
+    basis: "start-basis",
+    shown: 'Start Guide, version 2.\nInputs: { "edition": "winter" }',
+  };
   const question = {
     id: first,
     basis: first,
@@ -313,15 +426,21 @@ function chatServer(story = false) {
   let withoutAsking = false;
   const changed = (what = "chat") => {
     number++;
-    for (const line of lines) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
+    for (const line of lines)
+      line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
   };
   const open = () => ({
     id: first,
     title: state.title,
     withoutAsking,
     openCards: Number(cardState === "open") + Number(questionState === "open"),
-    cards: [...(cardState ? [{ ...proposal, state: cardState }] : []), ...(questionState ? [{ ...question, state: questionState }] : [])],
-    runs: runState ? [{ id: login, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }] : [],
+    cards: [
+      ...(cardState ? [{ ...proposal, state: cardState }] : []),
+      ...(questionState ? [{ ...question, state: questionState }] : []),
+    ],
+    runs: runState
+      ? [{ id: login, name: "Guide", state: runState, steps: [{ name: "print", state: runState }] }]
+      : [],
     kind: "normal",
     messages: state.messages,
     paused: false,
@@ -329,17 +448,43 @@ function chatServer(story = false) {
     crowded: false,
     working: state.messages.some(({ state }) => state === "running" || state === "waiting"),
     model: state.model,
-    unsent: [...stored.values()].flatMap(({ file, sent, bytes }) => (sent || (!bytes.length && file.size) ? [] : [file])),
+    unsent: [...stored.values()].flatMap(({ file, sent, bytes }) =>
+      sent || (!bytes.length && file.size) ? [] : [file],
+    ),
   });
   const preferences: Record<string, ChatPreference> = {};
   const agents: MainAgentLogin[] = [
-    { login, agent: "claude", name: "Claude Code", state: "ready", slots: 2, working: 0, workingOn: [], windows: [{ name: "Weekly", used: 62, resetsAt: at + 3_600_000, counts: "all" }] },
-    { agent: "codex", name: "Codex", state: "signed_out", slots: 2, working: 0, workingOn: [], problem: "Nobody signed in. Open the sign-in again." },
+    {
+      login,
+      agent: "claude",
+      name: "Claude Code",
+      state: "ready",
+      slots: 2,
+      working: 0,
+      workingOn: [],
+      windows: [{ name: "Weekly", used: 62, resetsAt: at + 3_600_000, counts: "all" }],
+    },
+    {
+      agent: "codex",
+      name: "Codex",
+      state: "signed_out",
+      slots: 2,
+      working: 0,
+      workingOn: [],
+      problem: "Nobody signed in. Open the sign-in again.",
+    },
   ];
   const answer = (action: string, input: Record<string, unknown>) => {
     switch (action) {
       case "system.status":
-        return ok({ version: "1", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+        return ok({
+          version: "1",
+          api: 1,
+          needsSetUp: false,
+          signedIn: true,
+          problems: [],
+          recoveryConfirmed: true,
+        });
       case "person.me":
         return ok({ id: first, name: "Owner", entry: "app", csrf: "fixture" });
       case "inbox.list":
@@ -349,13 +494,20 @@ function chatServer(story = false) {
       case "chat.get":
         return ok(open());
       case "chat.settings":
-        return ok({ agents, preferences, choice: { agent: "claude", model: "opus", effort: "medium" } });
+        return ok({
+          agents,
+          preferences,
+          choice: { agent: "claude", model: "opus", effort: "medium" },
+        });
       case "agent.refresh_usage":
         return ok(null);
       case "chat.preference": {
         const choice = input.choice as ChatModel;
         const key = JSON.stringify([choice.agent, choice.model]);
-        preferences[key] = typeof input.favorite === "boolean" ? { ...preferences[key], favorite: input.favorite } : { ...preferences[key], effort: choice.effort };
+        preferences[key] =
+          typeof input.favorite === "boolean"
+            ? { ...preferences[key], favorite: input.favorite }
+            : { ...preferences[key], effort: choice.effort };
         changed("agents");
         return ok(null);
       }
@@ -363,7 +515,13 @@ function chatServer(story = false) {
         return ok({ models, at });
       case "chat.choose": {
         const choice = input.choice as ChatModel;
-        state.model = { ...choice, name: models.find(({ id }) => id === choice.model)?.name ?? agents.find(({ agent }) => agent === choice.agent)?.defaultModel?.name ?? "" };
+        state.model = {
+          ...choice,
+          name:
+            models.find(({ id }) => id === choice.model)?.name ??
+            agents.find(({ agent }) => agent === choice.agent)?.defaultModel?.name ??
+            "",
+        };
         changed();
         return ok(null);
       }
@@ -372,7 +530,11 @@ function chatServer(story = false) {
         changed();
         return ok(null);
       case "chat.upload": {
-        const file = { id: `01900000-0000-7000-8000-${String(++files + 100).padStart(12, "0")}` as FileId, name: String(input.name), size: Number(input.size) };
+        const file = {
+          id: `01900000-0000-7000-8000-${String(++files + 100).padStart(12, "0")}` as FileId,
+          name: String(input.name),
+          size: Number(input.size),
+        };
         stored.set(file.id, { file, bytes: new Uint8Array() });
         return ok(file);
       }
@@ -388,7 +550,8 @@ function chatServer(story = false) {
         changed();
         return ok(null);
       case "chat.decide_proposal":
-        if (input.id !== proposal.id || input.basis !== proposal.basis || cardState !== "open") return no("The proposal changed.");
+        if (input.id !== proposal.id || input.basis !== proposal.basis || cardState !== "open")
+          return no("The proposal changed.");
         cardState = "done";
         runState = "running";
         changed();
@@ -407,10 +570,16 @@ function chatServer(story = false) {
           model: state.model,
         };
         if (!steer.working) message.state = "answered";
-        if (story && input.text === "What failed today?") message.reply = [{ is: "text", markdown: "Guide failed at print." }];
+        if (story && input.text === "What failed today?")
+          message.reply = [{ is: "text", markdown: "Guide failed at print." }];
         if (story && input.text === "start it") cardState = "open";
         if (story && input.text === "which edition") questionState = "open";
-        state.messages = [...state.messages.map((one) => (input.now && one.state === "running" ? { ...one, state: "stopped" as const } : one)), message];
+        state.messages = [
+          ...state.messages.map((one) =>
+            input.now && one.state === "running" ? { ...one, state: "stopped" as const } : one,
+          ),
+          message,
+        ];
         changed();
         return ok(message);
       }
@@ -425,7 +594,10 @@ function chatServer(story = false) {
         return ok(null);
       }
       case "chat.stop_turn":
-        state.messages = state.messages.map((one) => ({ ...one, state: one.state === "waiting" ? "not_sent" : "stopped" }));
+        state.messages = state.messages.map((one) => ({
+          ...one,
+          state: one.state === "waiting" ? "not_sent" : "stopped",
+        }));
         steer.working = false;
         changed();
         return ok(null);
@@ -448,12 +620,17 @@ function chatServer(story = false) {
           },
           cancel: () => void lines.delete(mine),
         });
-        return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
+        return new Response(stream.pipeThrough(new TextEncoderStream()), {
+          headers: { "content-type": "text/event-stream" },
+        });
       }
       if (url.pathname.startsWith("/api/chat/files/")) {
         const entry = stored.get(url.pathname.slice("/api/chat/files/".length));
         if (!entry) return no("Gone.", "not_found");
-        if (req.method === "GET") return new Response(entry.bytes, { headers: { "content-type": entry.file.picture ?? "application/octet-stream" } });
+        if (req.method === "GET")
+          return new Response(entry.bytes, {
+            headers: { "content-type": entry.file.picture ?? "application/octet-stream" },
+          });
         const bytes = new Uint8Array(await req.arrayBuffer());
         if (steer.failUploads-- > 0) return no("The upload broke off. Try again.");
         entry.bytes = bytes;
@@ -462,7 +639,10 @@ function chatServer(story = false) {
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        const input = req.method === "POST" ? (await req.json()).input : JSON.parse(url.searchParams.get("input") ?? "{}");
+        const input =
+          req.method === "POST"
+            ? (await req.json()).input
+            : JSON.parse(url.searchParams.get("input") ?? "{}");
         calls.push({ action, input });
         return answer(action, input);
       }
@@ -470,35 +650,73 @@ function chatServer(story = false) {
       return new Response(Bun.file(file), { headers: { "content-type": mime(file) } });
     },
   });
-  const inputs = (action: string) => calls.filter((call) => call.action === action).map(({ input }) => input);
+  const inputs = (action: string) =>
+    calls.filter((call) => call.action === action).map(({ input }) => input);
   const finish = () => {
     runState = "succeeded";
-    state.messages = state.messages.map((message, index) => (index === state.messages.length - 1 ? { ...message, reply: [{ is: "text", markdown: "Guide finished successfully." }] } : message));
+    state.messages = state.messages.map((message, index) =>
+      index === state.messages.length - 1
+        ? { ...message, reply: [{ is: "text", markdown: "Guide finished successfully." }] }
+        : message,
+    );
     changed();
   };
-  return { server, steer, state, agents, inputs, finish, url: new URL(`/chat?conversation=${first}`, server.url).href };
+  return {
+    server,
+    steer,
+    state,
+    agents,
+    inputs,
+    finish,
+    url: new URL(`/chat?conversation=${first}`, server.url).href,
+  };
 }
 
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
 /** Files that come with a paste or a drop. */
-const bring = (page: Page, kind: "paste" | "drop", files: { name: string; base64?: string; size?: number }[]) =>
+const bring = (
+  page: Page,
+  kind: "paste" | "drop",
+  files: { name: string; base64?: string; size?: number }[],
+) =>
   page.getByRole("textbox", { name: "Message the main agent" }).evaluate(
     (el, { kind, files }) => {
       const data = new DataTransfer();
-      for (const { name, base64, size } of files) data.items.add(new File([base64 ? Uint8Array.from(atob(base64), (sign) => sign.charCodeAt(0)) : new Uint8Array(size ?? 1)], name));
-      const target = kind === "drop" ? el.closest(".chat-conversation")?.querySelector(".chat-log") : el;
+      for (const { name, base64, size } of files)
+        data.items.add(
+          new File(
+            [
+              base64
+                ? Uint8Array.from(atob(base64), (sign) => sign.charCodeAt(0))
+                : new Uint8Array(size ?? 1),
+            ],
+            name,
+          ),
+        );
+      const target =
+        kind === "drop" ? el.closest(".chat-conversation")?.querySelector(".chat-log") : el;
       target?.dispatchEvent(
-        kind === "drop" ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }) : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+        kind === "drop"
+          ? new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true })
+          : new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       );
     },
     { kind, files },
   );
 
-async function withChat(width: number, work: (page: Page, world: ReturnType<typeof chatServer>) => Promise<void>, more: object = {}) {
+async function withChat(
+  width: number,
+  work: (page: Page, world: ReturnType<typeof chatServer>) => Promise<void>,
+  more: object = {},
+) {
   const world = chatServer();
   const chrome = await chromium.launch();
   try {
-    const page = await (await chrome.newContext({ viewport: { width, height: 740 }, ...more })).newPage();
+    const page = await (
+      await chrome.newContext({ viewport: { width, height: 740 }, ...more })
+    ).newPage();
     await page.goto(world.url);
     await work(page, world);
   } finally {
@@ -513,12 +731,17 @@ for (const width of [360, 1200])
     () =>
       withChat(width, async (page, world) => {
         const field = page.getByRole("textbox", { name: "Message the main agent" });
-        const cards = page.locator(".chat-box").getByRole("list", { name: "Attachments" }).getByRole("listitem");
+        const cards = page
+          .locator(".chat-box")
+          .getByRole("list", { name: "Attachments" })
+          .getByRole("listitem");
         const send = page.getByRole("button", { name: "Send", exact: true });
         await browser(send).toBeDisabled();
         const chooser = page.waitForEvent("filechooser");
         await page.getByRole("button", { name: "Attach files" }).click();
-        await (await chooser).setFiles([{ name: "notes\u202E.md", mimeType: "text/markdown", buffer: Buffer.from("some notes") }]);
+        await (await chooser).setFiles([
+          { name: "notes\u202E.md", mimeType: "text/markdown", buffer: Buffer.from("some notes") },
+        ]);
         await browser(cards).toHaveCount(1);
         await browser(cards.first()).toContainText("notes[U+202E].md");
         await bring(page, "paste", [{ name: "pasted.png", base64: PNG }]);
@@ -526,11 +749,20 @@ for (const width of [360, 1200])
         await browser(cards.nth(1).locator("img")).toBeVisible();
         await browser(cards.nth(1)).toHaveAttribute("data-state", "ready");
         world.steer.failUploads = 1;
-        await bring(page, "drop", [{ name: "dropped.bin" }, { name: "huge.bin", size: 50_000_001 }]);
-        await browser(page.getByText('"huge.bin" is too large. A file can have at most 50 MB.')).toBeVisible();
+        await bring(page, "drop", [
+          { name: "dropped.bin" },
+          { name: "huge.bin", size: 50_000_001 },
+        ]);
+        await browser(
+          page.getByText('"huge.bin" is too large. A file can have at most 50 MB.'),
+        ).toBeVisible();
         await browser(cards).toHaveCount(3);
         await browser(cards.nth(2)).toContainText("The upload broke off. Try again.");
-        expect(world.inputs("chat.upload").map(({ name }) => name)).toEqual(["notes\u202E.md", "pasted.png", "dropped.bin"]);
+        expect(world.inputs("chat.upload").map(({ name }) => name)).toEqual([
+          "notes\u202E.md",
+          "pasted.png",
+          "dropped.bin",
+        ]);
         await field.fill("a draft");
         await browser(send).toBeDisabled();
         await page.getByRole("button", { name: "Try again: dropped.bin" }).click();
@@ -545,9 +777,15 @@ for (const width of [360, 1200])
         await field.press("Enter");
         await browser(cards).toHaveCount(0);
         await browser(field).toHaveValue("");
-        expect(world.inputs("chat.send")[0]).toMatchObject({ text: "a draft", files: [expect.any(String), expect.any(String)] });
+        expect(world.inputs("chat.send")[0]).toMatchObject({
+          text: "a draft",
+          files: [expect.any(String), expect.any(String)],
+        });
         const log = page.getByRole("region", { name: "Messages" });
-        await browser(log.getByRole("link", { name: /notes\[U\+202E\]\.md/ })).toHaveAttribute("download", "notes\u202E.md");
+        await browser(log.getByRole("link", { name: /notes\[U\+202E\]\.md/ })).toHaveAttribute(
+          "download",
+          "notes\u202E.md",
+        );
         await log.getByRole("button", { name: "Open pasted.png" }).press("Enter");
         const viewer = page.getByRole("dialog", { name: "pasted.png" });
         await browser(viewer.getByRole("img")).toBeVisible();
@@ -563,18 +801,33 @@ test(
   "pictures are chosen and dropped, and a held Escape doesn't stop a turn",
   () =>
     withChat(1200, async (page, world) => {
-      const cards = page.locator(".chat-box").getByRole("list", { name: "Attachments" }).getByRole("listitem");
+      const cards = page
+        .locator(".chat-box")
+        .getByRole("list", { name: "Attachments" })
+        .getByRole("listitem");
       const chooser = page.waitForEvent("filechooser");
       await page.getByRole("button", { name: "Attach files" }).click();
-      await (await chooser).setFiles([{ name: "chosen.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") }]);
+      await (await chooser).setFiles([
+        { name: "chosen.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") },
+      ]);
       await browser(cards.nth(0).locator("img")).toBeVisible();
       await bring(page, "drop", [{ name: "dropped\t.png", base64: PNG }]);
       await browser(cards.nth(1).locator("img")).toBeVisible();
       await browser(cards.nth(1)).toContainText("dropped[U+0009].png");
       world.steer.working = true;
-      world.state.messages = [{ id: "running", at, from: "person", via: "app", state: "running", parts: [{ is: "text", markdown: "work" }] }];
+      world.state.messages = [
+        {
+          id: "running",
+          at,
+          from: "person",
+          via: "app",
+          state: "running",
+          parts: [{ is: "text", markdown: "work" }],
+        },
+      ];
       await page.reload();
-      for (const name of ["chosen.png", "dropped[U+0009].png"]) await page.getByRole("button", { name: `Remove ${name}` }).click();
+      for (const name of ["chosen.png", "dropped[U+0009].png"])
+        await page.getByRole("button", { name: `Remove ${name}` }).click();
       await browser(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
       await page.getByRole("textbox", { name: "Message the main agent" }).focus();
       // Playwright repeats a key that is already down.
@@ -601,7 +854,10 @@ test(
       await model.press("Enter");
       const menu = page.getByRole("dialog", { name: "Model" });
       await browser(menu.getByText(/Weekly: 62% used\. Resets/)).toBeVisible();
-      await browser(menu.getByRole("button", { name: "Opus 5.6", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await browser(menu.getByRole("button", { name: "Opus 5.6", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       await browser(menu.getByRole("textbox", { name: "Search models" })).toBeFocused();
       await menu.getByRole("button", { name: "Codex", exact: true }).press("Enter");
       await browser(menu.getByRole("button", { name: "Connect Codex" })).toBeVisible();
@@ -629,7 +885,11 @@ test(
       await browser(log.getByText("Now Sonnet 5.6 Medium")).toHaveCount(0);
       await field.fill("two");
       await field.press("Enter");
-      await browser(log.locator(".chat-transcript > *")).toHaveText(["one", "Now Sonnet 5.6 Medium", "two"]);
+      await browser(log.locator(".chat-transcript > *")).toHaveText([
+        "one",
+        "Now Sonnet 5.6 Medium",
+        "two",
+      ]);
       expect(world.inputs("chat.choose")).toEqual([
         { id: first, choice: { agent: "claude", model: "sonnet" } },
         { id: first, choice: { agent: "claude", model: "sonnet", effort: "medium" } },
@@ -643,7 +903,16 @@ test(
   () =>
     withChat(1200, async (page, world) => {
       world.steer.working = true;
-      world.state.messages = [{ id: "running", at, from: "person", via: "app", state: "running", parts: [{ is: "text", markdown: "work" }] }];
+      world.state.messages = [
+        {
+          id: "running",
+          at,
+          from: "person",
+          via: "app",
+          state: "running",
+          parts: [{ is: "text", markdown: "work" }],
+        },
+      ];
       await page.reload();
       const field = page.getByRole("textbox", { name: "Message the main agent" });
       const stop = page.getByRole("button", { name: "Stop", exact: true });
@@ -665,10 +934,14 @@ test(
       await browser(page.getByRole("button", { name: "Remove a.png" })).toBeVisible();
       await field.press("Enter");
       await waiting.getByRole("button", { name: "Send now" }).click();
-      await browser.poll(() => world.inputs("chat.pending").map(({ action }) => action)).toEqual(["edit", "now"]);
+      await browser
+        .poll(() => world.inputs("chat.pending").map(({ action }) => action))
+        .toEqual(["edit", "now"]);
       await field.fill("at once");
       await field.press("Control+Enter");
-      await browser.poll(() => world.inputs("chat.send").at(-1)).toMatchObject({ text: "at once", now: true });
+      await browser
+        .poll(() => world.inputs("chat.send").at(-1))
+        .toMatchObject({ text: "at once", now: true });
       // Files alone can be sent, and the turn can be stopped as well.
       await bring(page, "paste", [{ name: "alone.png", base64: PNG }]);
       await browser(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
@@ -713,7 +986,9 @@ test(
       await field.evaluate((el, text) => {
         const data = new DataTransfer();
         data.setData("text/plain", text);
-        el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+        el.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
       }, long);
       await field.fill(long);
       expect(await height()).toBeLessThanOrEqual(740 * 0.4 + 1);
@@ -745,14 +1020,18 @@ test(
         await page.setViewportSize({ width: 360, height: 380 });
         await field.fill("line\n".repeat(30));
         const button = page.getByRole("button", { name: "Send", exact: true });
-        await browser.poll(async () => ((await button.boundingBox())?.y ?? 999) + 44).toBeLessThanOrEqual(380);
+        await browser
+          .poll(async () => ((await button.boundingBox())?.y ?? 999) + 44)
+          .toBeLessThanOrEqual(380);
         const send = await button.boundingBox();
         expect(send?.y).toBeGreaterThan(300);
         expect(send?.height).toBeGreaterThanOrEqual(44);
         // From the camera, and then a tap while the keyboard is open: the first one counts.
         const chooser = page.waitForEvent("filechooser");
         await page.getByRole("button", { name: "Take a picture" }).tap();
-        await (await chooser).setFiles([{ name: "photo.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") }]);
+        await (await chooser).setFiles([
+          { name: "photo.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") },
+        ]);
         await browser(page.getByRole("button", { name: "Remove photo.png" })).toBeVisible();
         await browser(button).toBeEnabled();
         for (const [height, lines] of [
@@ -763,17 +1042,25 @@ test(
           await page.setViewportSize({ width: 360, height });
           await field.tap();
           await field.fill("some more words on a line\n".repeat(lines));
-          await browser.poll(async () => ((await button.boundingBox())?.y ?? 999) + 44).toBeLessThanOrEqual(height);
+          await browser
+            .poll(async () => ((await button.boundingBox())?.y ?? 999) + 44)
+            .toBeLessThanOrEqual(height);
           const at = await button.boundingBox();
           await page.touchscreen.tap((at?.x ?? 0) + 22, (at?.y ?? 0) + 22);
           await browser(field).toHaveValue("");
           await browser(field).toBeFocused();
         }
-        expect(world.inputs("chat.send").map(({ files }) => (files as string[] | undefined)?.length ?? 0)).toEqual([1, 0, 0]);
+        expect(
+          world
+            .inputs("chat.send")
+            .map(({ files }) => (files as string[] | undefined)?.length ?? 0),
+        ).toEqual([1, 0, 0]);
         await page.setViewportSize({ width: 360, height: 740 });
         await page.getByRole("button", { name: "Conversations", exact: true }).tap();
         await page.getByRole("button", { name: "Hide conversations" }).tap();
-        await browser(page.getByRole("button", { name: "Conversations", exact: true })).toBeVisible();
+        await browser(
+          page.getByRole("button", { name: "Conversations", exact: true }),
+        ).toBeVisible();
       },
       { hasTouch: true, isMobile: true },
     ),
@@ -794,7 +1081,9 @@ test.each([360, 1400])(
         await box.press("Enter");
       };
       await send("What failed today?");
-      await browser(page.getByRole("region", { name: "Messages" }).getByText("Guide failed at print.")).toBeVisible();
+      await browser(
+        page.getByRole("region", { name: "Messages" }).getByText("Guide failed at print."),
+      ).toBeVisible();
       await send("start it");
       const card = page.getByRole("region", { name: "Proposed change" });
       await browser(card).toContainText("Start Guide, version 2.");
@@ -803,9 +1092,13 @@ test.each([360, 1400])(
       await browser(live).toContainText("Running");
       fixture.finish();
       await browser(live).toContainText("Done");
-      await browser(page.getByRole("region", { name: "Messages" }).getByText("Guide finished successfully.")).toBeVisible();
+      await browser(
+        page.getByRole("region", { name: "Messages" }).getByText("Guide finished successfully."),
+      ).toBeVisible();
       await page.getByRole("checkbox", { name: "Do it without asking" }).check();
-      await browser(page.getByText("A web page or a log the agent reads could trick it into making a change.")).toBeVisible();
+      await browser(
+        page.getByText("A web page or a log the agent reads could trick it into making a change."),
+      ).toBeVisible();
       await send("which edition");
       const question = page.getByRole("region", { name: "Question from the main agent" });
       const choice = question.getByRole("button", { name: /Winter/ });
@@ -823,7 +1116,9 @@ test.each([360, 1400])(
       await browser(digital).toHaveAttribute("aria-pressed", "true");
       await question.getByRole("button", { name: "Send answers" }).press("Enter");
       await browser(question).toContainText("Done.");
-      expect(fixture.inputs("chat.answer_owner")).toEqual([{ id: first, answers: [["Summer"], ["Print", "Digital"]] }]);
+      expect(fixture.inputs("chat.answer_owner")).toEqual([
+        { id: first, answers: [["Summer"], ["Print", "Digital"]] },
+      ]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     } finally {
       await chrome.close();
@@ -847,7 +1142,18 @@ test("Gemini is offered after a usage limit, and choosing it keeps the next mess
     });
     const claude = world.agents[0];
     if (claude) claude.windows = [{ name: "Week", counts: "all", used: 100, resetsAt: until }];
-    world.state.messages = [{ id: "quota", at, from: "person", via: "app", state: "failed", parts: [{ is: "text", markdown: "A question" }], quota: { until }, model: world.state.model }];
+    world.state.messages = [
+      {
+        id: "quota",
+        at,
+        from: "person",
+        via: "app",
+        state: "failed",
+        parts: [{ is: "text", markdown: "A question" }],
+        quota: { until },
+        model: world.state.model,
+      },
+    ];
     await page.reload();
     const model = page.getByRole("button", { name: /^Model:/ });
     await browser(model).toHaveAccessibleName("Model: Opus 5.6 Medium");
@@ -855,7 +1161,9 @@ test("Gemini is offered after a usage limit, and choosing it keeps the next mess
     expect(world.inputs("chat.choose")).toEqual([]);
     const field = page.getByRole("textbox", { name: "Message the main agent" });
     await field.fill("Next thought");
-    await page.getByRole("button", { name: "Use Gemini (Antigravity)", exact: true }).press("Enter");
+    await page
+      .getByRole("button", { name: "Use Gemini (Antigravity)", exact: true })
+      .press("Enter");
     await browser(model).toHaveAccessibleName("Model: Gemini One");
     await browser(field).toHaveValue("Next thought");
     expect(world.inputs("chat.send")).toEqual([]);
@@ -899,7 +1207,9 @@ test("the whole model menu can be reached on the empty page, where the message b
       for (let i = 0; row && i < 12; i++) element.append(row.cloneNode(true));
     });
     await menu.getByRole("button", { name: "Favourites" }).click({ timeout: 2000 });
-    const top = await page.locator(".chat-layout").evaluate((element) => element.getBoundingClientRect().top);
+    const top = await page
+      .locator(".chat-layout")
+      .evaluate((element) => element.getBoundingClientRect().top);
     expect((await menu.boundingBox())?.y).toBeGreaterThanOrEqual(top);
   }));
 

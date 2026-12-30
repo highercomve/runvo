@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { LOCK_FILE, MARKER_FILE, openInstallation } from "./index";
 
 const dirs: string[] = [];
+
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "runvo-inst-test-"));
   dirs.push(dir);

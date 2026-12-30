@@ -1,10 +1,26 @@
 import type { ChatPreference, Conversation, Message, OpenConversation } from "@runvo/api";
-import { type ConversationId, type ModelChoice, ok, type Result, reached, refuse } from "@runvo/core";
+import {
+  type ConversationId,
+  type ModelChoice,
+  ok,
+  type Result,
+  reached,
+  refuse,
+} from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import { explainerMask } from "../connections";
 import type { Chat, Make } from "../interfaces";
 import { globalPaused } from "../system";
-import { chatFiles, dropContext, dropFiles, filesOf, fileView, freeFiles, takeFiles, unsentFiles } from "./files";
+import {
+  chatFiles,
+  dropContext,
+  dropFiles,
+  filesOf,
+  fileView,
+  freeFiles,
+  takeFiles,
+  unsentFiles,
+} from "./files";
 import { chatSecrets, openSecretCount } from "./secrets";
 import {
   CHAT_HISTORY,
@@ -34,14 +50,18 @@ import { chatCards, chatTools, openCards } from "./tools";
 import { mainWork } from "./work";
 
 const missing = () => refuse("not_found", "There is no such conversation.");
-const unavailable = () => refuse("unavailable", "Choose a model and sign in to the main agent in Chat.");
+
+const unavailable = () =>
+  refuse("unavailable", "Choose a model and sign in to the main agent in Chat.");
+
 function preferences(tx: ReadTx): Record<string, ChatPreference> {
   const stored = tx.table("settings").get("chat_preferences")?.value;
   if (!stored || typeof stored !== "object") return {};
   return Object.fromEntries(
     Object.entries(stored).flatMap(([key, item]: [string, unknown]) => {
       if (!item || typeof item !== "object") return [];
-      const favorite = "favorite" in item && typeof item.favorite === "boolean" ? item.favorite : undefined;
+      const favorite =
+        "favorite" in item && typeof item.favorite === "boolean" ? item.favorite : undefined;
       const effort = "effort" in item && typeof item.effort === "string" ? item.effort : undefined;
       return [[key, { favorite, effort }]];
     }),
@@ -51,7 +71,10 @@ function preferences(tx: ReadTx): Record<string, ChatPreference> {
 /** Turns from before their times were kept have at least those of what the agent did. */
 function turnTimes({ began, ended, state, activities = [] }: Row<"chat_messages">) {
   const last = activities.at(-1);
-  return { began: began ?? activities[0]?.begin, ended: state === "running" ? undefined : (ended ?? last?.end ?? last?.begin) };
+  return {
+    began: began ?? activities[0]?.begin,
+    ended: state === "running" ? undefined : (ended ?? last?.end ?? last?.begin),
+  };
 }
 
 export const makeChat: Make<Chat> = (ports, all) => {
@@ -59,8 +82,14 @@ export const makeChat: Make<Chat> = (ports, all) => {
   const secrets = chatSecrets(ports);
   const tools = chatTools(ports, all, secrets);
   const cutoff = () => clock.now() - CHAT_HISTORY;
-  /** A title comes from the first message, which can hold what became a known secret later. It may be cut within one. */
-  const view = (tx: ReadTx, { id, title, at, choice, lastAgent }: Row<"conversations">): Conversation => ({
+  /**
+   * A title comes from the first message, which can hold what became a known secret later. It may
+   * be cut within one.
+   */
+  const view = (
+    tx: ReadTx,
+    { id, title, at, choice, lastAgent }: Row<"conversations">,
+  ): Conversation => ({
     id,
     title: explainerMask(tx, vault, title.length >= 80)(title),
     at,
@@ -68,7 +97,11 @@ export const makeChat: Make<Chat> = (ports, all) => {
     kind: "normal",
     openCards: openCards(tx, id, clock.now()) + openSecretCount(tx, id, clock.now()),
   });
-  const show = (tx: ReadTx, row: Row<"chat_messages">, hide = explainerMask(tx, vault)): Message => ({
+  const show = (
+    tx: ReadTx,
+    row: Row<"chat_messages">,
+    hide = explainerMask(tx, vault),
+  ): Message => ({
     id: row.id,
     from: row.automatic ? "runvo" : "person",
     via: row.via,
@@ -95,12 +128,28 @@ export const makeChat: Make<Chat> = (ports, all) => {
   /** Only what the CLI offers with its own sign-in. */
   const choosable = (tx: ReadTx, choice: ModelChoice): Result<null> => {
     const login = mainLogin(tx, choice.agent);
-    if (!mainProvider(choice.agent) || !agents?.list().includes(choice.agent) || !login?.models || !login.folder || login.expired) return unavailable();
+    if (
+      !mainProvider(choice.agent) ||
+      !agents?.list().includes(choice.agent) ||
+      !login?.models ||
+      !login.folder ||
+      login.expired
+    )
+      return unavailable();
     return offeredInChat(login, choice, agents.facts(choice.agent).name, "for the main agent");
   };
-  const open = (tx: ReadTx, row: Row<"conversations">, hide = explainerMask(tx, vault), withCards = true): OpenConversation => ({
+  const open = (
+    tx: ReadTx,
+    row: Row<"conversations">,
+    hide = explainerMask(tx, vault),
+    withCards = true,
+  ): OpenConversation => ({
     ...view(tx, row),
-    ...(withCards && { ...chatCards(tx, row.id, clock.now()), secretCards: secrets.view(tx, row.id), withoutAsking: row.withoutAsking === true }),
+    ...(withCards && {
+      ...chatCards(tx, row.id, clock.now()),
+      secretCards: secrets.view(tx, row.id),
+      withoutAsking: row.withoutAsking === true,
+    }),
     crowded: crowded(tx, row),
     messages: withCards
       ? tx
@@ -109,10 +158,17 @@ export const makeChat: Make<Chat> = (ports, all) => {
           .filter(({ at, removed }) => at > cutoff() && !removed)
           .sort((a, b) => a.order.localeCompare(b.order))
           // A waiting one can need another sign-in than the next message.
-          .map((message) => ({ ...show(tx, message, hide), ...(message.state === "waiting" && problemOf(tx, message.choice ?? choiceFor(tx, row, agents))) }))
+          .map((message) => ({
+            ...show(tx, message, hide),
+            ...(message.state === "waiting" &&
+              problemOf(tx, message.choice ?? choiceFor(tx, row, agents))),
+          }))
       : [],
     paused: globalPaused(tx, clock.now()),
-    working: (!!row.box?.message && !row.box.stop) || tx.table("chat_messages").find({ conversation: row.id, state: "waiting" }, { limit: 1 }).length > 0,
+    working:
+      (!!row.box?.message && !row.box.stop) ||
+      tx.table("chat_messages").find({ conversation: row.id, state: "waiting" }, { limit: 1 })
+        .length > 0,
     restored: row.restored === true,
     awake: !!row.box && !row.box.stop,
     now: clock.now(),
@@ -134,7 +190,12 @@ export const makeChat: Make<Chat> = (ports, all) => {
           .table("conversations")
           .find()
           .reduce(
-            (count, row) => (!row.deleted && row.at > cutoff() ? count + openCards(tx, row.id, clock.now()) + openSecretCount(tx, row.id, clock.now()) : count),
+            (count, row) =>
+              !row.deleted && row.at > cutoff()
+                ? count +
+                  openCards(tx, row.id, clock.now()) +
+                  openSecretCount(tx, row.id, clock.now())
+                : count,
             openSecretCount(tx, undefined, clock.now()),
           );
       });
@@ -143,7 +204,10 @@ export const makeChat: Make<Chat> = (ports, all) => {
       if (working.has(id)) return 500;
       working.add(id);
       try {
-        return await work(id, () => allowed() && all().system.locked() === undefined && !all().system.standby());
+        return await work(
+          id,
+          () => allowed() && all().system.locked() === undefined && !all().system.standby(),
+        );
       } finally {
         working.delete(id);
       }
@@ -153,7 +217,8 @@ export const makeChat: Make<Chat> = (ports, all) => {
     receive: files.receive,
     file: files.open,
     async fences() {
-      for (const { box } of store.read((tx) => tx.table("conversations").find())) if (box?.stop) await backend.stop(box.id, "stopped");
+      for (const { box } of store.read((tx) => tx.table("conversations").find()))
+        if (box?.stop) await backend.stop(box.id, "stopped");
     },
     stopAll(tx) {
       return tx
@@ -180,7 +245,9 @@ export const makeChat: Make<Chat> = (ports, all) => {
     reply(conversation, message, index) {
       return store.read((tx) => {
         const row = tx.table("chat_messages").get(message);
-        return row?.conversation === conversation && !row.removed ? replyPart(row, index, explainerMask(tx, vault)) : undefined;
+        return row?.conversation === conversation && !row.removed
+          ? replyPart(row, index, explainerMask(tx, vault))
+          : undefined;
       });
     },
     async "chat.settings"() {
@@ -193,10 +260,20 @@ export const makeChat: Make<Chat> = (ports, all) => {
           return {
             ...view,
             ...(defaultChoice && { defaultModel: namedChoice(tx, defaultChoice) }),
-            windows: login ? (login.usage?.windows ?? []).filter(({ resetsAt }) => resetsAt === undefined || resetsAt > clock.now()) : [],
+            windows: login
+              ? (login.usage?.windows ?? []).filter(
+                  ({ resetsAt }) => resetsAt === undefined || resetsAt > clock.now(),
+                )
+              : [],
           };
         });
-        return ok({ agents: views, choice, model: choice && namedChoice(tx, choice), preferences: preferences(tx), ...(choice && problemOf(tx, choice, "in Chat")) });
+        return ok({
+          agents: views,
+          choice,
+          model: choice && namedChoice(tx, choice),
+          preferences: preferences(tx),
+          ...(choice && problemOf(tx, choice, "in Chat")),
+        });
       });
     },
     async "chat.configure"(_who, choice) {
@@ -219,7 +296,8 @@ export const makeChat: Make<Chat> = (ports, all) => {
         const key = preferenceKey(choice);
         const all = preferences(tx);
         const item = all[key];
-        const value = favorite === undefined ? { ...item, effort: choice.effort } : { ...item, favorite };
+        const value =
+          favorite === undefined ? { ...item, effort: choice.effort } : { ...item, favorite };
         const table = tx.table("settings");
         const before = table.get("chat_preferences");
         const row = { id: "chat_preferences", value: { ...all, [key]: value } };
@@ -244,7 +322,11 @@ export const makeChat: Make<Chat> = (ports, all) => {
       return store.change((tx) => {
         const row = tx.table("conversations").get(id);
         if (!row || row.deleted) return missing();
-        tx.table("conversations").replace(row, { ...row, title: explainerMask(tx, vault)(title), named: true });
+        tx.table("conversations").replace(row, {
+          ...row,
+          title: explainerMask(tx, vault)(title),
+          named: true,
+        });
         chatChanged(tx, clock.now());
         return ok(null);
       });
@@ -271,11 +353,15 @@ export const makeChat: Make<Chat> = (ports, all) => {
           .sort((a, b) => b.at - a.at || (b.updated ?? b.id).localeCompare(a.updated ?? a.id));
         const start = next ? rows.findIndex(({ id }) => id === next) + 1 : 0;
         const page = rows.slice(start, start + 50);
-        return ok({ items: page.map((row) => view(tx, row)), next: rows.length > start + page.length ? page.at(-1)?.id : undefined });
+        return ok({
+          items: page.map((row) => view(tx, row)),
+          next: rows.length > start + page.length ? page.at(-1)?.id : undefined,
+        });
       });
     },
     async "chat.get"(who, { id }) {
-      if (who.entry === "main_agent" && "service" in who.actor && who.actor.id === id) return missing();
+      if (who.entry === "main_agent" && "service" in who.actor && who.actor.id === id)
+        return missing();
       return store.read((tx) => {
         const row = tx.table("conversations").get(id);
         if (!row || row.deleted || row.at <= cutoff()) return missing();
@@ -284,9 +370,18 @@ export const makeChat: Make<Chat> = (ports, all) => {
         const messages: Message[] = tx
           .table("chat_messages")
           .find({ conversation: row.id })
-          .filter(({ removed, automatic, via, at }) => !removed && !automatic && at > cutoff() && (via === "app" || via === "public_app"))
+          .filter(
+            ({ removed, automatic, via, at }) =>
+              !removed && !automatic && at > cutoff() && (via === "app" || via === "public_app"),
+          )
           .sort((a, b) => a.order.localeCompare(b.order))
-          .map(({ id, text, via, at }) => ({ id, from: "person", via, at, parts: [{ is: "text", markdown: hide(text) }] }));
+          .map(({ id, text, via, at }) => ({
+            id,
+            from: "person",
+            via,
+            at,
+            parts: [{ is: "text", markdown: hide(text) }],
+          }));
         return ok({ ...open(tx, row, hide, false), messages });
       });
     },
@@ -294,13 +389,19 @@ export const makeChat: Make<Chat> = (ports, all) => {
       return store.read((tx) => {
         const conversation = tx.table("conversations").get(id);
         const row = tx.table("chat_messages").get(message);
-        const found = row?.conversation === id && !row.removed && row.at > cutoff() ? row.activities?.find((one) => one.id === activity) : undefined;
-        return conversation && !conversation.deleted && found ? ok(shownActivity(found, explainerMask(tx, vault))) : refuse("not_found", "This is no longer there.");
+        const found =
+          row?.conversation === id && !row.removed && row.at > cutoff()
+            ? row.activities?.find((one) => one.id === activity)
+            : undefined;
+        return conversation && !conversation.deleted && found
+          ? ok(shownActivity(found, explainerMask(tx, vault)))
+          : refuse("not_found", "This is no longer there.");
       });
     },
     async "chat.open"(_who, input, request) {
       if ("id" in input) return this["chat.get"](_who, input, request);
-      if (input.kind !== "normal" || input.about) return refuse("unavailable", "Open a normal conversation from the Chat page.");
+      if (input.kind !== "normal" || input.about)
+        return refuse("unavailable", "Open a normal conversation from the Chat page.");
       return store.change((tx) => {
         const table = tx.table("conversations");
         const before = table.find({ request })[0];
@@ -325,7 +426,10 @@ export const makeChat: Make<Chat> = (ports, all) => {
         if (!row || row.deleted) return missing();
         const messages = tx.table("chat_messages");
         const before = messages.find({ request })[0];
-        if (before) return before.conversation === to ? ok(show(tx, before)) : refuse("invalid", "This message id was already used.");
+        if (before)
+          return before.conversation === to
+            ? ok(show(tx, before))
+            : refuse("invalid", "This message id was already used.");
         const setup = mainSetup(tx, agents, choice ?? choiceFor(tx, row, agents));
         if (!setup.ok) return setup;
         const at = clock.now();
@@ -348,10 +452,21 @@ export const makeChat: Make<Chat> = (ports, all) => {
         messages.add(message);
         const cards = tx.table("chat_cards");
         for (const card of cards.find({ conversation: to, state: "open" })) {
-          if (card.question && card.at + 24 * 60 * 60_000 > at) cards.replace(card, { ...card, state: "done", result: "Answered in chat." });
+          if (card.question && card.at + 24 * 60 * 60_000 > at)
+            cards.replace(card, { ...card, state: "done", result: "Answered in chat." });
         }
-        const title = row.titleMessage ? {} : { ...(!row.named && { title: titleFor(tx, message) }), titleMessage: id };
-        conversations.replace(row, { ...row, ...title, choice: setup.value.choice, lastAgent: setup.value.choice.agent, draft: undefined, at, updated: id });
+        const title = row.titleMessage
+          ? {}
+          : { ...(!row.named && { title: titleFor(tx, message) }), titleMessage: id };
+        conversations.replace(row, {
+          ...row,
+          ...title,
+          choice: setup.value.choice,
+          lastAgent: setup.value.choice.agent,
+          draft: undefined,
+          at,
+          updated: id,
+        });
         if (now) {
           putFirst(tx, clock, message);
           endTurn(tx, clock, to);
@@ -369,22 +484,43 @@ export const makeChat: Make<Chat> = (ports, all) => {
         const conversation = tx.table("conversations").get(id);
         const row = messages.get(message);
         if (row?.conversation === id && row.retried?.includes(request)) return ok(null);
-        if (!conversation || row?.conversation !== id || row.removed) return action === "remove" ? ok(null) : missing();
+        if (!conversation || row?.conversation !== id || row.removed)
+          return action === "remove" ? ok(null) : missing();
         if (row.automatic) return refuse("not_allowed", "Runvo sent this message.");
-        if (row.state !== "not_sent" && (row.state !== "waiting" || action === "send")) return refuse("changed_meanwhile", "This message is no longer waiting for you.");
+        if (row.state !== "not_sent" && (row.state !== "waiting" || action === "send"))
+          return refuse("changed_meanwhile", "This message is no longer waiting for you.");
         const retried = [...(row.retried ?? []), request];
         if (action === "remove" || action === "edit") {
           if (action === "edit") freeFiles(tx, clock, row);
           else dropFiles(tx, filesOf(tx, row));
           dropContext(tx, clock, row);
-          messages.replace(row, { ...row, text: "", files: undefined, contextFiles: undefined, state: "not_sent", removed: true, retried });
+          messages.replace(row, {
+            ...row,
+            text: "",
+            files: undefined,
+            contextFiles: undefined,
+            state: "not_sent",
+            removed: true,
+            retried,
+          });
         } else {
           const waits = row.state === "waiting";
           // Also for one that waits, so that no turn is ended for a message that can't begin.
-          const setup = mainSetup(tx, agents, (waits && row.choice) || choiceFor(tx, conversation, agents));
+          const setup = mainSetup(
+            tx,
+            agents,
+            (waits && row.choice) || choiceFor(tx, conversation, agents),
+          );
           if (!setup.ok) return setup;
           const choice = waits ? row.choice : namedChoice(tx, setup.value.choice);
-          const next: Row<"chat_messages"> = { ...row, state: "waiting", problem: undefined, choice, order: clock.newId(), retried };
+          const next: Row<"chat_messages"> = {
+            ...row,
+            state: "waiting",
+            problem: undefined,
+            choice,
+            order: clock.newId(),
+            retried,
+          };
           messages.replace(row, next);
           if (action === "now") {
             putFirst(tx, clock, next);

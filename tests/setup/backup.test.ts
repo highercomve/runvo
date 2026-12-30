@@ -1,5 +1,6 @@
 // Docker lifecycle tests for backup, restore and isolation (plan/TESTS.md rows 15, 36, 58).
-// Runs only when RUNVO_DOCKER_TESTS=1 (or RUNVO_DOCKER=1). All created resources carry a unique label and are removed.
+// Runs only when RUNVO_DOCKER_TESTS=1 (or RUNVO_DOCKER=1). All created resources carry a unique
+// label and are removed.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionId, FileId, RunId } from "@runvo/core";
 import { runSetup } from "../../apps/setup/src/index";
-import { createBackup, newRecoveryKey, openFiles, openLogs, readRecoveryKey, sealMaster, verifyBackup } from "../../packages/db/src/index";
+import {
+  createBackup,
+  newRecoveryKey,
+  openFiles,
+  openLogs,
+  readRecoveryKey,
+  sealMaster,
+  verifyBackup,
+} from "../../packages/db/src/index";
 import { createStore, openStore } from "../../packages/db/src/store";
 import { openVault } from "../../packages/db/src/vault";
 
@@ -19,12 +28,23 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
   test("an incomplete restore cannot become an empty installation", async () => {
     const base = mkdtempSync(join(tmpdir(), "runvo-incomplete-restore-"));
     try {
-      const volumes = { app: join(base, "app"), runner: join(base, "runner"), files: join(base, "files"), run: join(base, "run"), keys: join(base, "keys") };
+      const volumes = {
+        app: join(base, "app"),
+        runner: join(base, "runner"),
+        files: join(base, "files"),
+        run: join(base, "run"),
+        keys: join(base, "keys"),
+      };
       for (const dir of Object.values(volumes)) mkdirSync(dir);
       const stateDir = join(base, "state");
       const bad = join(base, "bad.rvb");
       writeFileSync(bad, "bad backup");
-      const first = await runSetup({ id: "restore-test", stateDir, volumes, restore: { backupFile: bad, allowUnsealed: true } });
+      const first = await runSetup({
+        id: "restore-test",
+        stateDir,
+        volumes,
+        restore: { backupFile: bad, allowUnsealed: true },
+      });
       expect(first.ok).toBe(false);
       const plain = await runSetup({ id: "restore-test", stateDir, volumes });
       expect(plain.ok).toBe(false);
@@ -65,8 +85,16 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
       const secret = vault.value.seal("the-secret", "sec-15", 1);
       origStore.change((tx) => {
         tx.table("settings").add({ id: "seal_hash", value: hash.value });
-        tx.table("settings").add({ id: "recovery", value: { publicKey, sealed, version: 1, confirmedAt: 1000 } });
-        tx.table("projects").add({ id: "proj-15" as never, name: "KeepMe", createdBy: { service: "app", id: "t" }, createdAt: 1000 });
+        tx.table("settings").add({
+          id: "recovery",
+          value: { publicKey, sealed, version: 1, confirmedAt: 1000 },
+        });
+        tx.table("projects").add({
+          id: "proj-15" as never,
+          name: "KeepMe",
+          createdBy: { service: "app", id: "t" },
+          createdAt: 1000,
+        });
       });
 
       const backupFile = join(base, "orig-15.rvb");
@@ -113,13 +141,17 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
 
       // Original is completely untouched
       const checkOrig = openStore(join(origVols.app, "app.db"), 1024 * 1024, "orig-15");
-      expect(checkOrig.read((tx) => tx.table("projects").get("proj-15" as never)?.name)).toBe("KeepMe");
+      expect(checkOrig.read((tx) => tx.table("projects").get("proj-15" as never)?.name)).toBe(
+        "KeepMe",
+      );
       expect(checkOrig.read((tx) => tx.table("settings").get("standby"))).toBeUndefined();
       checkOrig.close();
 
       // Restored copy has the project and is in standby
       const checkNew = openStore(join(newVols.app, "app.db"), 1024 * 1024, "new-15");
-      expect(checkNew.read((tx) => tx.table("projects").get("proj-15" as never)?.name)).toBe("KeepMe");
+      expect(checkNew.read((tx) => tx.table("projects").get("proj-15" as never)?.name)).toBe(
+        "KeepMe",
+      );
       expect(checkNew.read((tx) => tx.table("settings").get("standby"))).toBeDefined();
       const restoredVault = openVault(checkNew, newVols.keys);
       expect(restoredVault.ok && restoredVault.value.open(secret, "sec-15", 1)).toBe("the-secret");
@@ -127,9 +159,20 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
 
       // Without the key a copy opens too, with new keys that cannot read the old secrets
       const bareDir = join(base, "bare");
-      const bareVols = { app: join(bareDir, "app"), runner: join(bareDir, "runner"), files: join(bareDir, "files"), run: join(bareDir, "run"), keys: join(bareDir, "keys") };
+      const bareVols = {
+        app: join(bareDir, "app"),
+        runner: join(bareDir, "runner"),
+        files: join(bareDir, "files"),
+        run: join(bareDir, "run"),
+        keys: join(bareDir, "keys"),
+      };
       for (const p of Object.values(bareVols)) mkdirSync(p, { recursive: true });
-      const bare = await runSetup({ id: "bare-15", stateDir: join(bareDir, "state"), volumes: bareVols, restore: { backupFile, allowUnsealed: true, now: 3000 } });
+      const bare = await runSetup({
+        id: "bare-15",
+        stateDir: join(bareDir, "state"),
+        volumes: bareVols,
+        restore: { backupFile, allowUnsealed: true, now: 3000 },
+      });
       expect(bare.ok).toBe(true);
       const bareStore = openStore(join(bareVols.app, "app.db"), 1024 * 1024, "bare-15");
       const bareVault = openVault(bareStore, bareVols.keys);
@@ -169,8 +212,27 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
       ]);
       await logs.confirm(execId, 2);
       store.change((tx) => {
-        tx.table("artifacts").add({ id: artId, run: "run-58" as RunId, step: "s" as never, execution: execId, name: "a.txt", size: 2, at: 1000 });
-        tx.table("executions").add({ id: execId, run: "run-58" as RunId, step: "s" as never, attempt: "att-58", epoch: 1, generation: 1, position: 2, logOver: false, cleaned: false, begin: 1000 });
+        tx.table("artifacts").add({
+          id: artId,
+          run: "run-58" as RunId,
+          step: "s" as never,
+          execution: execId,
+          name: "a.txt",
+          size: 2,
+          at: 1000,
+        });
+        tx.table("executions").add({
+          id: execId,
+          run: "run-58" as RunId,
+          step: "s" as never,
+          attempt: "att-58",
+          epoch: 1,
+          generation: 1,
+          position: 2,
+          logOver: false,
+          cleaned: false,
+          begin: 1000,
+        });
       });
 
       const backupFile = join(base, "row58.rvb");
@@ -183,7 +245,9 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
         now: 2000,
         onPhase: async (phase) => {
           if (phase === "files") {
-            await logs.append(execId, [{ position: 2, at: 1002, stream: "out", text: "unseen-by-snapshot" }]);
+            await logs.append(execId, [
+              { position: 2, at: 1002, stream: "out", text: "unseen-by-snapshot" },
+            ]);
           }
         },
       });
@@ -201,27 +265,54 @@ describe("backup and restore crash/isolation (rows 15, 36, 58)", () => {
     }
   });
 
-  test.skipIf(!runDocker)("row 36: live claim container is exclusive per first original and removed with test label", async () => {
-    const label = `runvo.test=backup-${randomBytes(6).toString("hex")}`;
-    const firstOriginal = `test-orig-${randomBytes(6).toString("hex")}`;
-    const claimName = `runvo-live-${firstOriginal}`;
-    const run = (args: string[]) => Bun.spawnSync(["docker", ...args]);
-    try {
-      // Create a never-started claim container using a local image already present
-      const image = run(["images", "-q"]).stdout.toString().trim().split("\n")[0];
-      if (!image) throw new Error("No local Docker image available for claim container test.");
-      const c1 = run(["create", "--name", claimName, "--label", label, "--label", `runvo.installation=inst-a`, "--label", "runvo.role=live_claim", image, "/bin/true"]);
-      expect(c1.exitCode).toBe(0);
-      // A second claim for the same first original is refused by Docker
-      const c2 = run(["create", "--name", claimName, "--label", label, "--label", `runvo.installation=inst-b`, "--label", "runvo.role=live_claim", image, "/bin/true"]);
-      expect(c2.exitCode).not.toBe(0);
-    } finally {
-      const ids = run(["ps", "-aq", "--filter", `label=${label}`])
-        .stdout.toString()
-        .trim()
-        .split("\n")
-        .filter(Boolean);
-      if (ids.length > 0) run(["rm", "-f", ...ids]);
-    }
-  });
+  test.skipIf(!runDocker)(
+    "row 36: live claim container is exclusive per first original and removed with test label",
+    async () => {
+      const label = `runvo.test=backup-${randomBytes(6).toString("hex")}`;
+      const firstOriginal = `test-orig-${randomBytes(6).toString("hex")}`;
+      const claimName = `runvo-live-${firstOriginal}`;
+      const run = (args: string[]) => Bun.spawnSync(["docker", ...args]);
+      try {
+        // Create a never-started claim container using a local image already present
+        const image = run(["images", "-q"]).stdout.toString().trim().split("\n")[0];
+        if (!image) throw new Error("No local Docker image available for claim container test.");
+        const c1 = run([
+          "create",
+          "--name",
+          claimName,
+          "--label",
+          label,
+          "--label",
+          `runvo.installation=inst-a`,
+          "--label",
+          "runvo.role=live_claim",
+          image,
+          "/bin/true",
+        ]);
+        expect(c1.exitCode).toBe(0);
+        // A second claim for the same first original is refused by Docker
+        const c2 = run([
+          "create",
+          "--name",
+          claimName,
+          "--label",
+          label,
+          "--label",
+          `runvo.installation=inst-b`,
+          "--label",
+          "runvo.role=live_claim",
+          image,
+          "/bin/true",
+        ]);
+        expect(c2.exitCode).not.toBe(0);
+      } finally {
+        const ids = run(["ps", "-aq", "--filter", `label=${label}`])
+          .stdout.toString()
+          .trim()
+          .split("\n")
+          .filter(Boolean);
+        if (ids.length > 0) run(["rm", "-f", ...ids]);
+      }
+    },
+  );
 });

@@ -98,7 +98,9 @@ steps:
   });
 
   test("refuses empty parallel group", () => {
-    const res = pipelineText.read("version: 1\nname: Empty group\nsteps:\n  - id: g\n    parallel: []\n");
+    const res = pipelineText.read(
+      "version: 1\nname: Empty group\nsteps:\n  - id: g\n    parallel: []\n",
+    );
     expect(res.ok).toBe(false);
   });
 
@@ -106,7 +108,10 @@ steps:
     const p = basePipeline({
       steps: [
         { id: "dup", type: "script", image: "oven/bun:1", run: "echo 1" },
-        { id: "grp", parallel: [{ id: "dup", type: "script", image: "oven/bun:1", run: "echo 2" }] },
+        {
+          id: "grp",
+          parallel: [{ id: "dup", type: "script", image: "oven/bun:1", run: "echo 2" }],
+        },
       ],
     });
     const res = pipelineText.compile(p);
@@ -144,7 +149,15 @@ steps:
   test("forbids ${{ }} inside run and accepts env", () => {
     const good = basePipeline({
       inputs: { url: { type: "string" } },
-      steps: [{ id: "s1", type: "script", image: "oven/bun:1", env: { URL: "${{ inputs.url }}" }, run: 'echo "$URL"' }],
+      steps: [
+        {
+          id: "s1",
+          type: "script",
+          image: "oven/bun:1",
+          env: { URL: "${{ inputs.url }}" },
+          run: 'echo "$URL"',
+        },
+      ],
     });
     expect(pipelineText.compile(good).ok).toBe(true);
 
@@ -168,7 +181,9 @@ steps:
   test("enforces env 100 KB per value, 1 MB total, and run 100 KB limits", () => {
     const over100k = "a".repeat(100 * 1024 + 1);
     const badEnv = basePipeline({
-      steps: [{ id: "s1", type: "script", image: "oven/bun:1", env: { BIG: over100k }, run: "echo hi" }],
+      steps: [
+        { id: "s1", type: "script", image: "oven/bun:1", env: { BIG: over100k }, run: "echo hi" },
+      ],
     });
     const r1 = pipelineText.compile(badEnv);
     expect(r1.ok).toBe(false);
@@ -255,13 +270,19 @@ steps:
     const neither = basePipeline({ steps: [{ id: "a", type: "agent", prompt: "hi" }] });
     expect(pipelineText.compile(neither).ok).toBe(false);
 
-    const both = basePipeline({ steps: [{ id: "a", type: "agent", agent: "claude", use: "reviewer@1", prompt: "hi" }] });
+    const both = basePipeline({
+      steps: [{ id: "a", type: "agent", agent: "claude", use: "reviewer@1", prompt: "hi" }],
+    });
     expect(pipelineText.compile(both).ok).toBe(false);
 
-    const badTimeout = basePipeline({ steps: [{ id: "s", type: "script", image: "oven/bun:1", timeout: "soon", run: "echo 1" }] });
+    const badTimeout = basePipeline({
+      steps: [{ id: "s", type: "script", image: "oven/bun:1", timeout: "soon", run: "echo 1" }],
+    });
     expect(pipelineText.compile(badTimeout).ok).toBe(false);
 
-    const goodTimeout = basePipeline({ steps: [{ id: "s", type: "script", image: "oven/bun:1", timeout: "1h30m", run: "echo 1" }] });
+    const goodTimeout = basePipeline({
+      steps: [{ id: "s", type: "script", image: "oven/bun:1", timeout: "1h30m", run: "echo 1" }],
+    });
     expect(pipelineText.compile(goodTimeout).ok).toBe(true);
 
     expect(parseDuration("0s")).toBeUndefined();
@@ -271,16 +292,24 @@ steps:
   });
 
   test("refuses replay_safe on agent and retry/continue_on_error on approval", () => {
-    const badAgent = pipelineText.read("version: 1\nname: x\nsteps:\n  - { id: a, type: agent, agent: claude, prompt: hi, replay_safe: true }\n");
+    const badAgent = pipelineText.read(
+      "version: 1\nname: x\nsteps:\n  - { id: a, type: agent, agent: claude, prompt: hi, replay_safe: true }\n",
+    );
     expect(badAgent.ok).toBe(false);
 
-    const badApprovalRetry = pipelineText.read("version: 1\nname: x\nsteps:\n  - { id: ok, type: approval, message: sure?, retry: 1 }\n");
+    const badApprovalRetry = pipelineText.read(
+      "version: 1\nname: x\nsteps:\n  - { id: ok, type: approval, message: sure?, retry: 1 }\n",
+    );
     expect(badApprovalRetry.ok).toBe(false);
 
-    const badApprovalContinue = pipelineText.read("version: 1\nname: x\nsteps:\n  - { id: ok, type: approval, message: sure?, continue_on_error: true }\n");
+    const badApprovalContinue = pipelineText.read(
+      "version: 1\nname: x\nsteps:\n  - { id: ok, type: approval, message: sure?, continue_on_error: true }\n",
+    );
     expect(badApprovalContinue.ok).toBe(false);
 
-    const badApprovalOnTimeout = pipelineText.read("version: 1\nname: x\nsteps:\n  - { id: ok, type: approval, message: sure?, interaction: { on_timeout: continue } }\n");
+    const badApprovalOnTimeout = pipelineText.read(
+      "version: 1\nname: x\nsteps:\n  - { id: ok, type: approval, message: sure?, interaction: { on_timeout: continue } }\n",
+    );
     expect(badApprovalOnTimeout.ok).toBe(false);
   });
 
@@ -370,9 +399,19 @@ steps:
           type: "agent",
           agent: "claude",
           prompt: "Review",
-          output_schema: { type: "object", required: ["verdict"], properties: { verdict: { type: "string" }, note: { type: "string" } } },
+          output_schema: {
+            type: "object",
+            required: ["verdict"],
+            properties: { verdict: { type: "string" }, note: { type: "string" } },
+          },
         },
-        { id: "fix", type: "script", image: "oven/bun:1", when: { "steps.review.output.verdict": "FAIL" }, run: "echo fix" },
+        {
+          id: "fix",
+          type: "script",
+          image: "oven/bun:1",
+          when: { "steps.review.output.verdict": "FAIL" },
+          run: "echo fix",
+        },
       ],
     });
     expect(pipelineText.compile(okSchema).ok).toBe(true);
@@ -384,9 +423,19 @@ steps:
           type: "agent",
           agent: "claude",
           prompt: "Review",
-          output_schema: { type: "object", required: ["verdict"], properties: { verdict: { type: "string" }, note: { type: "string" } } },
+          output_schema: {
+            type: "object",
+            required: ["verdict"],
+            properties: { verdict: { type: "string" }, note: { type: "string" } },
+          },
         },
-        { id: "fix", type: "script", image: "oven/bun:1", when: { "steps.review.output.note": "urgent" }, run: "echo fix" },
+        {
+          id: "fix",
+          type: "script",
+          image: "oven/bun:1",
+          when: { "steps.review.output.note": "urgent" },
+          run: "echo fix",
+        },
       ],
     });
     const res = pipelineText.compile(optionalField);
@@ -398,18 +447,33 @@ steps:
     const known: Known = {
       inputs: { repo: "org/app" },
       steps: {
-        ok: { status: "succeeded", output: '{"verdict":"FAIL","nested":{"count":3}}', tolerated: false },
+        ok: {
+          status: "succeeded",
+          output: '{"verdict":"FAIL","nested":{"count":3}}',
+          tolerated: false,
+        },
         plain: { status: "succeeded", output: "just text", tolerated: false },
         skip: { status: "skipped", output: '{"verdict":"PASS"}', tolerated: false },
         tol: { status: "failed", output: '{"verdict":"ERR"}', tolerated: true },
       },
     };
-    expect(pipelineText.fill("${{ inputs.repo }} ${{ steps.ok.status }} ${{ steps.ok.output.verdict }} ${{ steps.ok.output.nested.count }}", known)).toEqual({
+    expect(
+      pipelineText.fill(
+        "${{ inputs.repo }} ${{ steps.ok.status }} ${{ steps.ok.output.verdict }} ${{ steps.ok.output.nested.count }}",
+        known,
+      ),
+    ).toEqual({
       ok: true,
       value: "org/app succeeded FAIL 3",
     });
-    expect(pipelineText.fill("x:${{ steps.plain.output.field }}", known)).toEqual({ ok: true, value: "x:" });
-    expect(pipelineText.fill("s:${{ steps.skip.output }}:${{ steps.tol.output }}", known)).toEqual({ ok: true, value: "s::" });
+    expect(pipelineText.fill("x:${{ steps.plain.output.field }}", known)).toEqual({
+      ok: true,
+      value: "x:",
+    });
+    expect(pipelineText.fill("s:${{ steps.skip.output }}:${{ steps.tol.output }}", known)).toEqual({
+      ok: true,
+      value: "s::",
+    });
     expect(pipelineText.fill("${{ inputs.missing }}", emptyKnown)).toEqual({ ok: true, value: "" });
     expect(pipelineText.fill("${{ inputs.repo", known).ok).toBe(false);
   });
@@ -426,21 +490,47 @@ steps:
       },
     };
 
-    expect(pipelineText.matches({ "steps.review.output.verdict": "FAIL" }, known)).toEqual({ ok: true, value: true });
-    expect(pipelineText.matches({ "steps.review.output.verdict": ["PASS", "FAIL"] }, known)).toEqual({ ok: true, value: true });
-    expect(pipelineText.matches({ "steps.review.output.verdict": { not: "PASS" } }, known)).toEqual({ ok: true, value: true });
-    expect(pipelineText.matches({ "steps.review.output.verdict": { not: "FAIL" } }, known)).toEqual({ ok: true, value: false });
-    expect(pipelineText.matches({ "inputs.env": "prod", "steps.review.output.verdict": "FAIL" }, known)).toEqual({ ok: true, value: true });
-    expect(pipelineText.matches({ "inputs.env": "dev", "steps.review.output.verdict": "FAIL" }, known)).toEqual({ ok: true, value: false });
+    expect(pipelineText.matches({ "steps.review.output.verdict": "FAIL" }, known)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(
+      pipelineText.matches({ "steps.review.output.verdict": ["PASS", "FAIL"] }, known),
+    ).toEqual({ ok: true, value: true });
+    expect(pipelineText.matches({ "steps.review.output.verdict": { not: "PASS" } }, known)).toEqual(
+      { ok: true, value: true },
+    );
+    expect(pipelineText.matches({ "steps.review.output.verdict": { not: "FAIL" } }, known)).toEqual(
+      { ok: true, value: false },
+    );
+    expect(
+      pipelineText.matches({ "inputs.env": "prod", "steps.review.output.verdict": "FAIL" }, known),
+    ).toEqual({ ok: true, value: true });
+    expect(
+      pipelineText.matches({ "inputs.env": "dev", "steps.review.output.verdict": "FAIL" }, known),
+    ).toEqual({ ok: true, value: false });
 
     // Status checks work on skipped/tolerated/lost.
-    expect(pipelineText.matches({ "steps.skipped.status": "skipped" }, known)).toEqual({ ok: true, value: true });
-    expect(pipelineText.matches({ "steps.lost.status": "lost" }, known)).toEqual({ ok: true, value: true });
+    expect(pipelineText.matches({ "steps.skipped.status": "skipped" }, known)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(pipelineText.matches({ "steps.lost.status": "lost" }, known)).toEqual({
+      ok: true,
+      value: true,
+    });
 
     // Output fields on skipped, tolerated-failed, or lost never match, not even with `not`.
-    expect(pipelineText.matches({ "steps.skipped.output.verdict": { not: "PASS" } }, known)).toEqual({ ok: true, value: false });
-    expect(pipelineText.matches({ "steps.tolerated.output.verdict": { not: "PASS" } }, known)).toEqual({ ok: true, value: false });
-    expect(pipelineText.matches({ "steps.lost.output.verdict": { not: "PASS" } }, known)).toEqual({ ok: true, value: false });
+    expect(
+      pipelineText.matches({ "steps.skipped.output.verdict": { not: "PASS" } }, known),
+    ).toEqual({ ok: true, value: false });
+    expect(
+      pipelineText.matches({ "steps.tolerated.output.verdict": { not: "PASS" } }, known),
+    ).toEqual({ ok: true, value: false });
+    expect(pipelineText.matches({ "steps.lost.output.verdict": { not: "PASS" } }, known)).toEqual({
+      ok: true,
+      value: false,
+    });
 
     // Succeeded step lacking the requested field is a problem, not false.
     expect(pipelineText.matches({ "steps.review.output.missing": "x" }, known).ok).toBe(false);
@@ -449,9 +539,18 @@ steps:
 
   test("1. optional input not given gives empty text in fill and compares as empty string in matches", () => {
     expect(pipelineText.fill("v:${{ inputs.opt }}", emptyKnown)).toEqual({ ok: true, value: "v:" });
-    expect(pipelineText.matches({ "inputs.opt": "" }, emptyKnown)).toEqual({ ok: true, value: true });
-    expect(pipelineText.matches({ "inputs.opt": "x" }, emptyKnown)).toEqual({ ok: true, value: false });
-    expect(pipelineText.matches({ "inputs.opt": { not: "x" } }, emptyKnown)).toEqual({ ok: true, value: true });
+    expect(pipelineText.matches({ "inputs.opt": "" }, emptyKnown)).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(pipelineText.matches({ "inputs.opt": "x" }, emptyKnown)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(pipelineText.matches({ "inputs.opt": { not: "x" } }, emptyKnown)).toEqual({
+      ok: true,
+      value: true,
+    });
   });
 
   test("2. fill returns empty text for every non-succeeded step output, including failed and lost", () => {
@@ -465,7 +564,10 @@ steps:
       },
     };
     expect(
-      pipelineText.fill("${{ steps.failed_hard.output }}|${{ steps.failed_hard.output.a }}|${{ steps.failed_tol.output }}|${{ steps.lost_step.output }}|${{ steps.skipped_step.output }}", known),
+      pipelineText.fill(
+        "${{ steps.failed_hard.output }}|${{ steps.failed_hard.output.a }}|${{ steps.failed_tol.output }}|${{ steps.lost_step.output }}|${{ steps.skipped_step.output }}",
+        known,
+      ),
     ).toEqual({ ok: true, value: "||||" });
   });
 
@@ -473,7 +575,9 @@ steps:
     const unresolved = pipelineText.read("version: 1\nname: Bad\nsteps: *nope\n");
     expect(unresolved.ok).toBe(false);
 
-    const cyclic = pipelineText.read(`version: 1\nname: Cyclic\nsteps:\n  - id: a\n    type: agent\n    agent: claude\n    prompt: hi\n    output_schema: &s\n      self: *s\n`);
+    const cyclic = pipelineText.read(
+      `version: 1\nname: Cyclic\nsteps:\n  - id: a\n    type: agent\n    agent: claude\n    prompt: hi\n    output_schema: &s\n      self: *s\n`,
+    );
     expect(cyclic.ok).toBe(false);
 
     const bomb = pipelineText.read(
@@ -481,10 +585,14 @@ steps:
     );
     expect(bomb.ok).toBe(false);
 
-    const nanVal = pipelineText.read(`version: 1\nname: NaN\ninputs:\n  x: { type: number, default: .nan }\nsteps:\n  - id: s1\n    type: script\n    image: alpine\n    run: echo ok\n`);
+    const nanVal = pipelineText.read(
+      `version: 1\nname: NaN\ninputs:\n  x: { type: number, default: .nan }\nsteps:\n  - id: s1\n    type: script\n    image: alpine\n    run: echo ok\n`,
+    );
     expect(nanVal.ok).toBe(false);
 
-    const infVal = pipelineText.read(`version: 1\nname: Inf\ninputs:\n  x: { type: number, default: .inf }\nsteps:\n  - id: s1\n    type: script\n    image: alpine\n    run: echo ok\n`);
+    const infVal = pipelineText.read(
+      `version: 1\nname: Inf\ninputs:\n  x: { type: number, default: .inf }\nsteps:\n  - id: s1\n    type: script\n    image: alpine\n    run: echo ok\n`,
+    );
     expect(infVal.ok).toBe(false);
   });
 
@@ -525,7 +633,13 @@ steps:
     const agentNoSchema = basePipeline({
       steps: [
         { id: "a", type: "agent", agent: "claude", prompt: "hi" },
-        { id: "b", type: "script", image: "oven/bun:1", when: { "steps.a.output.verdict": "PASS" }, run: "echo b" },
+        {
+          id: "b",
+          type: "script",
+          image: "oven/bun:1",
+          when: { "steps.a.output.verdict": "PASS" },
+          run: "echo b",
+        },
       ],
     });
     expect(pipelineText.compile(agentNoSchema).ok).toBe(false);
@@ -533,7 +647,13 @@ steps:
     const approvalBadField = basePipeline({
       steps: [
         { id: "ok", type: "approval", message: "Sure?" },
-        { id: "b", type: "script", image: "oven/bun:1", when: { "steps.ok.output.nope": "yes" }, run: "echo b" },
+        {
+          id: "b",
+          type: "script",
+          image: "oven/bun:1",
+          when: { "steps.ok.output.nope": "yes" },
+          run: "echo b",
+        },
       ],
     });
     expect(pipelineText.compile(approvalBadField).ok).toBe(false);
@@ -541,7 +661,13 @@ steps:
     const approvalGoodField = basePipeline({
       steps: [
         { id: "ok", type: "approval", message: "Sure?" },
-        { id: "b", type: "script", image: "oven/bun:1", when: { "steps.ok.output.answer": "approved" }, run: "echo b" },
+        {
+          id: "b",
+          type: "script",
+          image: "oven/bun:1",
+          when: { "steps.ok.output.answer": "approved" },
+          run: "echo b",
+        },
       ],
     });
     expect(pipelineText.compile(approvalGoodField).ok).toBe(true);
@@ -554,7 +680,10 @@ steps:
         review: { status: "succeeded", output: '{"verdict":"PASS"}', tolerated: false },
       },
     };
-    const res = pipelineText.matches({ "inputs.env": "prod", "steps.review.output.missing": "x" }, known);
+    const res = pipelineText.matches(
+      { "inputs.env": "prod", "steps.review.output.missing": "x" },
+      known,
+    );
     expect(res.ok).toBe(false);
   });
 
@@ -601,17 +730,23 @@ steps:
 
   test("9. env variable names must match ^[A-Za-z_][A-Za-z0-9_]*$", () => {
     const bad = basePipeline({
-      steps: [{ id: "s1", type: "script", image: "oven/bun:1", env: { "BAD-NAME": "1" }, run: "echo ok" }],
+      steps: [
+        { id: "s1", type: "script", image: "oven/bun:1", env: { "BAD-NAME": "1" }, run: "echo ok" },
+      ],
     });
     expect(pipelineText.compile(bad).ok).toBe(false);
 
     const badDigit = basePipeline({
-      steps: [{ id: "s1", type: "script", image: "oven/bun:1", env: { "1ABC": "1" }, run: "echo ok" }],
+      steps: [
+        { id: "s1", type: "script", image: "oven/bun:1", env: { "1ABC": "1" }, run: "echo ok" },
+      ],
     });
     expect(pipelineText.compile(badDigit).ok).toBe(false);
 
     const good = basePipeline({
-      steps: [{ id: "s1", type: "script", image: "oven/bun:1", env: { _VALID_1: "1" }, run: "echo ok" }],
+      steps: [
+        { id: "s1", type: "script", image: "oven/bun:1", env: { _VALID_1: "1" }, run: "echo ok" },
+      ],
     });
     expect(pipelineText.compile(good).ok).toBe(true);
   });
@@ -622,7 +757,8 @@ steps:
     expect(overVal.ok).toBe(false);
     if (!overVal.ok) expect(overVal.problems[0]?.text).toContain("BIG");
 
-    // 11 * 100 KB would exceed 1 MB; test name counted toward total with 10 values of 100 KB + large name total.
+    // 11 * 100 KB would exceed 1 MB; test name counted toward total with 10 values of 100 KB +
+    // large name total.
     const almost: Record<string, string> = {};
     for (let i = 0; i < 10; i++) almost[`VAR_${i}`] = "x".repeat(100 * 1024);
     almost.EXTRA = "y".repeat(25 * 1024);
@@ -639,7 +775,9 @@ describe("PolicyRules", () => {
     expect(c.ok).toBe(true);
     if (!c.ok) return;
 
-    expect(policyRules.check(c.value, { project, trust: "trusted", images: ["oven/bun:1"] }).ok).toBe(true);
+    expect(
+      policyRules.check(c.value, { project, trust: "trusted", images: ["oven/bun:1"] }).ok,
+    ).toBe(true);
     const bad = policyRules.check(c.value, { project, trust: "trusted", images: ["node:22"] });
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.problems[0]?.at?.step).toBe("build");
@@ -648,7 +786,14 @@ describe("PolicyRules", () => {
   test("untrusted runs refuse agent steps, secrets, and tools", () => {
     const p = basePipeline({
       steps: [
-        { id: "s1", type: "script", image: "oven/bun:1", run: "echo 1", secrets: ["API_KEY"], tools: ["gh"] },
+        {
+          id: "s1",
+          type: "script",
+          image: "oven/bun:1",
+          run: "echo 1",
+          secrets: ["API_KEY"],
+          tools: ["gh"],
+        },
         { id: "a1", type: "agent", agent: "claude", prompt: "hi" },
       ],
     });
@@ -669,17 +814,32 @@ describe("PolicyRules", () => {
     const compiled = pipelineText.compile(
       basePipeline({
         steps: [
-          { id: "check", type: "script", image: "oven/bun:1", run: "exit 1", fix: { agent: "claude", rounds: 1 } },
+          {
+            id: "check",
+            type: "script",
+            image: "oven/bun:1",
+            run: "exit 1",
+            fix: { agent: "claude", rounds: 1 },
+          },
           { id: "permission", type: "approval", message: "Continue?" },
         ],
       }),
     );
     if (!compiled.ok) throw new Error("The pipeline did not compile.");
-    expect(policyRules.check(compiled.value, { project, trust: "untrusted", images: ["oven/bun:1"] })).toMatchObject({
+    expect(
+      policyRules.check(compiled.value, { project, trust: "untrusted", images: ["oven/bun:1"] }),
+    ).toMatchObject({
       ok: false,
-      problems: expect.arrayContaining([expect.objectContaining({ at: { step: "check-fix-1", field: "type" } }), expect.objectContaining({ at: { step: "permission", field: "type" } })]),
+      problems: expect.arrayContaining([
+        expect.objectContaining({ at: { step: "check-fix-1", field: "type" } }),
+        expect.objectContaining({ at: { step: "permission", field: "type" } }),
+      ]),
     });
-    expect(pipelineText.read("version: 1\nname: Caller\nsteps: [{id: child, type: pipeline, pipeline: release}]")).toMatchObject({ ok: false });
+    expect(
+      pipelineText.read(
+        "version: 1\nname: Caller\nsteps: [{id: child, type: pipeline, pipeline: release}]",
+      ),
+    ).toMatchObject({ ok: false });
   });
 });
 
@@ -696,7 +856,10 @@ describe("Round-trip property test", () => {
     const rng = mulberry32(seed);
     const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rng() * arr.length)] as T;
     const inputCount = Math.floor(rng() * 3);
-    const inputs: Record<string, { type: "string" | "number" | "boolean"; required?: boolean; default?: Value }> = {};
+    const inputs: Record<
+      string,
+      { type: "string" | "number" | "boolean"; required?: boolean; default?: Value }
+    > = {};
     const inputNames: string[] = [];
     for (let i = 0; i < inputCount; i++) {
       const name = `in_${i}`;
@@ -710,7 +873,16 @@ describe("Round-trip property test", () => {
     const earlier: string[] = [];
     const makeStep = (id: string, canRef: string[]): Step => {
       const kind = pick(["script", "agent", "approval"] as const);
-      const when = canRef.length > 0 && rng() > 0.5 ? { [`steps.${pick(canRef)}.status`]: pick(["succeeded", ["succeeded", "skipped"], { not: "failed" }]) } : undefined;
+      const when =
+        canRef.length > 0 && rng() > 0.5
+          ? {
+              [`steps.${pick(canRef)}.status`]: pick([
+                "succeeded",
+                ["succeeded", "skipped"],
+                { not: "failed" },
+              ]),
+            }
+          : undefined;
       if (kind === "script") {
         const s: Step = {
           id,
@@ -720,20 +892,28 @@ describe("Round-trip property test", () => {
           ...(when && { when }),
           ...(rng() > 0.5 && { retry: Math.floor(rng() * 4) }),
           ...(rng() > 0.5 && { replay_safe: true }),
-          ...(inputNames.length > 0 && rng() > 0.5 && { env: { VAL: `\${{ inputs.${pick(inputNames)} }}` } }),
+          ...(inputNames.length > 0 &&
+            rng() > 0.5 && { env: { VAL: `\${{ inputs.${pick(inputNames)} }}` } }),
         };
         return s;
       }
       if (kind === "agent") {
-        const prompt = canRef.length > 0 && rng() > 0.5 ? `Check \${{ steps.${pick(canRef)}.output }}` : "Do work";
+        const prompt =
+          canRef.length > 0 && rng() > 0.5
+            ? `Check \${{ steps.${pick(canRef)}.output }}`
+            : "Do work";
         return {
           id,
           type: "agent",
-          ...(rng() > 0.5 ? { agent: pick(["claude", "codex", "opencode"]) } : { use: "reviewer@1" }),
+          ...(rng() > 0.5
+            ? { agent: pick(["claude", "codex", "opencode"]) }
+            : { use: "reviewer@1" }),
           prompt,
           ...(when && { when }),
           ...(rng() > 0.5 && { timeout: pick(["15m", "2h", "1h30m"]) }),
-          ...(rng() > 0.5 && { interaction: { permissions: pick(["allow", "ask"] as const), timeout: "24h" } }),
+          ...(rng() > 0.5 && {
+            interaction: { permissions: pick(["allow", "ask"] as const), timeout: "24h" },
+          }),
         };
       }
       return {
@@ -772,8 +952,17 @@ describe("Round-trip property test", () => {
       version: 1,
       name: `Random ${seed}`,
       ...(inputNames.length > 0 && { inputs }),
-      ...(inputNames.length > 0 && rng() > 0.5 && { workspace: { connection: "gh", repo: `\${{ inputs.${pick(inputNames)} }}`, ref: "main" } }),
-      ...(inputNames.length > 0 && rng() > 0.5 && { concurrency: { key: `\${{ inputs.${pick(inputNames)} }}`, on_conflict: pick(["cancel_previous", "queue", "skip"] as const) } }),
+      ...(inputNames.length > 0 &&
+        rng() > 0.5 && {
+          workspace: { connection: "gh", repo: `\${{ inputs.${pick(inputNames)} }}`, ref: "main" },
+        }),
+      ...(inputNames.length > 0 &&
+        rng() > 0.5 && {
+          concurrency: {
+            key: `\${{ inputs.${pick(inputNames)} }}`,
+            on_conflict: pick(["cancel_previous", "queue", "skip"] as const),
+          },
+        }),
       steps,
     };
   }
@@ -793,7 +982,8 @@ describe("Round-trip property test", () => {
       expect(unchanged.yaml).toBe(written.yaml);
       expect(unchanged.lostComments).toEqual([]);
 
-      // Apply a mutation: change name, remove last step if >1, or swap two members inside a parallel group.
+      // Apply a mutation: change name, remove last step if >1, or swap two members inside a
+      // parallel group.
       const moveMembers = (p: Pipeline): Pipeline => {
         const idx = p.steps.findIndex((item) => "parallel" in item && item.parallel.length > 1);
         if (idx === -1) return { ...p, name: `Moved ${seed}` };
@@ -804,7 +994,11 @@ describe("Round-trip property test", () => {
         return { ...p, steps };
       };
       const mutated: Pipeline =
-        seed % 3 === 0 ? { ...generated, name: `Updated ${seed}` } : seed % 3 === 1 && generated.steps.length > 1 ? { ...generated, steps: generated.steps.slice(0, -1) } : moveMembers(generated);
+        seed % 3 === 0
+          ? { ...generated, name: `Updated ${seed}` }
+          : seed % 3 === 1 && generated.steps.length > 1
+            ? { ...generated, steps: generated.steps.slice(0, -1) }
+            : moveMembers(generated);
       const rewritten = pipelineText.write(mutated, written.yaml);
       const reread = pipelineText.read(rewritten.yaml);
       expect(reread.ok).toBe(true);
@@ -815,15 +1009,31 @@ describe("Round-trip property test", () => {
 
 test("reuse is accepted for writable scripts with file patterns and without results or credentials", () => {
   const reuse = "    reuse: { files: [bun.lock, 'packages/*/package.json'] }\n";
-  const yaml = (step: string, later = "") => `version: 1\nname: Dependencies\nsteps:\n${step}${reuse}${later}`;
+  const yaml = (step: string, later = "") =>
+    `version: 1\nname: Dependencies\nsteps:\n${step}${reuse}${later}`;
   const script = "  - id: install\n    type: script\n    image: alpine:3\n    run: bun install\n";
   expect(pipelineText.read(yaml(script))).toMatchObject({ ok: true });
-  expect(pipelineText.read(yaml(script.replace("run: bun install", 'run: "bun install # RUNVO_OUTPUT is unused"')))).toMatchObject({ ok: true });
+  expect(
+    pipelineText.read(
+      yaml(script.replace("run: bun install", 'run: "bun install # RUNVO_OUTPUT is unused"')),
+    ),
+  ).toMatchObject({ ok: true });
   for (const [text, problem] of [
     [yaml(`${script}    secrets: [TOKEN]\n`), "secrets"],
     [yaml(`${script}    workspace: read_only\n`), "writable workspace"],
-    [yaml("  - id: install\n    type: agent\n    agent: claude\n    prompt: Install dependencies\n"), "Only script steps"],
-    [yaml(script, '  - id: next\n    type: script\n    image: alpine:3\n    run: echo ready\n    env: { BASE: "${{ steps.install.output }}" }\n'), "cannot provide output"],
+    [
+      yaml(
+        "  - id: install\n    type: agent\n    agent: claude\n    prompt: Install dependencies\n",
+      ),
+      "Only script steps",
+    ],
+    [
+      yaml(
+        script,
+        '  - id: next\n    type: script\n    image: alpine:3\n    run: echo ready\n    env: { BASE: "${{ steps.install.output }}" }\n',
+      ),
+      "cannot provide output",
+    ],
     [yaml(script).replace("bun.lock", "../bun.lock"), "workspace-relative"],
     [yaml(script).replace("bun.lock, 'packages/*/package.json'", ""), "at least"],
   ] as const) {

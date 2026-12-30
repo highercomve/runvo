@@ -1,15 +1,33 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { describeLive, endedRuns, isRunOver, openTrustedRepos, setupInventory, showHiddenChars } from "@runvo/screens";
+import {
+  describeLive,
+  endedRuns,
+  isRunOver,
+  openTrustedRepos,
+  setupInventory,
+  showHiddenChars,
+} from "@runvo/screens";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { LiveSign, PageShell, ProblemsList, ProjectName, ProjectPauseBanner } from "./components";
 import { ProjectFooter } from "./ProjectFooter";
 import { ProjectWebhooks } from "./ProjectWebhooks";
-import { InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
+import {
+  InLine,
+  LastRun,
+  RecentRuns,
+  RunningNow,
+  useBigMonitor,
+  useNow,
+  WaitingForYou,
+} from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
-  const { screen, state } = useScreen(() => openTrustedRepos(client, projectId), [client, projectId]);
+  const { screen, state } = useScreen(
+    () => openTrustedRepos(client, projectId),
+    [client, projectId],
+  );
   const [draft, setDraft] = useState("");
   const sectionRef = useRef<HTMLElement>(null);
 
@@ -29,7 +47,12 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
   const repos = state?.repos ?? [];
 
   return (
-    <section ref={sectionRef} id="trusted-repos" aria-labelledby="trusted-repos-heading" className="space-y-3 scroll-mt-16">
+    <section
+      ref={sectionRef}
+      id="trusted-repos"
+      aria-labelledby="trusted-repos-heading"
+      className="space-y-3 scroll-mt-16"
+    >
       <div className="space-y-1">
         <h2 id="trusted-repos-heading" className="text-lg font-bold tracking-tight">
           Repositories Runvo may use
@@ -41,7 +64,15 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
 
       <div className="card p-4 space-y-4">
         {state?.note ? (
-          <div role="status" className="rounded-lg border px-3 py-2 text-xs font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <div
+            role="status"
+            className="rounded-lg border px-3 py-2 text-xs font-medium"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             {state.note}
           </div>
         ) : null}
@@ -63,9 +94,19 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
         ) : (
           <ul className="p-0 list-none divide-y max-w-xl" style={{ borderColor: "var(--line)" }}>
             {repos.map((repo) => (
-              <li key={repo} className="py-2.5 flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+              <li
+                key={repo}
+                className="py-2.5 flex items-center justify-between gap-2"
+                style={{ borderColor: "var(--line)" }}
+              >
                 <span className="font-mono text-sm break-all min-w-0">{showHiddenChars(repo)}</span>
-                <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" disabled={state.saving} aria-label={`Remove ${repo}`} onClick={() => void screen?.remove(repo)}>
+                <button
+                  type="button"
+                  className="btn text-xs py-1 px-2.5 shrink-0"
+                  disabled={state.saving}
+                  aria-label={`Remove ${repo}`}
+                  onClick={() => void screen?.remove(repo)}
+                >
                   Remove
                 </button>
               </li>
@@ -89,12 +130,21 @@ function TrustedReposSection({ client, projectId }: { client: Client; projectId:
               disabled={state?.saving}
               onChange={(e) => setDraft(e.target.value)}
             />
-            <button type="submit" className={`btn shrink-0 ${draft.trim() ? "btn-primary" : ""}`} disabled={!screen || state?.saving}>
+            <button
+              type="submit"
+              className={`btn shrink-0 ${draft.trim() ? "btn-primary" : ""}`}
+              disabled={!screen || state?.saving}
+            >
               Add
             </button>
           </div>
           {state?.problem ? (
-            <p id="trusted-repo-problem" role="alert" className="text-xs font-medium break-words" style={{ color: "var(--bad)" }}>
+            <p
+              id="trusted-repo-problem"
+              role="alert"
+              className="text-xs font-medium break-words"
+              style={{ color: "var(--bad)" }}
+            >
               {showHiddenChars(state.problem)}
             </p>
           ) : null}
@@ -122,14 +172,32 @@ export function ProjectPage({
   onOpenRun: (id: c.RunId, step?: c.StepName) => void;
 }) {
   const projectsView = useWatch(() => client.watch("project.list", {}), [client]);
-  const setupView = useWatch(() => client.watch("project.setup", { project: projectId }), [client, projectId]);
+  const setupView = useWatch(
+    () => client.watch("project.setup", { project: projectId }),
+    [client, projectId],
+  );
   const setupUrl = `/projects/${projectId}/setup`;
-  const pipelinesView = useWatch(() => client.watch("pipeline.list", { project: projectId }), [client, projectId]);
-  const runsView = useWatch(() => client.watch("run.list", { project: projectId }), [client, projectId]);
+  const pipelinesView = useWatch(
+    () => client.watch("pipeline.list", { project: projectId }),
+    [client, projectId],
+  );
+  const runsView = useWatch(
+    () => client.watch("run.list", { project: projectId }),
+    [client, projectId],
+  );
   const liveState = useWatched(client.live.state);
-  const offline = liveState !== "connected" || (pipelinesView.is === "ready" && pipelinesView.old) || (runsView.is === "ready" && runsView.old);
-  const project = projectsView.is === "ready" ? projectsView.value.find((entry) => entry.id === projectId) : undefined;
-  const projectPause = project?.pause && (project.pause.until === undefined || Date.now() < project.pause.until) ? project.pause : undefined;
+  const offline =
+    liveState !== "connected" ||
+    (pipelinesView.is === "ready" && pipelinesView.old) ||
+    (runsView.is === "ready" && runsView.old);
+  const project =
+    projectsView.is === "ready"
+      ? projectsView.value.find((entry) => entry.id === projectId)
+      : undefined;
+  const projectPause =
+    project?.pause && (project.pause.until === undefined || Date.now() < project.pause.until)
+      ? project.pause
+      : undefined;
 
   const now = useNow(30_000);
   const runs = runsView.is === "ready" ? runsView.value.items : [];
@@ -181,7 +249,9 @@ export function ProjectPage({
     <>
       <TrustedReposSection client={client} projectId={projectId} />
       {project && <ProjectFooter key={project.id} client={client} project={project} />}
-      {project && <ProjectWebhooks key={`webhooks/${project.id}`} client={client} project={project.id} />}
+      {project && (
+        <ProjectWebhooks key={`webhooks/${project.id}`} client={client} project={project.id} />
+      )}
     </>
   );
   const pipelines = (
@@ -211,14 +281,24 @@ export function ProjectPage({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-2 gap-3">
           {pipelinesView.value.items.map((pipeline) => (
-            <button key={pipeline.id} type="button" onClick={() => onOpenPipeline(pipeline.id)} className="card card-open p-4 text-left flex flex-col gap-2 items-stretch justify-start">
+            <button
+              key={pipeline.id}
+              type="button"
+              onClick={() => onOpenPipeline(pipeline.id)}
+              className="card card-open p-4 text-left flex flex-col gap-2 items-stretch justify-start"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold truncate">{showHiddenChars(pipeline.name)}</span>
                 <span className="text-xs shrink-0" style={{ color: "var(--muted)" }}>
                   v{pipeline.version}
                 </span>
               </div>
-              <LastRun last={pipeline.lastRun} live={live.filter((run) => run.pipeline === pipeline.id)} now={now} none="No runs yet" />
+              <LastRun
+                last={pipeline.lastRun}
+                live={live.filter((run) => run.pipeline === pipeline.id)}
+                now={now}
+                none="No runs yet"
+              />
               <span className="text-sm font-semibold mt-auto" style={{ color: "var(--brand)" }}>
                 Start a run ›
               </span>
@@ -275,7 +355,10 @@ export function ProjectPage({
               <ProjectName client={client} id={projectId} />
             </h1>
             {runsView.is === "ready" ? (
-              <p className="text-sm flex flex-wrap items-center gap-x-4" style={{ color: "var(--muted)" }}>
+              <p
+                className="text-sm flex flex-wrap items-center gap-x-4"
+                style={{ color: "var(--muted)" }}
+              >
                 {describeLive(runs)}
                 <LiveSign state={liveState} />
               </p>
@@ -283,12 +366,20 @@ export function ProjectPage({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!projectPause && !isNew ? (
-              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)}>
+              <button
+                type="button"
+                className="btn text-sm min-h-[44px] sm:min-h-[36px]"
+                onClick={() => setShowPauseForm((open) => !open)}
+              >
                 Pause this project
               </button>
             ) : null}
             {onOpenMemories ? (
-              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px]" onClick={onOpenMemories}>
+              <button
+                type="button"
+                className="btn text-sm min-h-[44px] sm:min-h-[36px]"
+                onClick={onOpenMemories}
+              >
                 Knowledge
               </button>
             ) : null}
@@ -315,30 +406,56 @@ export function ProjectPage({
         <ProjectPauseBanner client={client} projectId={projectId} />
 
         {showPauseForm && !projectPause ? (
-          <form onSubmit={(e) => void submitProjectPause(e)} className="card p-4 space-y-3" aria-label="Pause this project">
+          <form
+            onSubmit={(e) => void submitProjectPause(e)}
+            className="card p-4 space-y-3"
+            aria-label="Pause this project"
+          >
             <p className="text-sm font-semibold">Pause this project</p>
             <p className="text-xs" style={{ color: "var(--muted)" }}>
-              Starts you tap yourself still work. Automatic starts in this project wait until you go on or the end time passes.
+              Starts you tap yourself still work. Automatic starts in this project wait until you go
+              on or the end time passes.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label htmlFor="pause-project-note" className="block text-xs font-semibold">
                   Note (optional)
                 </label>
-                <input id="pause-project-note" type="text" className="input text-sm" placeholder="Release freeze…" value={pauseNote} onChange={(e) => setPauseNote(e.target.value)} />
+                <input
+                  id="pause-project-note"
+                  type="text"
+                  className="input text-sm"
+                  placeholder="Release freeze…"
+                  value={pauseNote}
+                  onChange={(e) => setPauseNote(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
                 <label htmlFor="pause-project-until" className="block text-xs font-semibold">
                   Until (optional)
                 </label>
-                <input id="pause-project-until" type="datetime-local" className="input text-sm" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)} />
+                <input
+                  id="pause-project-until"
+                  type="datetime-local"
+                  className="input text-sm"
+                  value={pauseUntil}
+                  onChange={(e) => setPauseUntil(e.target.value)}
+                />
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button type="submit" className="btn btn-primary min-h-[44px] sm:min-h-[36px]" disabled={pausing}>
+              <button
+                type="submit"
+                className="btn btn-primary min-h-[44px] sm:min-h-[36px]"
+                disabled={pausing}
+              >
                 Pause
               </button>
-              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm(false)}>
+              <button
+                type="button"
+                className="btn min-h-[44px] sm:min-h-[36px]"
+                onClick={() => setShowPauseForm(false)}
+              >
                 Cancel
               </button>
             </div>

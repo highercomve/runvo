@@ -14,6 +14,7 @@ const env = (name: string, fallback?: string): string => {
 
 const id = env("RUNVO_INSTALLATION");
 const stateDir = env("RUNVO_STATE_DIR", "/state");
+
 const volumes = {
   app: env("RUNVO_APP_DIR", "/volumes/app"),
   runner: env("RUNVO_RUNNER_DIR", "/volumes/runner"),
@@ -31,8 +32,17 @@ const result = await runSetup({
   stateDir,
   volumes,
   sharedFolder: process.env.RUNVO_AGENT_SHARED_FOLDER,
-  ...(restoreFile ? { restore: { backupFile: restoreFile, ...(recoveryKey ? { recoveryKey } : {}), allowUnsealed } } : {}),
+  ...(restoreFile
+    ? {
+        restore: {
+          backupFile: restoreFile,
+          ...(recoveryKey ? { recoveryKey } : {}),
+          allowUnsealed,
+        },
+      }
+    : {}),
 });
+
 if (!result.ok) {
   for (const problem of result.problems) console.error(problem.text);
   process.exit(1);
@@ -41,7 +51,13 @@ if (!result.ok) {
 // When running as root in the setup container, grant server user 2000 ownership of the entire
 // app volume (including app.db, -wal, -shm and marker) and group access to the run socket folder.
 const serverUid = Number(process.env.RUNVO_SERVER_UID ?? "2000");
-if (typeof process.getuid === "function" && process.getuid() === 0 && Number.isInteger(serverUid) && serverUid > 0) {
+
+if (
+  typeof process.getuid === "function" &&
+  process.getuid() === 0 &&
+  Number.isInteger(serverUid) &&
+  serverUid > 0
+) {
   chownSync(volumes.app, serverUid, serverUid);
   chownSync(volumes.keys, serverUid, serverUid);
   chmodSync(volumes.keys, 0o700);
@@ -71,4 +87,8 @@ if (typeof process.getuid === "function" && process.getuid() === 0 && Number.isI
   }
 }
 
-console.log(result.value.alreadyReady ? `Installation ${id} is already ready.` : `Installation ${id} is ready.`);
+console.log(
+  result.value.alreadyReady
+    ? `Installation ${id} is already ready.`
+    : `Installation ${id} is ready.`,
+);

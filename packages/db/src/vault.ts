@@ -1,5 +1,20 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ok, type Result, refuse } from "@runvo/core";
 import type { Mask, Store, Vault } from "@runvo/ports";
@@ -17,7 +32,10 @@ function encrypt(key: Buffer, plain: Uint8Array, aad: string): Box {
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
   cipher.setAAD(Buffer.from(aad));
-  return { nonce: text(nonce), box: text(Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()])) };
+  return {
+    nonce: text(nonce),
+    box: text(Buffer.concat([cipher.update(plain), cipher.final(), cipher.getAuthTag()])),
+  };
 }
 
 function decrypt(key: Buffer, saved: Box, aad: string): Buffer {
@@ -56,13 +74,20 @@ function writeKey(folder: string, name: string, value: Buffer): void {
   }
 }
 
-/** A file may be ahead of the database after a crash; the database may never be ahead of the file. */
+/**
+ * A file may be ahead of the database after a crash; the database may never be ahead of the file.
+ */
 export function openVault(store: Store, folder: string): Result<Vault> {
   const current = store.read((tx) => tx.table("settings").get("keys")?.value);
-  const version = typeof current === "object" && current !== null && "current" in current && current.current === 1 ? 1 : undefined;
-  if (current !== undefined && version === undefined) return refuse("unavailable", "The keys cannot be read.");
+  const version =
+    typeof current === "object" && current !== null && "current" in current && current.current === 1
+      ? 1
+      : undefined;
+  if (current !== undefined && version === undefined)
+    return refuse("unavailable", "The keys cannot be read.");
   const file = join(folder, "master.1");
-  if (version && !existsSync(file)) return refuse("unavailable", "The master key is missing. Secrets are unavailable.");
+  if (version && !existsSync(file))
+    return refuse("unavailable", "The master key is missing. Secrets are unavailable.");
   let master: Buffer;
   try {
     if (!existsSync(file)) writeKey(folder, "master.1", randomBytes(32));
@@ -70,20 +95,37 @@ export function openVault(store: Store, folder: string): Result<Vault> {
   } catch {
     return refuse("unavailable", "The master key cannot be read. Secrets are unavailable.");
   }
-  if (master.length !== 32) return refuse("unavailable", "The master key cannot be read. Secrets are unavailable.");
+  if (master.length !== 32)
+    return refuse("unavailable", "The master key cannot be read. Secrets are unavailable.");
   const saved = store.read((tx) => tx.table("settings").get("keys_check")?.value);
   if (saved !== undefined) {
     try {
-      if (typeof saved !== "object" || saved === null || !("nonce" in saved) || !("box" in saved) || typeof saved.nonce !== "string" || typeof saved.box !== "string") throw new Error();
-      if (decrypt(master, { nonce: saved.nonce, box: saved.box }, "check").toString() !== check) throw new Error();
+      if (
+        typeof saved !== "object" ||
+        saved === null ||
+        !("nonce" in saved) ||
+        !("box" in saved) ||
+        typeof saved.nonce !== "string" ||
+        typeof saved.box !== "string"
+      )
+        throw new Error();
+      if (decrypt(master, { nonce: saved.nonce, box: saved.box }, "check").toString() !== check)
+        throw new Error();
     } catch {
-      return refuse("unavailable", "The master key does not match this database. Secrets are unavailable.");
+      return refuse(
+        "unavailable",
+        "The master key does not match this database. Secrets are unavailable.",
+      );
     }
-  } else if (version) return refuse("unavailable", "The master key cannot be checked. Secrets are unavailable.");
+  } else if (version)
+    return refuse("unavailable", "The master key cannot be checked. Secrets are unavailable.");
   if (!version)
     store.change((tx) => {
       tx.table("settings").add({ id: "keys", value: { current: 1 } });
-      tx.table("settings").add({ id: "keys_check", value: encrypt(master, Buffer.from(check), "check") });
+      tx.table("settings").add({
+        id: "keys_check",
+        value: encrypt(master, Buffer.from(check), "check"),
+      });
     });
   const sealHash = store.read((tx) => tx.table("settings").get("seal_hash")?.value);
   if (typeof sealHash === "string") {
@@ -91,7 +133,10 @@ export function openVault(store: Store, folder: string): Result<Vault> {
     const currentSeal = existsSync(sealFile) ? readFileSync(sealFile) : undefined;
     if (!currentSeal || createHash("sha256").update(currentSeal).digest("hex") !== sealHash) {
       const staged = join(folder, `seal.${sealHash}`);
-      if (existsSync(staged) && createHash("sha256").update(readFileSync(staged)).digest("hex") === sealHash) {
+      if (
+        existsSync(staged) &&
+        createHash("sha256").update(readFileSync(staged)).digest("hex") === sealHash
+      ) {
         renameSync(staged, sealFile);
         const directory = openSync(folder, "r");
         try {
@@ -108,7 +153,10 @@ export function openVault(store: Store, folder: string): Result<Vault> {
     seal(value, id, secretVersion) {
       const key = randomBytes(32);
       const aad = `${id}/${secretVersion}`;
-      const box: SecretBox = { key: encrypt(master, key, aad), value: encrypt(key, Buffer.from(value), aad) };
+      const box: SecretBox = {
+        key: encrypt(master, key, aad),
+        value: encrypt(key, Buffer.from(value), aad),
+      };
       return text(Buffer.from(JSON.stringify(box)));
     },
     open(sealed, id, secretVersion) {
@@ -128,13 +176,22 @@ export function openVault(store: Store, folder: string): Result<Vault> {
       const key = newRecoveryKey();
       const parsed = readRecoveryKey(key);
       if (!parsed.ok) throw new Error("Could not make a recovery key.");
-      return { key, publicKey: parsed.value.publicKey, sealed: sealMaster(master, parsed.value.publicKey) };
+      return {
+        key,
+        publicKey: parsed.value.publicKey,
+        sealed: sealMaster(master, parsed.value.publicKey),
+      };
     },
     stageRecovery(sealed: SealedMaster, typed) {
       const key = readRecoveryKey(typed);
       if (!key.ok) return key;
       const opened = key.value.open(sealed);
-      if (!opened.ok || opened.value.length !== master.length || !timingSafeEqual(opened.value, master)) return refuse("invalid", "This recovery key does not open this installation.");
+      if (
+        !opened.ok ||
+        opened.value.length !== master.length ||
+        !timingSafeEqual(opened.value, master)
+      )
+        return refuse("invalid", "This recovery key does not open this installation.");
       const hash = createHash("sha256").update(key.value.seal).digest("hex");
       writeKey(folder, `seal.${hash}`, key.value.seal);
       return ok(hash);

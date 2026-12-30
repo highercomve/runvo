@@ -3,6 +3,7 @@ import { type BackupLocation, type BackupOperation, localBackups } from "./backu
 declare const self: Worker;
 let disk: ReturnType<typeof localBackups>;
 let snapshotDone: ((problem?: string) => void) | undefined;
+
 function snapshot(to: string, budget?: number) {
   return new Promise<void>((resolve, reject) => {
     snapshotDone = (problem) => (problem ? reject(new Error(problem)) : resolve());
@@ -10,7 +11,12 @@ function snapshot(to: string, budget?: number) {
   });
 }
 
-self.onmessage = async ({ data }: MessageEvent<{ location: BackupLocation; operation: BackupOperation } | { snapshotDone: true; problem?: string }>) => {
+self.onmessage = async ({
+  data,
+}: MessageEvent<
+  | { location: BackupLocation; operation: BackupOperation }
+  | { snapshotDone: true; problem?: string }
+>) => {
   if ("snapshotDone" in data) {
     snapshotDone?.(data.problem);
     snapshotDone = undefined;
@@ -20,7 +26,11 @@ self.onmessage = async ({ data }: MessageEvent<{ location: BackupLocation; opera
     disk ??= localBackups(data.location, snapshot);
     const operation = data.operation;
     const value =
-      operation.kind === "inspect" ? disk.inspect(operation.settings, operation.pruneAt, operation.checkWrite) : operation.kind === "make" ? await disk.make(operation) : await disk.host(operation);
+      operation.kind === "inspect"
+        ? disk.inspect(operation.settings, operation.pruneAt, operation.checkWrite)
+        : operation.kind === "make"
+          ? await disk.make(operation)
+          : await disk.host(operation);
     self.postMessage({ value });
   } catch (error) {
     const text = error instanceof Error ? error.message : "Could not make the backup.";

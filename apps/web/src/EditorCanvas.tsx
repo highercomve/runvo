@@ -3,7 +3,8 @@ import type { Drawing, EditorScreen } from "@runvo/screens";
 import { checkRoundTitle, showHiddenChars } from "@runvo/screens";
 import { Fragment, useEffect, useRef, useState } from "react";
 
-export type DragSource = { kind: "new"; type: "script" | "approval" } | { kind: "step"; step: c.StepName; title: string };
+export type DragSource =
+  { kind: "new"; type: "script" | "approval" } | { kind: "step"; step: c.StepName; title: string };
 
 function samePlace(a: c.Place, b: c.Place): boolean {
   if (typeof a === "string" || typeof b === "string") return a === b;
@@ -51,7 +52,12 @@ export function uniqueStepId(drawing: Drawing, prefix = "script"): c.StepName {
 }
 
 export function makeScriptStep(drawing: Drawing): c.Step {
-  return { id: uniqueStepId(drawing, "script"), type: "script", image: "alpine:3", run: "echo hello" };
+  return {
+    id: uniqueStepId(drawing, "script"),
+    type: "script",
+    image: "alpine:3",
+    run: "echo hello",
+  };
 }
 
 export function makeApprovalStep(drawing: Drawing): c.Step {
@@ -104,7 +110,18 @@ export function EditorCanvas({
   const [hoverPlaceKey, setHoverPlaceKey] = useState<string | undefined>(undefined);
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number } | undefined>(undefined);
   const [menuStep, setMenuStep] = useState<c.StepName | undefined>(undefined);
-  const activeDragRef = useRef<{ pointerId: number; source: DragSource; startX: number; startY: number; lastY: number; started: boolean; target?: c.Place } | undefined>(undefined);
+  const activeDragRef = useRef<
+    | {
+        pointerId: number;
+        source: DragSource;
+        startX: number;
+        startY: number;
+        lastY: number;
+        started: boolean;
+        target?: c.Place;
+      }
+    | undefined
+  >(undefined);
   const scrollFrameRef = useRef<number | undefined>(undefined);
   const pendingFocusRef = useRef<{ step?: c.StepName } | undefined>(undefined);
 
@@ -112,7 +129,9 @@ export function EditorCanvas({
     const pending = pendingFocusRef.current;
     if (!pending) return;
     pendingFocusRef.current = undefined;
-    const el = pending.step ? canvasRef.current?.querySelector(`[data-step-card="${pending.step}"] .ed-card-main`) : canvasRef.current?.querySelector(".ed-start");
+    const el = pending.step
+      ? canvasRef.current?.querySelector(`[data-step-card="${pending.step}"] .ed-card-main`)
+      : canvasRef.current?.querySelector(".ed-start");
     if (el instanceof HTMLElement) el.focus();
   });
 
@@ -129,7 +148,10 @@ export function EditorCanvas({
   const applyDrop = (source: DragSource, place: c.Place) => {
     onClearNotice();
     if (source.kind === "new") {
-      const step = source.type === "approval" ? makeApprovalStep(screen.now().drawing) : makeScriptStep(screen.now().drawing);
+      const step =
+        source.type === "approval"
+          ? makeApprovalStep(screen.now().drawing)
+          : makeScriptStep(screen.now().drawing);
       screen.edit({ do: "add", step, at: place });
       if (hasStep(screen.now().drawing, step.id)) {
         onPick(step.id);
@@ -189,7 +211,8 @@ export function EditorCanvas({
         if (Math.hypot(e.clientX - active.startX, e.clientY - active.startY) < 6) return;
         active.started = true;
         setDrag(active.source);
-        if (scrollFrameRef.current === undefined) scrollFrameRef.current = requestAnimationFrame(scrollTick);
+        if (scrollFrameRef.current === undefined)
+          scrollFrameRef.current = requestAnimationFrame(scrollTick);
       }
       e.preventDefault();
       setGhostPos({ x: e.clientX, y: e.clientY });
@@ -245,11 +268,17 @@ export function EditorCanvas({
   useEffect(() => {
     const onPaletteDown = (e: PointerEvent) => {
       if (disabled || e.button !== 0 || activeDragRef.current) return;
-      const target = e.target instanceof Element ? e.target.closest('[data-ed-palette="script"], [data-ed-palette="approval"]') : null;
+      const target =
+        e.target instanceof Element
+          ? e.target.closest('[data-ed-palette="script"], [data-ed-palette="approval"]')
+          : null;
       if (!target) return;
       activeDragRef.current = {
         pointerId: e.pointerId,
-        source: { kind: "new", type: target.getAttribute("data-ed-palette") === "approval" ? "approval" : "script" },
+        source: {
+          kind: "new",
+          type: target.getAttribute("data-ed-palette") === "approval" ? "approval" : "script",
+        },
         startX: e.clientX,
         startY: e.clientY,
         lastY: e.clientY,
@@ -263,7 +292,14 @@ export function EditorCanvas({
   const startDrag = (e: React.PointerEvent, source: DragSource, fromHandle: boolean) => {
     if (disabled || e.button !== 0 || activeDragRef.current) return;
     if (e.pointerType === "touch" && !fromHandle) return;
-    activeDragRef.current = { pointerId: e.pointerId, source, startX: e.clientX, startY: e.clientY, lastY: e.clientY, started: false };
+    activeDragRef.current = {
+      pointerId: e.pointerId,
+      source,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastY: e.clientY,
+      started: false,
+    };
   };
 
   const addAt = (place: c.Place) => {
@@ -299,7 +335,14 @@ export function EditorCanvas({
     const allowed = drag ? isAllowed(place) : false;
     const key = placeKey(place);
     const kind = typeof place === "string" ? place : "before" in place ? "before" : "after";
-    const target = typeof place === "string" ? "" : "before" in place ? place.before : "after" in place ? place.after : "";
+    const target =
+      typeof place === "string"
+        ? ""
+        : "before" in place
+          ? place.before
+          : "after" in place
+            ? place.after
+            : "";
     return {
       "data-gap": "true",
       ...(drag && allowed ? { "data-place-kind": kind, "data-place-target": target } : {}),
@@ -321,7 +364,8 @@ export function EditorCanvas({
     const selected = picked === step.name;
     const isDraggingThis = drag?.kind === "step" && drag.step === step.name;
     const movePlaces = menuStep === step.name ? screen.places(step.name) : [];
-    const typeClass = step.type === "script" ? "ed-script" : step.type === "agent" ? "ed-agent" : "ed-approval";
+    const typeClass =
+      step.type === "script" ? "ed-script" : step.type === "agent" ? "ed-agent" : "ed-approval";
 
     return (
       <div key={step.name} className={`ed-card-wrap${selected ? " ed-card-wrap-picked" : ""}`}>
@@ -329,7 +373,13 @@ export function EditorCanvas({
           data-step-card={step.name}
           className={`ed-card ${typeClass}${selected ? " ed-card-selected" : ""}${isDraggingThis ? " ed-dragging-card" : ""}${step.changed ? " ed-changed" : ""}`}
           onPointerDown={(e) => {
-            if (e.target instanceof Element && (e.target.closest(".ed-rm") || e.target.closest(".ed-move-btn") || e.target.closest(".ed-handle"))) return;
+            if (
+              e.target instanceof Element &&
+              (e.target.closest(".ed-rm") ||
+                e.target.closest(".ed-move-btn") ||
+                e.target.closest(".ed-handle"))
+            )
+              return;
             startDrag(e, { kind: "step", step: step.name, title: step.title }, false);
           }}
         >
@@ -349,10 +399,16 @@ export function EditorCanvas({
             }}
           >
             <b className="ed-card-title">{showHiddenChars(step.title)}</b>
-            <small className="ed-card-sub">{step.type === "agent" ? "Agent" : step.type === "script" ? "Script" : "Approval"}</small>
+            <small className="ed-card-sub">
+              {step.type === "agent" ? "Agent" : step.type === "script" ? "Script" : "Approval"}
+            </small>
             {step.changed ? <small className="ed-card-sub font-semibold">Changed</small> : null}
             {step.problems.length > 0 ? (
-              <small className="ed-card-warn">{step.problems.length > 1 ? `${step.problems.length} problems` : showHiddenChars(step.problems[0]?.text ?? "Problem")}</small>
+              <small className="ed-card-warn">
+                {step.problems.length > 1
+                  ? `${step.problems.length} problems`
+                  : showHiddenChars(step.problems[0]?.text ?? "Problem")}
+              </small>
             ) : null}
           </button>
           <button
@@ -428,14 +484,25 @@ export function EditorCanvas({
   return (
     <div ref={canvasRef} className={`ed-cv${drag ? " ed-is-dragging" : ""}`}>
       <div className="ed-row">
-        <button type="button" className="ed-card ed-start" aria-pressed={!picked} onClick={() => onPick(undefined)}>
+        <button
+          type="button"
+          className="ed-card ed-start"
+          aria-pressed={!picked}
+          onClick={() => onPick(undefined)}
+        >
           <b className="ed-card-title">{showHiddenChars(pipelineName)}</b>
           <small className="ed-card-sub">Pipeline settings</small>
         </button>
       </div>
 
       <div {...gapProps("first")}>
-        <button type="button" className="ed-gap-btn" aria-label="Add a step first" disabled={disabled} onClick={() => addAt("first")}>
+        <button
+          type="button"
+          className="ed-gap-btn"
+          aria-label="Add a step first"
+          disabled={disabled}
+          onClick={() => addAt("first")}
+        >
           +
         </button>
       </div>
@@ -451,7 +518,9 @@ export function EditorCanvas({
         const firstStep = row.steps[0];
         const nextRowFirst = drawing.rows[rowIndex + 1]?.steps[0];
         const afterPlace: c.Place = nextRowFirst ? { before: nextRowFirst.name } : "last";
-        const afterLabel = nextRowFirst ? `Add a step before ${nextRowFirst.name}` : "Add a step at the end";
+        const afterLabel = nextRowFirst
+          ? `Add a step before ${nextRowFirst.name}`
+          : "Add a step at the end";
         const rowHasPicked = row.steps.some((s) => s.name === picked);
 
         return (
@@ -459,7 +528,12 @@ export function EditorCanvas({
             <div className={`ed-row${rowHasPicked ? " ed-row-picked" : ""}`}>
               {isGroup ? (
                 <div className="ed-grp">
-                  <button type="button" className="ed-grp-label" aria-pressed={picked === row.group} onClick={() => onPick(row.group)}>
+                  <button
+                    type="button"
+                    className="ed-grp-label"
+                    aria-pressed={picked === row.group}
+                    onClick={() => onPick(row.group)}
+                  >
                     {showHiddenChars(row.group ?? "at the same time")}
                   </button>
                   <div className="ed-grp-cards">
@@ -503,7 +577,11 @@ export function EditorCanvas({
             </div>
 
             {row.fixes?.map(({ name, rounds }) => (
-              <ul key={name} className="ml-4 my-1 text-xs space-y-1" style={{ color: "var(--muted)" }}>
+              <ul
+                key={name}
+                className="ml-4 my-1 text-xs space-y-1"
+                style={{ color: "var(--muted)" }}
+              >
                 {[1, 2, 3].slice(0, rounds).map((round) => (
                   <li key={round}>
                     Fix {round} · {checkRoundTitle(round)}
@@ -513,7 +591,13 @@ export function EditorCanvas({
             ))}
 
             <div {...gapProps(afterPlace)}>
-              <button type="button" className="ed-gap-btn" aria-label={afterLabel} disabled={disabled} onClick={() => addAt(afterPlace)}>
+              <button
+                type="button"
+                className="ed-gap-btn"
+                aria-label={afterLabel}
+                disabled={disabled}
+                onClick={() => addAt(afterPlace)}
+              >
                 +
               </button>
             </div>
@@ -531,8 +615,18 @@ export function EditorCanvas({
       ) : null}
 
       {drag && ghostPos ? (
-        <div className="ed-ghost ed-card ed-script" style={{ left: ghostPos.x - 48, top: ghostPos.y - 22 }} aria-hidden="true">
-          <b className="ed-card-title">{drag.kind === "new" ? (drag.type === "approval" ? "Approval" : "Script") : showHiddenChars(drag.title)}</b>
+        <div
+          className="ed-ghost ed-card ed-script"
+          style={{ left: ghostPos.x - 48, top: ghostPos.y - 22 }}
+          aria-hidden="true"
+        >
+          <b className="ed-card-title">
+            {drag.kind === "new"
+              ? drag.type === "approval"
+                ? "Approval"
+                : "Script"
+              : showHiddenChars(drag.title)}
+          </b>
         </div>
       ) : null}
     </div>

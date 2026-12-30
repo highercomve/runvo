@@ -33,17 +33,36 @@ export function connectProxy(socket: string): ProxyRules {
   };
 }
 
-type Row = { execution: ExecutionId; name: string; subnet: string; absent: number | null; dockerId: string | null; hosts: string };
+type Row = {
+  execution: ExecutionId;
+  name: string;
+  subnet: string;
+  absent: number | null;
+  dockerId: string | null;
+  hosts: string;
+};
+
 type DockerNetwork = { Name: string; Id: string; Labels: Record<string, string> };
 type Endpoint = { NetworkID: string; IPAddress: string };
-type ProxyContainer = { Id: string; State: { Running: boolean }; Config: { Labels: Record<string, string> }; NetworkSettings: { Networks: Record<string, Endpoint> } };
+
+type ProxyContainer = {
+  Id: string;
+  State: { Running: boolean };
+  Config: { Labels: Record<string, string> };
+  NetworkSettings: { Networks: Record<string, Endpoint> };
+};
 
 function gateway(subnet: string, offset: number): string {
   const suffix = subnet.lastIndexOf(".") + 1;
   return subnet.slice(0, suffix) + (Number(subnet.slice(suffix, -3)) + offset);
 }
 
-export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: () => number = Date.now, outsideFile?: string): Networks {
+export function makeNetworks(
+  settings: RunnerSettings,
+  proxy: ProxyRules,
+  now: () => number = Date.now,
+  outsideFile?: string,
+): Networks {
   const db = new Database(join(dirname(settings.database), "networks.db"), { strict: true });
   db.exec(`PRAGMA locking_mode = EXCLUSIVE;
     PRAGMA synchronous = FULL;
@@ -60,12 +79,26 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
   const find = db.query<Row, [ExecutionId]>("SELECT * FROM execution_networks WHERE execution = ?");
   const forget = db.query("DELETE FROM execution_networks WHERE execution = ?");
   const markAbsent = db.query("UPDATE execution_networks SET absent = ? WHERE execution = ?");
-  const markPresent = db.query("UPDATE execution_networks SET dockerId = ?, absent = NULL WHERE execution = ?");
-  const reserve = db.query("INSERT INTO execution_networks (execution, name, subnet, hosts) VALUES (?, ?, ?, ?)");
+  const markPresent = db.query(
+    "UPDATE execution_networks SET dockerId = ?, absent = NULL WHERE execution = ?",
+  );
+  const reserve = db.query(
+    "INSERT INTO execution_networks (execution, name, subnet, hosts) VALUES (?, ?, ?, ?)",
+  );
   const changeSubnet = db.query("UPDATE execution_networks SET subnet = ? WHERE execution = ?");
-  const cached = db.query<{ addresses: string; readAt: number }, []>("SELECT addresses, readAt FROM host_addresses").get();
-  const save = db.query("INSERT OR REPLACE INTO host_addresses (slot, addresses, readAt) VALUES (1, ?, ?)");
-  const labels = { ...settings.labels, [LABEL.installation]: settings.installation, [LABEL.role]: "execution" };
+  const cached = db
+    .query<{ addresses: string; readAt: number }, []>(
+      "SELECT addresses, readAt FROM host_addresses",
+    )
+    .get();
+  const save = db.query(
+    "INSERT OR REPLACE INTO host_addresses (slot, addresses, readAt) VALUES (1, ?, ?)",
+  );
+  const labels = {
+    ...settings.labels,
+    [LABEL.installation]: settings.installation,
+    [LABEL.role]: "execution",
+  };
   const reader = hostAddressReader(docker, labels, settings.helperImage);
   const inventory = addressInventory(
     now,
@@ -105,7 +138,9 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     const filters = encodeURIComponent(JSON.stringify({ label }));
     const response = await checked(await docker(`/networks?filters=${filters}`), "list networks");
     const networks: DockerNetwork[] = await response.json();
-    return networks.filter((network) => Object.entries(labels).every(([key, value]) => network.Labels[key] === value));
+    return networks.filter((network) =>
+      Object.entries(labels).every(([key, value]) => network.Labels[key] === value),
+    );
   }
 
   async function proxyContainer(): Promise<ProxyContainer | undefined> {
@@ -113,8 +148,14 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     const response = await docker(path);
     if (response.status === 404) return;
     const container: ProxyContainer = await (await checked(response, "inspect the proxy")).json();
-    const required = { ...settings.labels, [LABEL.installation]: settings.installation, [LABEL.role]: "service" };
-    if (!Object.entries(required).every(([key, value]) => container.Config.Labels?.[key] === value)) {
+    const required = {
+      ...settings.labels,
+      [LABEL.installation]: settings.installation,
+      [LABEL.role]: "service",
+    };
+    if (
+      !Object.entries(required).every(([key, value]) => container.Config.Labels?.[key] === value)
+    ) {
       throw new Error("Docker proxy is outside this installation");
     }
     return container;
@@ -147,8 +188,11 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
         Options: { "com.docker.network.bridge.gateway_mode_ipv4": "isolated" },
         Labels: labels,
       });
-      if (!response.ok && (await response.text()).includes("Pool overlaps with other one")) continue;
-      const { Id }: { Id: string } = await (await checked(response, "create an execution network")).json();
+      if (!response.ok && (await response.text()).includes("Pool overlaps with other one"))
+        continue;
+      const { Id }: { Id: string } = await (
+        await checked(response, "create an execution network")
+      ).json();
       reached("runner.network_made");
       markPresent.run(Id, execution);
       return { execution, name, subnet, absent: null, dockerId: Id, hosts };
@@ -165,8 +209,11 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
 
   function rule(row: Row, id: string, addresses: string[] | undefined): ProxyRule {
     const outside = currentOutside();
-    const hosts = addresses && outside !== undefined ? proxyRule.shape.hosts.parse(JSON.parse(row.hosts)) : [];
-    const never = [...new Set([...(addresses ?? []), ...(outside ?? []), gateway(row.subnet, 1)].filter(isIPv4))].sort();
+    const hosts =
+      addresses && outside !== undefined ? proxyRule.shape.hosts.parse(JSON.parse(row.hosts)) : [];
+    const never = [
+      ...new Set([...(addresses ?? []), ...(outside ?? []), gateway(row.subnet, 1)].filter(isIPv4)),
+    ].sort();
     return { network: id, subnet: row.subnet, execution: row.execution, hosts, never };
   }
 
@@ -185,7 +232,8 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     if (refresh) return;
     refresh = setInterval(() => {
       void serial(async () => {
-        if (rows.all().some((row) => row.hosts !== "[]" && row.absent === null)) await updateRules();
+        if (rows.all().some((row) => row.hosts !== "[]" && row.absent === null))
+          await updateRules();
         else {
           clearInterval(refresh);
           refresh = undefined;
@@ -201,7 +249,13 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     const address = gateway(row.subnet, 2);
     const endpoint = container.NetworkSettings.Networks[row.name];
     if (!endpoint) {
-      await checked(await docker(`/networks/${id}/connect`, "POST", { Container: container.Id, EndpointConfig: { IPAMConfig: { IPv4Address: address } } }), "connect the proxy");
+      await checked(
+        await docker(`/networks/${id}/connect`, "POST", {
+          Container: container.Id,
+          EndpointConfig: { IPAMConfig: { IPv4Address: address } },
+        }),
+        "connect the proxy",
+      );
     } else if (endpoint.NetworkID !== id || endpoint.IPAddress !== address) {
       throw new Error("Docker proxy has an unexpected network address");
     }
@@ -213,14 +267,22 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
     if (orphan) {
       const inspection = await docker(`/networks/${network.Id}`);
       if (inspection.status === 404) return false;
-      const { Containers }: { Containers: Record<string, unknown> | null } = await (await checked(inspection, "inspect a leftover network")).json();
+      const { Containers }: { Containers: Record<string, unknown> | null } = await (
+        await checked(inspection, "inspect a leftover network")
+      ).json();
       if (Object.keys(Containers ?? {}).some((id) => id !== container?.Id)) {
         throw new Error("A network outside the journal is still in use");
       }
     }
     if (container?.State.Running) await proxy.remove(network.Id);
     if (container?.NetworkSettings.Networks[network.Name]?.NetworkID === network.Id) {
-      await checked(await docker(`/networks/${network.Id}/disconnect`, "POST", { Container: container.Id, Force: true }), "disconnect the proxy");
+      await checked(
+        await docker(`/networks/${network.Id}/disconnect`, "POST", {
+          Container: container.Id,
+          Force: true,
+        }),
+        "disconnect the proxy",
+      );
     }
     const response = await docker(`/networks/${network.Id}`, "DELETE");
     if (response.status === 404) return false;
@@ -246,17 +308,26 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
         const previous = find.get(execution);
         const savedHosts = previous?.hosts ?? JSON.stringify(hosts);
         if (savedHosts !== "[]" && currentOutside() === undefined) {
-          throw new Error("Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.");
+          throw new Error(
+            "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.",
+          );
         }
-        const addresses = savedHosts !== "[]" || refresh ? await updateRules() : await inventory(false);
-        if (savedHosts !== "[]" && !addresses) throw new Error("The host address list is missing or older than one day");
+        const addresses =
+          savedHosts !== "[]" || refresh ? await updateRules() : await inventory(false);
+        if (savedHosts !== "[]" && !addresses)
+          throw new Error("The host address list is missing or older than one day");
         const row = previous ?? (await createNetwork(execution, savedHosts));
-        const id = previous ? (await ownedNetworks()).find(({ Name }) => Name === row.name)?.Id : row.dockerId;
+        const id = previous
+          ? (await ownedNetworks()).find(({ Name }) => Name === row.name)?.Id
+          : row.dockerId;
         if (!id) throw new Error("The execution network is missing");
         markPresent.run(id, execution);
         await attach(row, id, addresses);
         if (savedHosts !== "[]") watchAddresses();
-        return { name: row.name, ...(savedHosts !== "[]" && { proxy: `http://${gateway(row.subnet, 2)}:${PROXY_PORT}` }) };
+        return {
+          name: row.name,
+          ...(savedHosts !== "[]" && { proxy: `http://${gateway(row.subnet, 2)}:${PROXY_PORT}` }),
+        };
       });
     },
     remove(execution) {
@@ -284,8 +355,11 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
         const journal = rows.all();
         const running = new Set(alive);
         const live = journal.filter((row) => running.has(row.execution));
-        if (live.length !== running.size) errors.push(new Error("An active execution is missing from the network journal"));
-        const needsAddresses = live.some((row) => row.hosts !== "[]" && currentOutside() !== undefined);
+        if (live.length !== running.size)
+          errors.push(new Error("An active execution is missing from the network journal"));
+        const needsAddresses = live.some(
+          (row) => row.hosts !== "[]" && currentOutside() !== undefined,
+        );
         const addresses = await inventory(needsAddresses);
         const liveRules = new Set<string>();
         for (const row of live) {
@@ -316,7 +390,8 @@ export function makeNetworks(settings: RunnerSettings, proxy: ProxyRules, now: (
           }
         });
         await attempt(reader.sweep);
-        if (errors.length) throw new AggregateError(errors, "Could not restore all execution networks");
+        if (errors.length)
+          throw new AggregateError(errors, "Could not restore all execution networks");
       });
     },
   };

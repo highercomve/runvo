@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { KNOWLEDGE_REVIEW_AGE, type KnowledgeState, knowledgeAged, knowledgeSuggestion, knowledgeVisible, memoryMove } from "@runvo/core";
+import {
+  KNOWLEDGE_REVIEW_AGE,
+  type KnowledgeState,
+  knowledgeAged,
+  knowledgeSuggestion,
+  knowledgeVisible,
+  memoryMove,
+} from "@runvo/core";
 import { type K, model } from "../../plan/model/knowledge.model";
 import { entry, replay } from "./replay";
 
@@ -19,13 +26,18 @@ test("knowledge follows the model from review through owner decisions, use, and 
     const before = entry(from.topics, index);
     const after = entry(move.to.topics, index);
     const row = stored[before.state];
-    expect(knowledgeSuggestion(before.state === "rejected")).toBe(before.state === "rejected" ? undefined : "suggested");
-    expect(row && knowledgeVisible(row)).toBe(row === undefined ? undefined : before.state === "approved");
+    expect(knowledgeSuggestion(before.state === "rejected")).toBe(
+      before.state === "rejected" ? undefined : "suggested",
+    );
+    expect(row && knowledgeVisible(row)).toBe(
+      row === undefined ? undefined : before.state === "approved",
+    );
     let result = row;
     if (move.name.includes("looks right")) result = knowledgeSuggestion(false);
     if (row && move.name.startsWith("OWNER: approve")) result = memoryMove(row, "approve");
     if (row && move.name.startsWith("OWNER: reject")) result = memoryMove(row, "reject");
-    if (row && /^OWNER: (remove|no longer true)/.test(move.name)) result = memoryMove(row, "retire");
+    if (row && /^OWNER: (remove|no longer true)/.test(move.name))
+      result = memoryMove(row, "retire");
     if (row && move.name.startsWith("OWNER: still true")) result = memoryMove(row, "still_true");
     if (row && move.name.startsWith("time:")) {
       expect(knowledgeAged(row, true, 1, KNOWLEDGE_REVIEW_AGE)).toBe(false);

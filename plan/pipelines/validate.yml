@@ -1,28 +1,54 @@
-# Checks that a pull request does what its definition asks for. It judges the result, not the style: two makers check every requirement on their own, and a third look settles only what they don't agree on.
-# The definition is the text of the pull request up to "## Report". What the builder says about its own work comes after that and is left out on purpose.
-# Merges the pull request if every requirement is proved and every check passes (owner's decision, 2026-12-28). Anything unclear is left for a person.
-# Docker is missing in a step, so tests that need it run elsewhere. Whoever read the change and ran them for the pull request's last commit says so with a commit status "docker-tests" on GitHub.
-# Nothing is merged without it. The last step waits up to 30 minutes for it, but only if nothing else is in the way.
-# Only for branches of this repository: a pull request from a fork is refused before any of its code runs.
+# Checks that a pull request does what its definition asks for. It judges the result, not the
+# style: two makers check every requirement on their own, and a third look settles only what they
+# don't agree on.
+# The definition is the text of the pull request up to "## Report". What the builder says about
+# its own work comes after that and is left out on purpose.
+# Merges the pull request if every requirement is proved and every check passes (owner's decision,
+# 2026-12-28). Anything unclear is left for a person.
+# Docker is missing in a step, so tests that need it run elsewhere. Whoever read the change and
+# ran them for the pull request's last commit says so with a commit status "docker-tests" on
+# GitHub.
+# Nothing is merged without it. The last step waits up to 30 minutes for it, but only if nothing
+# else is in the way.
+# Only for branches of this repository: a pull request from a fork is refused before any of its
+# code runs.
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
+
 version: 1
 name: Validate a pull request
 title: "#${{ inputs.pull_request }} ${{ steps.fetch.output.title }}"
+
 inputs:
-  pull_request: { type: number, required: true }
+  pull_request:
+    type: number
+    required: true
+
   # Only if the text of the pull request isn't the definition.
-  definition: { type: string, default: "" }
-  merge: { type: boolean, default: true }
+  definition:
+    type: string
+    default: ""
+  merge:
+    type: boolean
+    default: true
+
   # The commit that GitHub told about, if its message started this.
-  commit: { type: string, default: "" }
-# Different pull requests side by side. A newer commit of the same one makes the older validation useless. The last step refuses to merge if main moved meanwhile.
-concurrency: { key: "validate-${{ inputs.pull_request }}", on_conflict: cancel_previous }
+  commit:
+    type: string
+    default: ""
+# Different pull requests side by side. A newer commit of the same one makes the older validation
+# useless. The last step refuses to merge if main moved meanwhile.
+concurrency:
+  key: "validate-${{ inputs.pull_request }}"
+  on_conflict: cancel_previous
+
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
   ref: main
+
 steps:
-  # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its own change.
+  # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its
+  # own change.
   - id: fetch
     type: script
     image: "node:24"
@@ -100,16 +126,25 @@ steps:
         git -c user.name=Runvo -c user.email=runvo@localhost merge --quiet --no-edit "$main" || { echo "The pull request conflicts with main. Join them first." >&2; exit 1; }
       fi
       git diff --stat pr-base pr-head
+
   # The same words as in feature.yml, so that both share one saved layer.
   - id: install
     type: script
     image: "node:24"
-    reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
+    reuse:
+      files:
+        - bun.lock
+        - package.json
+        - "packages/*/package.json"
+        - "apps/*/package.json"
+        - tests/fakes/package.json
     run: |
       set -eu
       npm install --loglevel error --prefix /tmp/bun bun@1.5.0
       /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
-  # Sees only the definition, never the code: requirements written after the code would describe the code.
+
+  # Sees only the definition, never the code: requirements written after the code would describe
+  # the code.
   - id: requirements
     type: agent
     pick_from: building
@@ -142,9 +177,14 @@ steps:
             required: [id, text, proof]
             additionalProperties: false
             properties:
-              id: { type: string, description: "R1, R2, ..." }
-              text: { type: string }
-              proof: { type: string }
+              id:
+                type: string
+                description: "R1, R2, ..."
+              text:
+                type: string
+              proof:
+                type: string
+
   - id: validation
     parallel:
       - id: claude
@@ -195,9 +235,13 @@ steps:
                 required: [id, verdict, evidence]
                 additionalProperties: false
                 properties:
-                  id: { type: string }
-                  verdict: { enum: [met, not_met, docker_test, unclear] }
-                  evidence: { type: string }
+                  id:
+                    type: string
+                  verdict:
+                    enum: [met, not_met, docker_test, unclear]
+                  evidence:
+                    type: string
+
       - id: codex
         type: agent
         agent: codex
@@ -207,7 +251,9 @@ steps:
         continue_on_error: true
         prompt: *validate
         output_schema: *results
-  # It may try things in its own copy. A group passes no files on, so the checks see the pull request and nothing else.
+
+  # It may try things in its own copy. A group passes no files on, so the checks see the pull
+  # request and nothing else.
   - id: settlement
     parallel:
       - id: settle
@@ -247,6 +293,7 @@ steps:
           The definition:
           ${{ steps.fetch.output.definition }}
         output_schema: *results
+
   # Again, because main may have moved since the pull request was built.
   - id: checks
     parallel:
@@ -254,13 +301,16 @@ steps:
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun run check
+
       - id: tests
         type: script
         image: "node:24"
         continue_on_error: true
-        resources: { memory: 4g }
+        resources:
+          memory: 4g
         run: |
           set -e
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
@@ -268,11 +318,13 @@ steps:
           export TMPDIR=/dev/shm
           bun test --timeout 120000 packages/core packages/db packages/screens packages/services plan/pipelines packages/agents tests/models apps/setup apps/cli apps/server apps/shim
           bun test tests/setup/update.test.ts
+
       - id: laws
         type: script
         image: "node:24"
         continue_on_error: true
         run: git diff --exit-code --stat pr-base pr-head -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model
+
   # Has the token, so it sees texts only, never the files of the pull request.
   - id: verdict
     type: script

@@ -62,11 +62,14 @@ function startServer(opts?: {
   let number = 0;
   function agentsChanged() {
     number++;
-    const data = encoder.encode(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "agents" })}\n\n`);
+    const data = encoder.encode(
+      `id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "agents" })}\n\n`,
+    );
     for (const line of lines) line.enqueue(data);
   }
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 400) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -85,31 +88,94 @@ function startServer(opts?: {
             lines.delete(line);
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
         const raw = req.method === "POST" ? await req.text() : "";
         const parsed = raw ? (JSON.parse(raw) as { input?: Record<string, unknown> }) : {};
         const input = (parsed.input ?? {}) as SaveInput;
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
-        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] }] });
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version, yaml: savedYaml, images: [], savedInputs: [] });
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list")
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Build the site",
+                on: true,
+                version,
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Build the site",
+            on: true,
+            version,
+            yaml: savedYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "agent.list")
           return ok([
-            { login: pipeNew, agent: "claude", name: "Claude", state: "ready", slots: 1, working: 0, workingOn: [] },
+            {
+              login: pipeNew,
+              agent: "claude",
+              name: "Claude",
+              state: "ready",
+              slots: 1,
+              working: 0,
+              workingOn: [],
+            },
             ...(opts?.modelLists
               ? [
-                  { login: pipe1, agent: "codex", name: "Codex", state: "ready", slots: 1, working: 0 },
-                  { login: p1, agent: "other", name: "Signed out CLI", state: "signed_out", slots: 1, working: 0 },
+                  {
+                    login: pipe1,
+                    agent: "codex",
+                    name: "Codex",
+                    state: "ready",
+                    slots: 1,
+                    working: 0,
+                  },
+                  {
+                    login: p1,
+                    agent: "other",
+                    name: "Signed out CLI",
+                    state: "signed_out",
+                    slots: 1,
+                    working: 0,
+                  },
                 ]
               : []),
           ]);
         const query: unknown = JSON.parse(url.searchParams.get("input") ?? "{}");
-        const login = query && typeof query === "object" && "login" in query ? query.login : undefined;
-        if (action === "agent.choices") return ok({ models: login === pipe1 ? [{ id: "gpt", name: "GPT" }] : [{ id: "offered-model", name: "Offered model", efforts: ["high"] }], at: 1 });
+        const login =
+          query && typeof query === "object" && "login" in query ? query.login : undefined;
+        if (action === "agent.choices")
+          return ok({
+            models:
+              login === pipe1
+                ? [{ id: "gpt", name: "GPT" }]
+                : [{ id: "offered-model", name: "Offered model", efforts: ["high"] }],
+            at: 1,
+          });
         if (action === "agent.usage")
           return ok({
             windows:
@@ -134,8 +200,18 @@ function startServer(opts?: {
           const write = parsed.input as Operations["agent.save_model_list"]["in"];
           listWrites.push(write);
           const previous = modelLists.find(({ name }) => name === write.name);
-          if (previous) return refuse("changed_meanwhile", "This model list changed meanwhile. Open it again.", 409);
-          const created = { name: write.name, levels: write.levels, version: 1, ...(write.onLimit && { onLimit: write.onLimit }) };
+          if (previous)
+            return refuse(
+              "changed_meanwhile",
+              "This model list changed meanwhile. Open it again.",
+              409,
+            );
+          const created = {
+            name: write.name,
+            levels: write.levels,
+            version: 1,
+            ...(write.onLimit && { onLimit: write.onLimit }),
+          };
           modelLists.push(created);
           agentsChanged();
           return ok(created);
@@ -143,7 +219,8 @@ function startServer(opts?: {
         if (action === "agent.delete_model_list") {
           listDeletes.push(parsed.input);
           const index = modelLists.findIndex(({ name }) => name === parsed.input?.name);
-          if (modelLists[index]?.name === "building") return refuse("invalid", "A pipeline or saved agent still uses this model list.");
+          if (modelLists[index]?.name === "building")
+            return refuse("invalid", "A pipeline or saved agent still uses this model list.");
           if (index >= 0) modelLists.splice(index, 1);
           agentsChanged();
           return ok(null);
@@ -155,7 +232,18 @@ function startServer(opts?: {
           return ok(
             update.pipelines.map(({ id }) => ({
               id,
-              result: id === pipe1 ? { ok: true, value: {} } : { ok: false, problems: [{ code: "changed_meanwhile", text: "Somebody saved this pipeline meanwhile. Load it again." }] },
+              result:
+                id === pipe1
+                  ? { ok: true, value: {} }
+                  : {
+                      ok: false,
+                      problems: [
+                        {
+                          code: "changed_meanwhile",
+                          text: "Somebody saved this pipeline meanwhile. Load it again.",
+                        },
+                      ],
+                    },
             })),
           );
         }
@@ -180,12 +268,37 @@ function startServer(opts?: {
         }
         if (action === "tool.list")
           return ok([
-            { id: pipeNew, tool: "gh", name: "work", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false },
-            { id: pipeNew, tool: "forge", name: "team", projects: [p1], defaults: [p1], ready: true, enabled: true, checking: false },
+            {
+              id: pipeNew,
+              tool: "gh",
+              name: "work",
+              projects: [p1],
+              defaults: [p1],
+              ready: true,
+              enabled: true,
+              checking: false,
+            },
+            {
+              id: pipeNew,
+              tool: "forge",
+              name: "team",
+              projects: [p1],
+              defaults: [p1],
+              ready: true,
+              enabled: true,
+              checking: false,
+            },
           ]);
         if (action === "tool.definitions")
           return ok([
-            { id: "probe", image: "example.org/probe:1", digest: `example.org/probe@sha256:${"a".repeat(64)}`, commands: ["probe"], hosts: [], enabled: true },
+            {
+              id: "probe",
+              image: "example.org/probe:1",
+              digest: `example.org/probe@sha256:${"a".repeat(64)}`,
+              commands: ["probe"],
+              hosts: [],
+              enabled: true,
+            },
             {
               id: "forge",
               image: "example.org/forge:1",
@@ -193,7 +306,13 @@ function startServer(opts?: {
               commands: ["forge"],
               hosts: [],
               enabled: true,
-              login: { command: ["forge", "login"], account: ["forge", "whoami"], location: { home: ".forge" }, renews: false, hosts: [] },
+              login: {
+                command: ["forge", "login"],
+                account: ["forge", "whoami"],
+                location: { home: ".forge" },
+                renews: false,
+                hosts: [],
+              },
             },
           ]);
         if (action === "pipeline.examples") return ok(opts?.examples ?? []);
@@ -210,19 +329,44 @@ function startServer(opts?: {
           if (typeof input.yaml === "string") savedYaml = input.yaml;
           version++;
           const id = input.id ?? pipeNew;
-          return ok({ id, project: p1, name: "Build the site", on: true, version, images: [], savedInputs: [] });
+          return ok({
+            id,
+            project: p1,
+            name: "Build the site",
+            on: true,
+            version,
+            images: [],
+            savedInputs: [],
+          });
         }
         if (action === "run.list") return ok({ items: [] });
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
-  return { server, base: `http://127.0.0.1:${server.port}`, savedInputs, agentWrites, agents, updates, listWrites, listDeletes, usageRefreshes, triggerWrites };
+  return {
+    server,
+    base: `http://127.0.0.1:${server.port}`,
+    savedInputs,
+    agentWrites,
+    agents,
+    updates,
+    listWrites,
+    listDeletes,
+    usageRefreshes,
+    triggerWrites,
+  };
 }
 
 async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -232,7 +376,12 @@ async function mouseDrag(page: Page, from: { x: number; y: number }, to: { x: nu
   await page.mouse.up();
 }
 
-async function touchDrag(cdp: CDPSession, from: { x: number; y: number }, to: { x: number; y: number }, id = 1) {
+async function touchDrag(
+  cdp: CDPSession,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  id = 1,
+) {
   await cdp.send("Input.dispatchTouchEvent", {
     type: "touchStart",
     touchPoints: [{ x: from.x, y: from.y, id }],
@@ -257,7 +406,11 @@ test("Approval can be added and dragged at desktop and phone sizes", async () =>
   const browser = await chromium.launch();
   try {
     for (const width of [2560, 1200, 390]) {
-      const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: width === 390 ? "dark" : "light", hasTouch: width === 390 });
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        colorScheme: width === 390 ? "dark" : "light",
+        hasTouch: width === 390,
+      });
       const page = await context.newPage();
       await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Empty pipeline" }).click();
@@ -286,7 +439,10 @@ test("1200 px mouse drag builds two steps and parallel group, checks saved YAML,
   const { server, base, savedInputs } = startServer();
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 1200, height: 900 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
@@ -310,21 +466,36 @@ test("1200 px mouse drag builds two steps and parallel group, checks saved YAML,
     const palBox = await page.locator('[data-ed-palette="script"]').boundingBox();
     const firstBox = await page.locator('[data-step-card="first"]').boundingBox();
     if (!palBox || !firstBox) throw new Error("Missing boxes");
-    await mouseDrag(page, { x: palBox.x + palBox.width / 2, y: palBox.y + palBox.height / 2 }, { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height + 16 });
+    await mouseDrag(
+      page,
+      { x: palBox.x + palBox.width / 2, y: palBox.y + palBox.height / 2 },
+      { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height + 16 },
+    );
     await page.locator('[data-step-card="script"]').waitFor();
 
     // Drag Script palette beside "first" (parallel step)
     const palBox2 = await page.locator('[data-ed-palette="script"]').boundingBox();
     const firstBox2 = await page.locator('[data-step-card="first"]').boundingBox();
     if (!palBox2 || !firstBox2) throw new Error("Missing boxes");
-    await mouseDrag(page, { x: palBox2.x + palBox2.width / 2, y: palBox2.y + palBox2.height / 2 }, { x: firstBox2.x + firstBox2.width + 20, y: firstBox2.y + firstBox2.height / 2 });
+    await mouseDrag(
+      page,
+      { x: palBox2.x + palBox2.width / 2, y: palBox2.y + palBox2.height / 2 },
+      { x: firstBox2.x + firstBox2.width + 20, y: firstBox2.y + firstBox2.height / 2 },
+    );
     await page.locator(".ed-grp").waitFor();
     // The new step lands where it was dropped: right of "first", also between two members.
-    const order = () => page.locator("[data-step-card]").evaluateAll((cards) => cards.map((card) => card.getAttribute("data-step-card")));
+    const order = () =>
+      page
+        .locator("[data-step-card]")
+        .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-step-card")));
     expect(await order()).toEqual(["first", "script-2", "script"]);
     const between = await page.locator('[data-step-card="first"]').boundingBox();
     if (!between) throw new Error("Missing boxes");
-    await mouseDrag(page, { x: palBox2.x + palBox2.width / 2, y: palBox2.y + palBox2.height / 2 }, { x: between.x + between.width + 20, y: between.y + between.height / 2 });
+    await mouseDrag(
+      page,
+      { x: palBox2.x + palBox2.width / 2, y: palBox2.y + palBox2.height / 2 },
+      { x: between.x + between.width + 20, y: between.y + between.height / 2 },
+    );
     await page.locator('[data-step-card="script-3"]').waitFor();
     expect(await order()).toEqual(["first", "script-3", "script-2", "script"]);
     await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -332,7 +503,9 @@ test("1200 px mouse drag builds two steps and parallel group, checks saved YAML,
     // Every member of a group has its own place
     await page.mouse.move(palBox2.x + palBox2.width / 2, palBox2.y + palBox2.height / 2);
     await page.mouse.down();
-    await page.mouse.move(palBox2.x + palBox2.width / 2 + 12, palBox2.y + palBox2.height / 2 + 24, { steps: 4 });
+    await page.mouse.move(palBox2.x + palBox2.width / 2 + 12, palBox2.y + palBox2.height / 2 + 24, {
+      steps: 4,
+    });
     const besideTargets = await page.locator('[data-place-kind="beside"]').count();
     expect(besideTargets).toBe(3);
     // Escape cancels drag without changing steps
@@ -372,7 +545,11 @@ test("390 px real touch drag by handle, second finger ignored, no sideways scrol
   const { server, base, savedInputs } = startServer();
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     const cdp = await ctx.newCDPSession(page);
@@ -384,10 +561,16 @@ test("390 px real touch drag by handle, second finger ignored, no sideways scrol
     const palBox = await page.locator('[data-ed-palette="script"]').boundingBox();
     const firstBox = await page.locator('[data-step-card="first"]').boundingBox();
     if (!palBox || !firstBox) throw new Error("Missing boxes");
-    await touchDrag(cdp, { x: palBox.x + palBox.width / 2, y: palBox.y + palBox.height / 2 }, { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height + 24 }, 1);
+    await touchDrag(
+      cdp,
+      { x: palBox.x + palBox.width / 2, y: palBox.y + palBox.height / 2 },
+      { x: firstBox.x + firstBox.width / 2, y: firstBox.y + firstBox.height + 24 },
+      1,
+    );
     await page.locator('[data-step-card="script"]').waitFor();
 
-    // Real touch drag of handle with a stray second finger (id=2) that must not end or move the drag
+    // Real touch drag of handle with a stray second finger (id=2) that must not end or move the
+    // drag
     const handleBox = await page.locator('[data-step-card="script"] .ed-handle').boundingBox();
     const targetBox = await page.locator('[data-step-card="first"]').boundingBox();
     if (!handleBox || !targetBox) throw new Error("Missing handle or target box");
@@ -395,7 +578,10 @@ test("390 px real touch drag by handle, second finger ignored, no sideways scrol
     const sy = handleBox.y + handleBox.height / 2;
     const tx = targetBox.x + targetBox.width + 18;
     const ty = targetBox.y + targetBox.height / 2;
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: sx, y: sy, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: sx, y: sy, id: 1 }],
+    });
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchMove",
       touchPoints: [
@@ -403,12 +589,20 @@ test("390 px real touch drag by handle, second finger ignored, no sideways scrol
         { x: 200, y: 400, id: 2 },
       ],
     });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [{ x: 200, y: 400, id: 2 }] });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: tx, y: ty, id: 1 }] });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: 200, y: 400, id: 2 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: tx, y: ty, id: 1 }],
+    });
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await page.locator(".ed-grp").waitFor();
 
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
     expect(overflow).toBe(false);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -428,7 +622,9 @@ test("the owner says what the runs are called, and a renamed input stays in it",
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(5000);
-    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, {
+      waitUntil: "domcontentloaded",
+    });
     await page.locator('[data-step-card="prepare"]').waitFor();
     await page.getByRole("button", { name: /Build the site/ }).click();
     await page.getByLabel("Runs are called").fill("On ${{ inputs.branch }}");
@@ -436,11 +632,16 @@ test("the owner says what the runs are called, and a renamed input stays in it",
     await page.keyboard.press("Enter");
     await page.getByLabel("Input place", { exact: true }).waitFor();
     expect(await page.getByLabel("Runs are called").inputValue()).toBe("On ${{ inputs.place }}");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.waitForURL(`**/pipelines/${pipe1}`);
     const saved = pipelineText.read(savedInputs[0]?.yaml ?? "");
-    expect(saved).toMatchObject({ ok: true, value: { title: "On ${{ inputs.place }}", inputs: { place: { default: "main" } } } });
+    expect(saved).toMatchObject({
+      ok: true,
+      value: { title: "On ${{ inputs.place }}", inputs: { place: { default: "main" } } },
+    });
   } finally {
     await browser.close();
     server.stop(true);
@@ -464,13 +665,24 @@ test("typing during in-flight save keeps user in editor and next save updates th
       }
       return Response.json({
         ok: true,
-        value: { id: input.id ?? pipeNew, project: p1, name: "Build", on: true, version: index, images: [], savedInputs: [] },
+        value: {
+          id: input.id ?? pipeNew,
+          project: p1,
+          name: "Build",
+          on: true,
+          version: index,
+          images: [],
+          savedInputs: [],
+        },
       });
     },
   });
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 1200, height: 900 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
     await page.goto(`${base}/projects/${p1}/pipelines/new`, { waitUntil: "domcontentloaded" });
@@ -506,10 +718,15 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
   const { server, base, savedInputs } = startServer();
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 1200, height: 900 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, {
+      waitUntil: "domcontentloaded",
+    });
     await page.locator('[data-step-card="prepare"]').waitFor();
 
     // Add a step via keyboard and move it beside prepare
@@ -526,7 +743,10 @@ test("keyboard-only edit, focus after Delete, edit and empty every field kind, c
     await page.locator('[data-step-card="script"] .ed-card-main').focus();
     await page.keyboard.press("Delete");
     await page.locator(".ed-msg").getByText("Removed script.").waitFor();
-    const focusedCard = await page.evaluate(() => document.activeElement?.closest("[data-step-card]")?.getAttribute("data-step-card") ?? "");
+    const focusedCard = await page.evaluate(
+      () =>
+        document.activeElement?.closest("[data-step-card]")?.getAttribute("data-step-card") ?? "",
+    );
     expect(focusedCard).toBe("prepare");
 
     // Undo brings script back
@@ -608,23 +828,41 @@ test("at 390 px an owner creates a saved agent from a template and pins it in th
     expect(await page.getByLabel("Model").inputValue()).toBe("");
     expect(agentWrites).toHaveLength(0);
     await page.getByLabel("Name").fill("Bad Name");
-    expect(await page.getByLabel("Name").evaluate((input: HTMLInputElement) => input.validity.patternMismatch)).toBe(true);
+    expect(
+      await page
+        .getByLabel("Name")
+        .evaluate((input: HTMLInputElement) => input.validity.patternMismatch),
+    ).toBe(true);
     await page.getByLabel("Name").fill("code-reviewer");
-    expect(await page.getByLabel("Name").evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(true);
+    expect(
+      await page.getByLabel("Name").evaluate((input: HTMLInputElement) => input.validity.valid),
+    ).toBe(true);
     await page.getByLabel("Instructions").fill("Review the changed tests.");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.getByRole("button", { name: "Save agent", exact: true }).click();
     await page.getByRole("heading", { name: "code-reviewer" }).waitFor();
-    expect(agentWrites).toEqual([{ name: "code-reviewer", purpose: "Code reviewer", definition: { cli: "claude", instructions: "Review the changed tests." } }]);
+    expect(agentWrites).toEqual([
+      {
+        name: "code-reviewer",
+        purpose: "Code reviewer",
+        definition: { cli: "claude", instructions: "Review the changed tests." },
+      },
+    ]);
     const agent = agents[0];
     if (!agent) throw new Error("No saved agent");
-    agent.versions.unshift({ version: 2, purpose: "Code reviewer", definition: { cli: "claude", instructions: "Review the next changes." } });
+    agent.versions.unshift({
+      version: 2,
+      purpose: "Code reviewer",
+      definition: { cli: "claude", instructions: "Review the next changes." },
+    });
 
     await page.goto(`${base}/projects/${p1}/pipelines/new`);
     await page.getByRole("button", { name: "Empty pipeline" }).click();
     await page.getByLabel("Add agent step").selectOption("use/code-reviewer@1");
     await page.locator('[data-step-card="agent"]').waitFor();
-    expect(await page.getByLabel("Saved agent", { exact: true }).inputValue()).toBe("code-reviewer@1");
+    expect(await page.getByLabel("Saved agent", { exact: true }).inputValue()).toBe(
+      "code-reviewer@1",
+    );
     await page.getByText("Review the changed tests.", { exact: true }).waitFor();
     await page.getByText("Version 2 is available.").waitFor();
     expect(await page.getByLabel("Model", { exact: true }).count()).toBe(0);
@@ -651,7 +889,11 @@ test("an archived definition stays visible and can become a direct step with its
     archived: true,
     pipelines: [],
     versions: [
-      { version: 2, purpose: "Review changes", definition: { cli: "claude", instructions: "Review again." } },
+      {
+        version: 2,
+        purpose: "Review changes",
+        definition: { cli: "claude", instructions: "Review again." },
+      },
       {
         version: 1,
         purpose: "Review changes",
@@ -661,7 +903,11 @@ test("an archived definition stays visible and can become a direct step with its
           model: "offered-model",
           effort: "high",
           tools: [{ use: "gh", login: "work" }],
-          output_schema: { type: "object", properties: { passed: { type: "boolean" } }, required: ["passed"] },
+          output_schema: {
+            type: "object",
+            properties: { passed: { type: "boolean" } },
+            required: ["passed"],
+          },
           timeout: "5m",
           max_tool_calls: 10,
         },
@@ -677,15 +923,30 @@ test("an archived definition stays visible and can become a direct step with its
     await page.getByText("Review the changes.", { exact: true }).waitFor();
     expect(await page.getByText("Version 2 is available.").count()).toBe(0);
     const choice = page.getByLabel("Saved agent", { exact: true });
-    expect(await choice.locator("option").allTextContents()).toEqual(["Set up this step directly", "code-reviewer (version 1) · archived"]);
-    expect(await page.getByLabel("Add agent step").locator("option").allTextContents()).toEqual(["+ Agent", "Claude"]);
+    expect(await choice.locator("option").allTextContents()).toEqual([
+      "Set up this step directly",
+      "code-reviewer (version 1) · archived",
+    ]);
+    expect(await page.getByLabel("Add agent step").locator("option").allTextContents()).toEqual([
+      "+ Agent",
+      "Claude",
+    ]);
     await page.getByLabel("Add agent step").selectOption("cli/claude");
-    expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Say what this agent should do.");
-    await page.waitForFunction(() => [...document.querySelectorAll("select")].some((select) => select.getAttribute("aria-label") !== "Add agent step" && select.value === "claude"));
+    expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe(
+      "Say what this agent should do.",
+    );
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("select")].some(
+        (select) =>
+          select.getAttribute("aria-label") !== "Add agent step" && select.value === "claude",
+      ),
+    );
     await page.getByRole("button", { name: "Undo", exact: true }).click();
     await page.locator('[data-step-card="review"]').click();
     await choice.selectOption("");
-    expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe("Review the changes.\n\nFocus on fixtures.");
+    expect(await page.getByLabel("Task", { exact: true }).inputValue()).toBe(
+      "Review the changes.\n\nFocus on fixtures.",
+    );
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.waitForURL(`**/pipelines/${pipe1}`);
     const yaml = savedInputs[0]?.yaml ?? "";
@@ -718,10 +979,20 @@ test("the saved agent page shows changes, updates checked pipelines, explains re
     name,
     archived: false,
     versions: [
-      { version: 2, purpose: "Review changes", definition: { cli: "claude", instructions: "Default" } },
+      {
+        version: 2,
+        purpose: "Review changes",
+        definition: { cli: "claude", instructions: "Default" },
+      },
       { version: 1, purpose: "Review changes", definition: { cli: "claude" } },
     ],
-    pipelines: [pipe1, pipeNew].map((id) => ({ id, project: p1, name: "Build the site", version: 1, uses: [1] })),
+    pipelines: [pipe1, pipeNew].map((id) => ({
+      id,
+      project: p1,
+      name: "Build the site",
+      version: 1,
+      uses: [1],
+    })),
   };
   agents.push(agent);
   const browser = await chromium.launch();
@@ -729,8 +1000,14 @@ test("the saved agent page shows changes, updates checked pipelines, explains re
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.setDefaultTimeout(5000);
     await page.goto(route);
-    const first = page.getByRole("checkbox", { name: `Update Website / Build the site (${pipe1})`, exact: true });
-    const second = page.getByRole("checkbox", { name: `Update Website / Build the site (${pipeNew})`, exact: true });
+    const first = page.getByRole("checkbox", {
+      name: `Update Website / Build the site (${pipe1})`,
+      exact: true,
+    });
+    const second = page.getByRole("checkbox", {
+      name: `Update Website / Build the site (${pipeNew})`,
+      exact: true,
+    });
     await page.getByText("Version 1 → 2", { exact: true }).first().click();
     await page.locator("details[open]").getByText("Instructions before", { exact: true }).waitFor();
     await page.locator("details[open]").getByText("Unset", { exact: true }).waitFor();
@@ -752,7 +1029,9 @@ test("the saved agent page shows changes, updates checked pipelines, explains re
     ]);
     expect(await page.getByRole("button", { name: "Delete agent" }).count()).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-    const archived = page.waitForResponse((response) => response.url().endsWith("/api/agent.archive"));
+    const archived = page.waitForResponse((response) =>
+      response.url().endsWith("/api/agent.archive"),
+    );
     await page.getByRole("button", { name: "Archive agent" }).click();
     expect(await (await archived).json()).toMatchObject({ ok: true });
     await page.getByText("Archived", { exact: true }).waitFor();
@@ -798,7 +1077,9 @@ test("manage model lists with the keyboard at 360 px and show save and delete re
     expect(await focused.textContent()).toBe("building");
     await press("Tab");
     expect(await focused.getAttribute("aria-label")).toBe("Move up Claude · offered-model · high");
-    await existing.getByText("A pipeline uses the new list after you save the pipeline again.").waitFor();
+    await existing
+      .getByText("A pipeline uses the new list after you save the pipeline again.")
+      .waitFor();
     await tabTo(existing.getByRole("button", { name: "Tie with level above Codex · gpt" }));
     await press("Enter");
     await press("Shift+Tab");
@@ -808,7 +1089,11 @@ test("manage model lists with the keyboard at 360 px and show save and delete re
     await tabTo(existing.getByRole("button", { name: "Save list" }));
     await press("Enter");
     await existing.getByText("This model list changed meanwhile. Open it again.").waitFor();
-    expect(fixture.listWrites[0]).toEqual({ name: "building", levels: [[codexChoice, claudeChoice]], basedOn: 7 });
+    expect(fixture.listWrites[0]).toEqual({
+      name: "building",
+      levels: [[codexChoice, claudeChoice]],
+      basedOn: 7,
+    });
     await press("Tab");
     expect(await focused.textContent()).toBe("Cancel");
     await press("Enter");
@@ -838,7 +1123,11 @@ test("manage model lists with the keyboard at 360 px and show save and delete re
     await press("Enter");
     await name.fill("backup");
     const cli = fresh.getByLabel("CLI", { exact: true });
-    expect(await cli.locator("option").allTextContents()).toEqual(["Choose a CLI", "Claude", "Codex"]);
+    expect(await cli.locator("option").allTextContents()).toEqual([
+      "Choose a CLI",
+      "Claude",
+      "Codex",
+    ]);
     await cli.selectOption("codex");
     const model = fresh.getByLabel("Model", { exact: true });
     await model.selectOption("gpt");
@@ -855,11 +1144,19 @@ test("manage model lists with the keyboard at 360 px and show save and delete re
     await onLimit.press("ArrowDown");
     await fresh.getByRole("button", { name: "Save list" }).press("Enter");
     const backup = section.getByRole("region", { name: "backup", exact: true });
-    await backup.getByText("Start the step again with the next model when the limit is reached.").waitFor();
+    await backup
+      .getByText("Start the step again with the next model when the limit is reached.")
+      .waitFor();
     await existing.getByText("Wait for the reset when the limit is reached.").waitFor();
     await backup.getByText("Level 2").waitFor();
-    expect(fixture.listWrites[1]).toEqual({ name: "backup", levels: [[codexChoice], [claudeChoice]], onLimit: "next" });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(fixture.listWrites[1]).toEqual({
+      name: "backup",
+      levels: [[codexChoice], [claudeChoice]],
+      onLimit: "next",
+    });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      360,
+    );
     await backup.getByRole("button", { name: "Delete", exact: true }).press("Enter");
     await backup.getByRole("button", { name: "Delete list" }).press("Enter");
     await backup.waitFor({ state: "hidden" });
@@ -896,11 +1193,18 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
     const choices = page.getByRole("checkbox", { name: "Codex · gpt" });
     await choices.press("Space");
     expect(await choices.evaluate((input) => input === document.activeElement)).toBe(true);
-    expect(await page.getByRole("checkbox", { name: /Claude · offered-model/ }).getAttribute("aria-disabled")).toBe("true");
+    expect(
+      await page
+        .getByRole("checkbox", { name: /Claude · offered-model/ })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
     await choices.press("Space");
     expect(await page.getByLabel("Model list", { exact: true }).inputValue()).toBe("building");
     await mode.selectOption("one");
-    await page.getByLabel("Model", { exact: true }).locator('option[value="offered-model"]').waitFor({ state: "attached" });
+    await page
+      .getByLabel("Model", { exact: true })
+      .locator('option[value="offered-model"]')
+      .waitFor({ state: "attached" });
     expect(await page.getByLabel("Model", { exact: true }).inputValue()).toBe("offered-model");
     expect(await page.getByLabel("Effort", { exact: true }).inputValue()).toBe("high");
     await mode.selectOption("automatic");
@@ -928,7 +1232,9 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
       { login: pipeNew, refresh: "stale" },
       { login: pipe1, refresh: "stale" },
     ]);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      360,
+    );
 
     await page.getByRole("button", { name: "YAML", exact: true }).press("Enter");
     const text = page.getByLabel("Pipeline YAML");
@@ -938,7 +1244,12 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
         steps: [
           { id: "prepare" },
           { id: "maker" },
-          { id: "review", pick_from: [[codexChoice, claudeChoice], [{ agent: "claude", model: "offered-model" }]], other_maker_than: "maker", on_limit: "next" },
+          {
+            id: "review",
+            pick_from: [[codexChoice, claudeChoice], [{ agent: "claude", model: "offered-model" }]],
+            other_maker_than: "maker",
+            on_limit: "next",
+          },
           { id: "later", pick_from: "building" },
         ],
       },
@@ -948,7 +1259,11 @@ test("automatic choices show quota, keep modes, and send step-only changes from 
     expect(await earlier.inputValue()).toBe("maker");
     await page.getByRole("button", { name: "Save", exact: true }).press("Enter");
     await page.getByText("Saved.", { exact: true }).waitFor();
-    expect(fixture.savedInputs[0]).toMatchObject({ id: pipe1, basedOn: 1, yaml: expect.stringContaining("on_limit: next # keep") });
+    expect(fixture.savedInputs[0]).toMatchObject({
+      id: pipe1,
+      basedOn: 1,
+      yaml: expect.stringContaining("on_limit: next # keep"),
+    });
     expect(fixture.listWrites).toEqual([]);
   } finally {
     await browser.close();
@@ -961,7 +1276,14 @@ test("New pipeline offers keyboard-accessible copies and a disabled weekly sched
   const yaml = baseYaml.replace("Build the site", name);
   const { server, base, savedInputs, triggerWrites } = startServer({
     examples: [
-      { name, about: "Suggest improvements.", group: "Research and improve", yaml, needs: [{ kind: "agent", name: "an agent", missing: true }], offer: "weekly" },
+      {
+        name,
+        about: "Suggest improvements.",
+        group: "Research and improve",
+        yaml,
+        needs: [{ kind: "agent", name: "an agent", missing: true }],
+        offer: "weekly",
+      },
       {
         name: "Review a pull request",
         about: "Review a change.",
@@ -990,11 +1312,21 @@ test("New pipeline offers keyboard-accessible copies and a disabled weekly sched
       await page.keyboard.press("Tab");
       const example = page.getByRole("button", { name, exact: true });
       expect(await example.evaluate((el) => el === document.activeElement)).toBe(true);
-      expect(await page.getByRole("link", { name: "Sign in to one" }).getAttribute("href")).toBe("/agents");
-      expect(await page.getByRole("link", { name: "Set up a tool login" }).getAttribute("href")).toBe("/agents/tools");
-      expect(await page.getByRole("link", { name: "Add a connection" }).getAttribute("href")).toBe("/connections-and-secrets");
-      expect(await page.getByRole("link", { name: "Add the secret" }).getAttribute("href")).toBe("/connections-and-secrets");
-      expect(await page.getByRole("link", { name: "Add your repository" }).getAttribute("href")).toBe(`/projects/${p1}#trusted-repos`);
+      expect(await page.getByRole("link", { name: "Sign in to one" }).getAttribute("href")).toBe(
+        "/agents",
+      );
+      expect(
+        await page.getByRole("link", { name: "Set up a tool login" }).getAttribute("href"),
+      ).toBe("/agents/tools");
+      expect(await page.getByRole("link", { name: "Add a connection" }).getAttribute("href")).toBe(
+        "/connections-and-secrets",
+      );
+      expect(await page.getByRole("link", { name: "Add the secret" }).getAttribute("href")).toBe(
+        "/connections-and-secrets",
+      );
+      expect(
+        await page.getByRole("link", { name: "Add your repository" }).getAttribute("href"),
+      ).toBe(`/projects/${p1}#trusted-repos`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       const before = savedInputs.length;
       await page.keyboard.press("Enter");
@@ -1011,8 +1343,17 @@ test("New pipeline offers keyboard-accessible copies and a disabled weekly sched
         await page.getByRole("button", { name: "Save", exact: true }).click();
         await page.getByRole("link", { name: "Set up the weekly schedule" }).click();
         await page.getByRole("button", { name: "Add weekly schedule (off)" }).click();
-        await page.getByRole("form", { name: "New schedule" }).getByRole("button", { name: "Save schedule" }).click();
-        expect(triggerWrites).toEqual([expect.objectContaining({ kind: "schedule", on: false, settings: expect.objectContaining({ cron: "0 9 * * 1" }) })]);
+        await page
+          .getByRole("form", { name: "New schedule" })
+          .getByRole("button", { name: "Save schedule" })
+          .click();
+        expect(triggerWrites).toEqual([
+          expect.objectContaining({
+            kind: "schedule",
+            on: false,
+            settings: expect.objectContaining({ cron: "0 9 * * 1" }),
+          }),
+        ]);
       }
       await page.close();
     }
@@ -1022,39 +1363,85 @@ test("New pipeline offers keyboard-accessible copies and a disabled weekly sched
   }
 });
 
-test.each(["GitHub", "GitLab"] as const)("Review example offers an off %s trigger mapped to the address after Save", async (provider) => {
-  const name = "Review a pull request";
-  const kind = provider === "GitHub" ? "github" : "gitlab";
-  const host = provider === "GitHub" ? "github.com" : "gitlab.example.org:8443";
-  const yaml = baseYaml.replace("Build the site", name).replace("  branch:", "  pr_url:").replace("  - id: prepare", `  - id: address\n    env: { ${kind.toUpperCase()}_HOST: "${host}" }`);
-  const { server, base, triggerWrites } = startServer({
-    examples: [{ name, about: "Review a change.", group: "Review and release", yaml, needs: [], offer: "pull_request" }],
-    connections: [
-      { id: "other", name: "other", kind, address: "https://other.example.org", state: "works", on: true, usedBy: [] },
-      { id: "main", name: "main", kind, address: `https://${host}`, state: "works", on: true, usedBy: [] },
-    ],
-  });
-  const browser = await chromium.launch();
-  try {
-    const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
-    page.setDefaultTimeout(5000);
-    await page.goto(`${base}/projects/${p1}/pipelines/new`);
-    await page.getByRole("button", { name, exact: true }).click();
-    expect(triggerWrites).toEqual([]);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("link", { name: `Set up a ${provider} trigger` }).click();
-    await page.getByRole("button", { name: `Add ${provider} review trigger (off)` }).click();
-    const form = page.getByRole("form", { name: `${provider} trigger settings` });
-    await form.getByLabel(provider === "GitHub" ? "Repository" : "Project path", { exact: true }).fill("team/repo");
-    const connection = form.getByLabel(`${provider} connection`);
-    expect(await connection.inputValue()).toBe("main");
-    expect(await connection.locator("option").allTextContents()).toEqual(["Choose a connection", "main"]);
-    await form.getByRole("button", { name: /save/i }).click();
-    expect(triggerWrites).toEqual([
-      expect.objectContaining({ kind, on: false, settings: expect.objectContaining({ paths: { pr_url: "pr.url" }, filter: expect.objectContaining({ kinds: ["pr"] }) }) }),
-    ]);
-  } finally {
-    await browser.close();
-    server.stop(true);
-  }
-});
+test.each(["GitHub", "GitLab"] as const)(
+  "Review example offers an off %s trigger mapped to the address after Save",
+  async (provider) => {
+    const name = "Review a pull request";
+    const kind = provider === "GitHub" ? "github" : "gitlab";
+    const host = provider === "GitHub" ? "github.com" : "gitlab.example.org:8443";
+    const yaml = baseYaml
+      .replace("Build the site", name)
+      .replace("  branch:", "  pr_url:")
+      .replace(
+        "  - id: prepare",
+        `  - id: address\n    env: { ${kind.toUpperCase()}_HOST: "${host}" }`,
+      );
+    const { server, base, triggerWrites } = startServer({
+      examples: [
+        {
+          name,
+          about: "Review a change.",
+          group: "Review and release",
+          yaml,
+          needs: [],
+          offer: "pull_request",
+        },
+      ],
+      connections: [
+        {
+          id: "other",
+          name: "other",
+          kind,
+          address: "https://other.example.org",
+          state: "works",
+          on: true,
+          usedBy: [],
+        },
+        {
+          id: "main",
+          name: "main",
+          kind,
+          address: `https://${host}`,
+          state: "works",
+          on: true,
+          usedBy: [],
+        },
+      ],
+    });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+      page.setDefaultTimeout(5000);
+      await page.goto(`${base}/projects/${p1}/pipelines/new`);
+      await page.getByRole("button", { name, exact: true }).click();
+      expect(triggerWrites).toEqual([]);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("link", { name: `Set up a ${provider} trigger` }).click();
+      await page.getByRole("button", { name: `Add ${provider} review trigger (off)` }).click();
+      const form = page.getByRole("form", { name: `${provider} trigger settings` });
+      await form
+        .getByLabel(provider === "GitHub" ? "Repository" : "Project path", { exact: true })
+        .fill("team/repo");
+      const connection = form.getByLabel(`${provider} connection`);
+      expect(await connection.inputValue()).toBe("main");
+      expect(await connection.locator("option").allTextContents()).toEqual([
+        "Choose a connection",
+        "main",
+      ]);
+      await form.getByRole("button", { name: /save/i }).click();
+      expect(triggerWrites).toEqual([
+        expect.objectContaining({
+          kind,
+          on: false,
+          settings: expect.objectContaining({
+            paths: { pr_url: "pr.url" },
+            filter: expect.objectContaining({ kinds: ["pr"] }),
+          }),
+        }),
+      ]);
+    } finally {
+      await browser.close();
+      server.stop(true);
+    }
+  },
+);

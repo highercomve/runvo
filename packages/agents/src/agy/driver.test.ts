@@ -1,6 +1,15 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Said, StartOptions } from "../interfaces";
@@ -11,12 +20,14 @@ const clean: (() => void)[] = [];
 afterEach(() => {
   for (const one of clean.splice(0).reverse()) one();
 });
+
 const newHome = () => {
   const home = mkdtempSync(join(tmpdir(), "runvo-agy-"));
   mkdirSync(join(home, "project"));
   clean.push(() => rmSync(home, { recursive: true, force: true }));
   return home;
 };
+
 async function talk(more: Partial<StartOptions> = {}, home = newHome()) {
   const heard: Said[] = [];
   const started: { command: string[]; cwd: string }[] = [];
@@ -29,7 +40,13 @@ async function talk(more: Partial<StartOptions> = {}, home = newHome()) {
       started.push({ command, cwd });
       const real = command[0] === "agy" ? [process.execPath, fake, ...command.slice(1)] : command;
       // Its start folder is only in the image.
-      const program = Bun.spawn(real, { cwd: existsSync(cwd) ? cwd : home, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env, HOME: home } });
+      const program = Bun.spawn(real, {
+        cwd: existsSync(cwd) ? cwd : home,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, ...env, HOME: home },
+      });
       clean.push(() => program.kill("SIGKILL"));
       return {
         write: (text) => {
@@ -75,9 +92,17 @@ async function talk(more: Partial<StartOptions> = {}, home = newHome()) {
 }
 
 test("starts outside the project with our tool, takes model and level as one id, and gives text whole", async () => {
-  const { turn, ready, shown, started, noted, home } = await talk({ model: "gemini-fake", effort: "low" });
+  const { turn, ready, shown, started, noted, home } = await talk({
+    model: "gemini-fake",
+    effort: "low",
+  });
   expect(ready).toEqual({ is: "ready", session: expect.any(String), model: "gemini-fake-low" });
-  expect(await turn("think Let me see\nsay Hello")).toMatchObject({ is: "turn_ended", how: "normal", text: "Hello", calls: { total: 0, open: [], failed: [] } });
+  expect(await turn("think Let me see\nsay Hello")).toMatchObject({
+    is: "turn_ended",
+    how: "normal",
+    text: "Hello",
+    calls: { total: 0, open: [], failed: [] },
+  });
   expect(shown().map((one) => [one.kind, one.title])).toEqual([
     ["thinking", "Let me see"],
     ["message", "Hello"],
@@ -100,7 +125,8 @@ test("only the first message says where the project is and what its rules are", 
   await turn("say One", "one");
   await turn("/usage", "two");
   const [first, second] = noted("prompts");
-  for (const part of [join(home, "project"), "AGENTS.md:\nAlways say KIWI.", "ask_human"]) expect(first).toContain(part);
+  for (const part of [join(home, "project"), "AGENTS.md:\nAlways say KIWI.", "ask_human"])
+    expect(first).toContain(part);
   expect(first).not.toContain("not for the agent");
   expect(first).toEndWith("say One");
   // Not at the beginning, where agy would take it for a command.
@@ -138,30 +164,48 @@ test("a call is shown while it runs and when it ends, and a failed one is named 
 test("each problem of the provider is told apart, although agy says all of them as its own text", async () => {
   const home = newHome();
   const { turn, shown } = await talk({}, home);
-  // 2030-03-17T17:46:40Z, from `agy usage`: only of the limit that is used up, and only of this model's group.
-  expect(await turn("quota")).toMatchObject({ how: "quota", until: 1900000000_000, reason: "You have exhausted your quota on this model." });
+  // 2030-03-17T17:46:40Z, from `agy usage`: only of the limit that is used up, and only of this
+  // model's group.
+  expect(await turn("quota")).toMatchObject({
+    how: "quota",
+    until: 1900000000_000,
+    reason: "You have exhausted your quota on this model.",
+  });
   // As the real one says it while the provider only has no room for more.
   expect(await turn("busy")).toMatchObject({ how: "error" });
   expect(await turn("sign-in")).toMatchObject({ how: "sign_in" });
-  expect(await turn("offline")).toMatchObject({ how: "error", reason: expect.stringContaining("no connection") });
+  expect(await turn("offline")).toMatchObject({
+    how: "error",
+    reason: expect.stringContaining("no connection"),
+  });
   expect(shown().filter((one) => one.kind === "error")).toHaveLength(4);
   writeFileSync(join(home, "no-reset"), "");
   const noReset = await turn("quota");
   expect(noReset.how).toBe("quota");
   expect(noReset.until).toBeUndefined();
-  expect(await turn("say I have exhausted your quota on this model.")).toMatchObject({ how: "normal" });
+  expect(await turn("say I have exhausted your quota on this model.")).toMatchObject({
+    how: "normal",
+  });
 });
 
 test("without a login the first turn says so; an unknown model may be a missing connection, and never means another model", async () => {
   const home = newHome();
   writeFileSync(join(home, "signed-out"), "");
   const signedOut = await talk({}, home);
-  expect(await signedOut.turn("say Hello")).toMatchObject({ how: "sign_in", promptRefused: true, calls: { total: 0 } });
+  expect(await signedOut.turn("say Hello")).toMatchObject({
+    how: "sign_in",
+    promptRefused: true,
+    calls: { total: 0 },
+  });
 
   const other = newHome();
   writeFileSync(join(other, "offline"), "");
   const offline = await talk({ model: "gemini-fake", effort: "high" }, other);
-  expect(await offline.turn("say Hello")).toMatchObject({ how: "error", promptRefused: true, reason: expect.stringContaining("no connection") });
+  expect(await offline.turn("say Hello")).toMatchObject({
+    how: "error",
+    promptRefused: true,
+    reason: expect.stringContaining("no connection"),
+  });
   expect(offline.noted("prompts")).toEqual([]);
   rmSync(join(other, "offline"));
   expect(await offline.turn("say Hello")).toMatchObject({ how: "normal", text: "Hello" });
@@ -172,10 +216,17 @@ test("a login that can't be renewed for want of a connection is no missing sign-
   writeFileSync(join(home, "no-network"), "");
   const { turn, ready, heard } = await talk({}, home);
   expect(ready).toEqual({ is: "ready" });
-  expect(await turn("say Hello")).toMatchObject({ how: "error", reason: expect.stringContaining("no connection") });
+  expect(await turn("say Hello")).toMatchObject({
+    how: "error",
+    reason: expect.stringContaining("no connection"),
+  });
   rmSync(join(home, "no-network"));
   expect(await turn("say Hello")).toMatchObject({ how: "normal", text: "Hello" });
-  expect(heard.findLast((said) => said.is === "ready")).toEqual({ is: "ready", session: expect.any(String), model: "gemini-fake-high" });
+  expect(heard.findLast((said) => said.is === "ready")).toEqual({
+    is: "ready",
+    session: expect.any(String),
+    model: "gemini-fake-high",
+  });
 });
 
 test("a permission waits for its own decision; an allowed command is settled only when it has ended", async () => {
@@ -204,15 +255,21 @@ test("after a refusal agy is told to go on, as part of the same turn", async () 
   await session.send("run touch no\nsay This comes too late", "first");
   await session.decide((await until("asks")).ask, false);
   await until("turn_ended");
-  expect(noted("prompts").slice(1)).toEqual(["[message first]\n\nThe owner refused that permission. Continue without it."]);
-  expect(heard.filter((said) => said.is === "turn_ended" || said.is === "began_by_itself")).toHaveLength(1);
+  expect(noted("prompts").slice(1)).toEqual([
+    "[message first]\n\nThe owner refused that permission. Continue without it.",
+  ]);
+  expect(
+    heard.filter((said) => said.is === "turn_ended" || said.is === "began_by_itself"),
+  ).toHaveLength(1);
   expect(await session.saved("first")).toBe(true);
 });
 
 test("a request too large to show is refused without asking, and agy hears why", async () => {
   const { turn, heard, noted } = await talk({ permissions: "ask" });
   // Two bytes for each letter: only the bytes are too many.
-  const end = await turn(`use ${JSON.stringify({ name: "write_file", input: { Path: "/a", Content: "ä".repeat(16_400) } })}`);
+  const end = await turn(
+    `use ${JSON.stringify({ name: "write_file", input: { Path: "/a", Content: "ä".repeat(16_400) } })}`,
+  );
   expect(end).toMatchObject({ how: "normal", calls: { total: 1, open: [], failed: [] } });
   expect(heard.filter((said) => said.is === "asks")).toEqual([]);
   expect(noted("prompts").at(-1)).toContain("too large to show");
@@ -220,9 +277,18 @@ test("a request too large to show is refused without asking, and agy hears why",
 
 test("our own tool needs no permission and isn't counted; agy's own question tool is answered by us", async () => {
   const { turn, heard, noted } = await talk({ permissions: "ask" });
-  const lazy = { name: "call_mcp_tool", input: { ServerName: "runvo", ToolName: "ask_human", Arguments: { question: "Which?" } } };
-  const end = await turn(`use ${JSON.stringify({ name: "mcp_runvo_ask_human", input: { question: "Which?" } })}\nuse ${JSON.stringify(lazy)}\nquestion`);
-  expect(end).toMatchObject({ is: "turn_ended", how: "normal", calls: { total: 0, open: [], failed: [] } });
+  const lazy = {
+    name: "call_mcp_tool",
+    input: { ServerName: "runvo", ToolName: "ask_human", Arguments: { question: "Which?" } },
+  };
+  const end = await turn(
+    `use ${JSON.stringify({ name: "mcp_runvo_ask_human", input: { question: "Which?" } })}\nuse ${JSON.stringify(lazy)}\nquestion`,
+  );
+  expect(end).toMatchObject({
+    is: "turn_ended",
+    how: "normal",
+    calls: { total: 0, open: [], failed: [] },
+  });
   expect(heard.filter((said) => said.is === "asks")).toEqual([]);
   expect(noted("prompts").at(-1)).toContain("Nobody sees that question.");
 });
@@ -234,7 +300,11 @@ test("an interrupted turn closes its open permission, isn't continued, and the n
   const two = await until("asks");
   await session.decide(one.ask, true);
   await session.interrupt();
-  expect(await until("turn_ended")).toMatchObject({ how: "error", reason: "It was interrupted.", calls: { total: 2, open: [], failed: ["sleep 20", "sleep 21"] } });
+  expect(await until("turn_ended")).toMatchObject({
+    how: "error",
+    reason: "It was interrupted.",
+    calls: { total: 2, open: [], failed: ["sleep 20", "sleep 21"] },
+  });
   expect(await session.decide(two.ask, true)).toEqual({ taken: false });
   expect(noted("prompts")).toHaveLength(1);
   expect(await turn("say Again")).toMatchObject({ how: "normal", text: "Again" });
@@ -243,23 +313,37 @@ test("an interrupted turn closes its open permission, isn't continued, and the n
 test("what it doesn't know is shown as unknown and stops nothing", async () => {
   const { turn, shown } = await talk();
   const news = { method: "session/update", params: { update: { sessionUpdate: "hologram" } } };
-  expect(await turn(`raw ${JSON.stringify(news)}\nraw no json at all\nraw {"method":"fs/read_text_file","id":9}\nsay Still here`)).toMatchObject({ how: "normal", text: "Still here" });
+  expect(
+    await turn(
+      `raw ${JSON.stringify(news)}\nraw no json at all\nraw {"method":"fs/read_text_file","id":9}\nsay Still here`,
+    ),
+  ).toMatchObject({ how: "normal", text: "Still here" });
   expect(
     shown()
       .filter((one) => one.kind === "unknown")
       .map((one) => one.title),
-  ).toEqual(["Antigravity: hologram", "Antigravity said something that can't be read", "Antigravity: fs/read_text_file"]);
+  ).toEqual([
+    "Antigravity: hologram",
+    "Antigravity said something that can't be read",
+    "Antigravity: fs/read_text_file",
+  ]);
 });
 
 test("when agy ends in a turn, or works without being asked, nothing claims an end; a missing conversation says why", async () => {
   const first = await talk();
   await expect(first.turn("die")).rejects.toThrow("It ended without");
-  expect(first.shown().at(-1)).toMatchObject({ kind: "error", status: "failed", title: "Antigravity ended in the middle of its work (code 7)." });
+  expect(first.shown().at(-1)).toMatchObject({
+    kind: "error",
+    status: "failed",
+    title: "Antigravity ended in the middle of its work (code 7).",
+  });
   const second = await talk();
   await second.turn("later sleep 5\nsay Done");
   await second.until("began_by_itself");
   await expect(second.until("turn_ended")).rejects.toThrow("It ended without");
-  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("saved conversation is missing");
+  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow(
+    "saved conversation is missing",
+  );
 });
 
 test("a conversation goes on after a new start, and `saved` finds a message only with the end of its turn", async () => {
@@ -303,13 +387,18 @@ test("checks all handed messages and ended turns in SQLite before resuming", asy
   const result = first.heard.findLast((event) => event.is === "activity" && event.savedCall);
   const call = result?.is === "activity" ? result.savedCall : undefined;
   expect(call).toBeString();
-  const resume = (turns = [one, two]) => talk({ session, sessionCheck: { turns, call } }, first.home);
+  const resume = (turns = [one, two]) =>
+    talk({ session, sessionCheck: { turns, call } }, first.home);
 
-  expect(first.shown().find((event) => event.kind === "command" && event.status === "done")?.result).toBe("done\n");
+  expect(
+    first.shown().find((event) => event.kind === "command" && event.status === "done")?.result,
+  ).toBe("done\n");
   await (await resume()).session.close();
 
   const db = new Database(file);
-  const row = db.query<{ step_payload: Uint8Array }, []>("SELECT step_payload FROM steps WHERE step_type = 132").get();
+  const row = db
+    .query<{ step_payload: Uint8Array }, []>("SELECT step_payload FROM steps WHERE step_type = 132")
+    .get();
   if (!row) throw new Error("No call result");
   db.run("UPDATE steps SET step_payload = x'' WHERE step_type = 132");
   db.close();
@@ -325,7 +414,9 @@ test("checks all handed messages and ended turns in SQLite before resuming", asy
   const edit = new Database(file);
   edit.run("DELETE FROM steps WHERE idx = 1");
   edit.close();
-  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow(
+    "saved conversation is missing",
+  );
   truncateSync(file, 200);
   await expect(resume([{ ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
 });
@@ -341,12 +432,16 @@ test("resuming requires the final native prompt and its end after a refusal", as
   const resume = () => talk({ session, sessionCheck: { turns } }, first.home);
   const file = join(first.home, ".gemini/antigravity-cli/conversations", `${session}.db`);
   const db = new Database(file);
-  db.query("UPDATE steps SET step_payload = CAST(? || step_payload AS BLOB) WHERE idx = 1").run("x".repeat(1500));
+  db.query("UPDATE steps SET step_payload = CAST(? || step_payload AS BLOB) WHERE idx = 1").run(
+    "x".repeat(1500),
+  );
   db.close();
   await (await resume()).session.close();
 
   const cut = new Database(file);
-  const endRow = cut.query<{ data: Uint8Array }, []>("SELECT data FROM executor_metadata WHERE idx = 2").get();
+  const endRow = cut
+    .query<{ data: Uint8Array }, []>("SELECT data FROM executor_metadata WHERE idx = 2")
+    .get();
   if (!endRow) throw new Error("No continuation end");
   cut.run("DELETE FROM executor_metadata WHERE idx = 2");
   cut.close();
@@ -362,8 +457,14 @@ test("resuming requires the final native prompt and its end after a refusal", as
 test("agy sees the approved memory index from its empty start folder and can read a mounted Markdown file without a request", async () => {
   const path = "/runvo/memories/global/01900000-0000-7000-8000-000000000999.md";
   const index = `Approved memories\n- Cache | ${path}`;
-  const { session, turn, heard, noted, started } = await talk({ permissions: "ask", memoryIndex: index });
-  const listing = JSON.stringify({ name: "list_directory", input: { DirectoryPath: "/runvo/memories/global" } });
+  const { session, turn, heard, noted, started } = await talk({
+    permissions: "ask",
+    memoryIndex: index,
+  });
+  const listing = JSON.stringify({
+    name: "list_directory",
+    input: { DirectoryPath: "/runvo/memories/global" },
+  });
   const reading = JSON.stringify({ name: "view_file", input: { AbsolutePath: path } });
   const end = await turn(`use ${listing}\nuse ${reading}\nsay Read`);
   expect(end).toMatchObject({ how: "normal", text: "Read" });
@@ -381,7 +482,10 @@ test("the first prompt of a resumed agy session carries the new index once", asy
   const next = await talk({ session: first.ready.session, memoryIndex: "New index" }, first.home);
   await next.turn("say Two", "two");
   await next.turn("say Three", "three");
-  expect(next.noted("prompts").slice(1)).toEqual(["[message two]\n\nNew index\n\nsay Two", "[message three]\n\nsay Three"]);
+  expect(next.noted("prompts").slice(1)).toEqual([
+    "[message two]\n\nNew index\n\nsay Two",
+    "[message three]\n\nsay Three",
+  ]);
   await next.session.close();
 });
 
@@ -398,7 +502,11 @@ test("main chat coalesces long answers and keeps streaming past 32 KB", async ()
   const t = await talk({ main: true, tools: undefined });
   const answer = "abcdefghij".repeat(10_000);
   expect(await t.turn(`stream ${answer}`)).toMatchObject({ how: "normal", text: answer });
-  const partials = t.shown().flatMap(({ kind, status, result }) => (kind === "message" && status === "running" && typeof result === "string" ? [result] : []));
+  const partials = t
+    .shown()
+    .flatMap(({ kind, status, result }) =>
+      kind === "message" && status === "running" && typeof result === "string" ? [result] : [],
+    );
   expect(partials.length).toBeLessThan(10);
   expect(partials.some((text) => text.length > 32_768)).toBe(true);
   expect(partials.every((text) => answer.startsWith(text))).toBe(true);

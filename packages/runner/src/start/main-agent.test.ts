@@ -30,7 +30,11 @@ test("main agent mounts only its own login, private workspace and shim; its work
       labels: {},
       graceSeconds: 0,
       agent: {
-        homes: { claude: { image: "agent", homeFolder: home }, codex: { image: "agent", homeFolder: codex }, agy: { image: "agent", homeFolder: agy } },
+        homes: {
+          claude: { image: "agent", homeFolder: home },
+          codex: { image: "agent", homeFolder: codex },
+          agy: { image: "agent", homeFolder: agy },
+        },
         runFolder: run,
         serverGroup: process.getgid?.() ?? 2000,
       },
@@ -70,27 +74,52 @@ test("main agent mounts only its own login, private workspace and shim; its work
     await files.prepare("claude", loginLaunch, undefined, true);
     expect(login.folder).toBe(`main/login/${signIn}`);
     const mounts = await files.prepare("claude", spec, execution, false);
-    expect(mounts.find(({ at }) => at === "/workspace")).toMatchObject({ subpath: `main/private/${conversation}/workspace`, readOnly: false });
-    expect(mounts.find(({ at }) => at === "/workspace/attachments")).toMatchObject({ subpath: `main/private/${conversation}/attachments`, readOnly: true });
-    expect(mounts.filter(({ volume }) => volume.endsWith("-agent-home-claude")).every(({ subpath }) => subpath?.startsWith("main/"))).toBe(true);
-    expect(mounts.find(({ at }) => at === "/home/agent/.claude/projects")).toMatchObject({ subpath: `main/private/${conversation}/projects`, readOnly: false });
-    expect(mounts.some(({ at }) => at.includes("docker") || at.includes("runvo/output"))).toBe(false);
+    expect(mounts.find(({ at }) => at === "/workspace")).toMatchObject({
+      subpath: `main/private/${conversation}/workspace`,
+      readOnly: false,
+    });
+    expect(mounts.find(({ at }) => at === "/workspace/attachments")).toMatchObject({
+      subpath: `main/private/${conversation}/attachments`,
+      readOnly: true,
+    });
+    expect(
+      mounts
+        .filter(({ volume }) => volume.endsWith("-agent-home-claude"))
+        .every(({ subpath }) => subpath?.startsWith("main/")),
+    ).toBe(true);
+    expect(mounts.find(({ at }) => at === "/home/agent/.claude/projects")).toMatchObject({
+      subpath: `main/private/${conversation}/projects`,
+      readOnly: false,
+    });
+    expect(mounts.some(({ at }) => at.includes("docker") || at.includes("runvo/output"))).toBe(
+      false,
+    );
     expect(template(spec, "isolated-network", mounts, {}, "http://192.0.2.1:3128")).toMatchObject({
       WorkingDir: "/workspace",
       User: "0:0",
       Env: expect.arrayContaining(["HTTPS_PROXY=http://192.0.2.1:3128"]),
-      HostConfig: { CapDrop: ["ALL"], ReadonlyRootfs: true, NetworkMode: "isolated-network", SecurityOpt: ["no-new-privileges"] },
+      HostConfig: {
+        CapDrop: ["ALL"],
+        ReadonlyRootfs: true,
+        NetworkMode: "isolated-network",
+        SecurityOpt: ["no-new-privileges"],
+      },
     });
     const shim = await readFile(join(run, "steps", execution, SHIM_FILES.start), "utf8");
     expect(JSON.parse(shim)).toMatchObject({ main: true, agent: "claude", seconds: 1800 });
     // Only what came after the last look is read again.
     const spool = join(run, "steps", execution, SHIM_FILES.spool);
-    const event = (number: number) => `${JSON.stringify({ number, at: 1, is: "log_limit", text: "é" })}\n`;
-    const numbers = async (from: number) => (await Array.fromAsync(files.spool(execution, from))).map(({ number }) => number);
+    const event = (number: number) =>
+      `${JSON.stringify({ number, at: 1, is: "log_limit", text: "é" })}\n`;
+    const numbers = async (from: number) =>
+      (await Array.fromAsync(files.spool(execution, from))).map(({ number }) => number);
     await writeFile(spool, event(1) + event(2) + event(3));
     expect(await numbers(0)).toEqual([1, 2, 3]);
     expect(await numbers(2)).toEqual([3]);
-    await writeFile(spool, "x".repeat(Buffer.byteLength(event(1) + event(2)) - 1) + "\n" + event(3) + event(4));
+    await writeFile(
+      spool,
+      "x".repeat(Buffer.byteLength(event(1) + event(2)) - 1) + "\n" + event(3) + event(4),
+    );
     expect(await numbers(2)).toEqual([3, 4]);
     expect(await numbers(3)).toEqual([4]);
     await writeFile(spool, event(1) + event(2) + event(3) + event(4));
@@ -103,8 +132,23 @@ test("main agent mounts only its own login, private workspace and shim; its work
       const signIn = id<"execution">().parse(Bun.randomUUIDv7());
       const execution = id<"execution">().parse(Bun.randomUUIDv7());
       const login = { id: spec.login?.id, folder: loginPath(signIn, true) };
-      await files.prepare(cli, launchSpec.parse({ ...loginLaunch, login, execution: signIn, ask: { agent: cli, command: [cli, "login"] } }), undefined, true);
-      const next = launchSpec.parse({ ...spec, execution, login, agent: { ...spec.agent, agent: cli, permissions: "allow" } });
+      await files.prepare(
+        cli,
+        launchSpec.parse({
+          ...loginLaunch,
+          login,
+          execution: signIn,
+          ask: { agent: cli, command: [cli, "login"] },
+        }),
+        undefined,
+        true,
+      );
+      const next = launchSpec.parse({
+        ...spec,
+        execution,
+        login,
+        agent: { ...spec.agent, agent: cli, permissions: "allow" },
+      });
       const mounts = await files.prepare(cli, next, execution, false);
       const place = mounts.find(({ at }) => at === "/workspace")?.subpath;
       if (!place) throw new Error("Missing workspace mount.");
@@ -122,7 +166,15 @@ test("main agent mounts only its own login, private workspace and shim; its work
       { agent: { ...spec.agent, agent: "agy", noProviderWebSearch: true } },
       { agent: { ...spec.agent, agent: "opencode" } },
       { run: Bun.randomUUIDv7() },
-      { tools: [{ tool: "gh", id: Bun.randomUUIDv7(), folder: `${Bun.randomUUIDv7()}/${Bun.randomUUIDv7()}` }] },
+      {
+        tools: [
+          {
+            tool: "gh",
+            id: Bun.randomUUIDv7(),
+            folder: `${Bun.randomUUIDv7()}/${Bun.randomUUIDv7()}`,
+          },
+        ],
+      },
     ])
       expect(launchSpec.safeParse({ ...spec, ...change }).success).toBe(false);
     // After a secret only the CLI's own notes go.

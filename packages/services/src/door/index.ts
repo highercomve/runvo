@@ -24,12 +24,20 @@ import type { Door, Services, Visitor } from "../interfaces";
 import { notificationHandlers } from "../notifications";
 import { webhookHandlers } from "../notifications/webhooks";
 import { ownerOf, sessionId } from "../people";
-import { ownerHandoff, programConfirmation, programRequired, programRestriction, programTarget } from "./program";
+import {
+  ownerHandoff,
+  programConfirmation,
+  programRequired,
+  programRestriction,
+  programTarget,
+} from "./program";
 
 type Named = (text: string) => string | undefined;
+
 /** What it is called. */
 function credentialIn(value: unknown, known: Named): string | undefined {
-  if (typeof value === "string") return known(value) ?? (/runvo_[0-9a-f]{64}/.test(value) ? "a key for programs" : undefined);
+  if (typeof value === "string")
+    return known(value) ?? (/runvo_[0-9a-f]{64}/.test(value) ? "a key for programs" : undefined);
   if (value === null || typeof value !== "object" || ArrayBuffer.isView(value)) return undefined;
   for (const item of Array.isArray(value) ? value : Object.entries(value).flat()) {
     const name = credentialIn(item, known);
@@ -38,13 +46,19 @@ function credentialIn(value: unknown, known: Named): string | undefined {
 }
 
 const refuseCredential = (name: string, scoped: boolean) =>
-  refuse("not_allowed", `Keep credential values in Runvo. This contains the value of ${scoped ? "a saved secret" : name}. Use its name instead, and take the value out of the saved text.`);
+  refuse(
+    "not_allowed",
+    `Keep credential values in Runvo. This contains the value of ${scoped ? "a saved secret" : name}. Use its name instead, and take the value out of the saved text.`,
+  );
 
 const DAY = 24 * 60 * 60_000;
 /** Anybody may ask these; who may really set up or sign in is decided by `People`. */
 const OPEN: readonly Action[] = ["person.set_up", "person.sign_in", "system.status"];
 
-/** What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a backup. */
+/**
+ * What still works while the app is locked (CONTRACTS 11.2): looking, signing in and out, and a
+ * backup.
+ */
 const WHILE_LOCKED: readonly Action[] = [
   ...READS,
   "person.set_up",
@@ -58,8 +72,16 @@ const WHILE_LOCKED: readonly Action[] = [
 ];
 
 /** Kept instead of the answer with a new key, which is shown once and never stored. */
-const KEY_SHOWN = refuse("changed_meanwhile", "This key was already made and is shown only once. Revoke it and make a new one.");
-const PAIRING_SHOWN = refuse("changed_meanwhile", "This pairing code is shown once. Get a new code.");
+const KEY_SHOWN = refuse(
+  "changed_meanwhile",
+  "This key was already made and is shown only once. Revoke it and make a new one.",
+);
+
+const PAIRING_SHOWN = refuse(
+  "changed_meanwhile",
+  "This pairing code is shown once. Get a new code.",
+);
+
 const hiddenAnswer = (action: Action) => (action === "person.pair" ? PAIRING_SHOWN : KEY_SHOWN);
 
 function shownOnce(action: Action, result: Result<unknown>) {
@@ -68,14 +90,29 @@ function shownOnce(action: Action, result: Result<unknown>) {
     (action === "person.make_key" ||
       action === "person.pair" ||
       action === "system.recovery_make" ||
-      (action === "trigger.save" && result.value && typeof result.value === "object" && "credential" in result.value))
+      (action === "trigger.save" &&
+        result.value &&
+        typeof result.value === "object" &&
+        "credential" in result.value))
   );
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-type Handlers = { [A in Action]: (who: Caller, input: Operations[A]["in"], request: RequestId) => Promise<Result<Operations[A]["out"]>> };
-type Schema<T> = { safeParse(input: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[] }[] } } };
+type Handlers = {
+  [A in Action]: (
+    who: Caller,
+    input: Operations[A]["in"],
+    request: RequestId,
+  ) => Promise<Result<Operations[A]["out"]>>;
+};
+
+type Schema<T> = {
+  safeParse(
+    input: unknown,
+  ): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[] }[] } };
+};
+
 const schemas: { [A in Action]: Schema<Operations[A]["in"]> } = inputs;
 
 function moduleOf(services: Services, action: Action): Partial<Handlers> | undefined {
@@ -101,7 +138,12 @@ function moduleOf(services: Services, action: Action): Partial<Handlers> | undef
 }
 
 /** What needs the session of the visitor, which a module never sees. */
-function ofSession({ people }: Services, ports: Ports, session: string | undefined, csrf: string): Partial<Handlers> {
+function ofSession(
+  { people }: Services,
+  ports: Ports,
+  session: string | undefined,
+  csrf: string,
+): Partial<Handlers> {
   return {
     ...(session && notificationHandlers(ports, sessionId(session))),
     async "person.me"(who, input, request) {
@@ -119,18 +161,36 @@ function ofSession({ people }: Services, ports: Ports, session: string | undefin
 /** The id of the thing that was asked about. Never a value, so no secret gets into the log. */
 function aboutOf(action: Action, input: unknown): string {
   const fields = new Map(typeof input === "object" && input ? Object.entries(input) : []);
-  if (action === "agent.update_pipelines" || action === "agent.save_model_list" || action === "agent.delete_model_list") return stepName.safeParse(fields.get("name")).data ?? "";
-  const found = ["id", "pipeline", "project", "login", "to"].map((name) => fields.get(name)).find((value) => typeof value === "string");
+  if (
+    action === "agent.update_pipelines" ||
+    action === "agent.save_model_list" ||
+    action === "agent.delete_model_list"
+  )
+    return stepName.safeParse(fields.get("name")).data ?? "";
+  const found = ["id", "pipeline", "project", "login", "to"]
+    .map((name) => fields.get(name))
+    .find((value) => typeof value === "string");
   return typeof found === "string" && UUID.test(found) ? found : "";
 }
 
 /** Resolve the actual target before checking a key's scope. */
-function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "project" | "pipeline"> & { outside?: boolean; tainted?: boolean } {
+function targetOf(
+  tx: ReadTx,
+  action: Action,
+  input: object,
+): Pick<Subject, "project" | "pipeline"> & { outside?: boolean; tainted?: boolean } {
   const fields = new Map<string, unknown>(Object.entries(input));
   const id = String(fields.get("id"));
   const ofRun = (run: RunId | undefined) => {
     const row = run && tx.table("runs").get(run);
-    return row ? { project: row.project, pipeline: row.pipeline, outside: row.trust === "untrusted", tainted: row.trust !== "trusted" } : {};
+    return row
+      ? {
+          project: row.project,
+          pipeline: row.pipeline,
+          outside: row.trust === "untrusted",
+          tainted: row.trust !== "trusted",
+        }
+      : {};
   };
   const ofPipeline = (pipeline: PipelineId | undefined) => {
     const row = pipeline && tx.table("pipelines").get(pipeline);
@@ -174,35 +234,64 @@ function targetOf(tx: ReadTx, action: Action, input: object): Pick<Subject, "pro
     case "run.log":
       return ofRun(tx.table("executions").get(fields.get("execution") as ExecutionId)?.run);
     case "run.activity":
-      return ofRun(tx.table("executions").find({ attempt: String(fields.get("attempt")) }, { limit: 1 })[0]?.run);
+      return ofRun(
+        tx.table("executions").find({ attempt: String(fields.get("attempt")) }, { limit: 1 })[0]
+          ?.run,
+      );
     default:
       return {};
   }
 }
 
 /** What a key for chosen projects may not see looks the same as what doesn't exist. */
-export const beyondKey = () => refuse("not_found", "There is no such thing, or this key can't see it.");
+export const beyondKey = () =>
+  refuse("not_found", "There is no such thing, or this key can't see it.");
 
-export function makeDoor(ports: Ports, all: () => Services, notifications = notificationHandlers): Door {
+export function makeDoor(
+  ports: Ports,
+  all: () => Services,
+  notifications = notificationHandlers,
+): Door {
   const { store, clock } = ports;
   /** Writes that are still running, so that a repeat waits for the first answer. */
   const running = new Map<string, { action: Action; answer: Promise<unknown> }>();
 
   function record(who: Caller, action: Action, input: unknown, allowed: boolean) {
     store.change((tx) =>
-      tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: aboutOf(action, input), allowed, ...(who.key && { key: who.key.name }) }),
+      tx.table("audit").add({
+        id: clock.newId(),
+        at: clock.now(),
+        by: who.actor,
+        entry: who.entry,
+        action,
+        about: aboutOf(action, input),
+        allowed,
+        ...(who.key && { key: who.key.name }),
+      }),
     );
   }
 
-  function check<A extends Action>(who: Visitor, action: A, input: unknown, review = false): Result<Operations[A]["in"]> {
-    if (who.operation && who.caller?.key?.may !== "use_everything") return who.caller ? programRequired() : refuse("signed_out", "Connect a Use everything key.");
+  function check<A extends Action>(
+    who: Visitor,
+    action: A,
+    input: unknown,
+    review = false,
+  ): Result<Operations[A]["in"]> {
+    if (who.operation && who.caller?.key?.may !== "use_everything")
+      return who.caller ? programRequired() : refuse("signed_out", "Connect a Use everything key.");
     if (!who.caller && !OPEN.includes(action)) return refuse("signed_out", "Please sign in.");
     if (!Object.hasOwn(schemas, action)) return refuse("not_found", "There is no such action.");
     const callerKey = who.caller?.key;
     if (callerKey?.may === "use_everything" && who.caller && operationCatalog[action].owner) {
       const caller = who.caller;
       const handoff = store.read((tx) => {
-        if (!("user" in caller.actor) || caller.actor.user !== ownerOf(tx)?.id || caller.entry !== "cli" || callerKey.pipelines) return;
+        if (
+          !("user" in caller.actor) ||
+          caller.actor.user !== ownerOf(tx)?.id ||
+          caller.entry !== "cli" ||
+          callerKey.pipelines
+        )
+          return;
         return ownerHandoff(tx, callerKey.projects, action, input);
       });
       if (!handoff) return beyondKey();
@@ -212,7 +301,11 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     const parsed = schemas[action].safeParse(input);
     if (!parsed.success) {
       const field = parsed.error.issues[0]?.path.join(".");
-      return refuse("invalid", field ? `"${field}" isn't right.` : "This request isn't right.", field ? { field } : undefined);
+      return refuse(
+        "invalid",
+        field ? `"${field}" isn't right.` : "This request isn't right.",
+        field ? { field } : undefined,
+      );
     }
     if (!who.caller) return ok(parsed.data);
     const caller = who.caller;
@@ -220,7 +313,12 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     const projects = caller.key?.projects;
     const body = parsed.data as object;
     const program = full ? store.read((tx) => programTarget(tx, action, body)) : undefined;
-    if (projects && projects !== "all" && program?.extra?.some((project) => !project || !projects.includes(project))) return beyondKey();
+    if (
+      projects &&
+      projects !== "all" &&
+      program?.extra?.some((project) => !project || !projects.includes(project))
+    )
+      return beyondKey();
     const subjectTarget = store.read((tx) => ({
       owner: ownerOf(tx)?.id,
       ...targetOf(tx, action, parsed.data as object),
@@ -228,11 +326,16 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
         action.startsWith("agent.") &&
         "login" in (parsed.data as object) &&
         (() => {
-          const login = parseId<"login">().safeParse(Reflect.get(parsed.data as object, "login")).data;
+          const login = parseId<"login">().safeParse(
+            Reflect.get(parsed.data as object, "login"),
+          ).data;
           return login && tx.table("logins").get(login)?.main;
         })(),
     }));
-    const button = action === "run.press" ? new Map(Object.entries(parsed.data as object)).get("button") : undefined;
+    const button =
+      action === "run.press"
+        ? new Map(Object.entries(parsed.data as object)).get("button")
+        : undefined;
     if (
       (who.caller.key || who.caller.entry === "main_agent") &&
       action === "run.press" &&
@@ -242,17 +345,43 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       parsed.data.sendAgain !== undefined
     ) {
       record(who.caller, action, parsed.data, false);
-      return refuse("not_allowed", "The owner chooses whether to send the answer again on the run page.");
+      return refuse(
+        "not_allowed",
+        "The owner chooses whether to send the answer again on the run page.",
+      );
     }
-    if (who.caller.entry === "main_agent" && (["run.get", "inbox.get"].includes(action) || (["run.log", "run.activity", "run.given", "run.files"].includes(action) && subjectTarget.tainted !== false)))
+    if (
+      who.caller.entry === "main_agent" &&
+      (["run.get", "inbox.get"].includes(action) ||
+        (["run.log", "run.activity", "run.given", "run.files"].includes(action) &&
+          subjectTarget.tainted !== false))
+    )
       return refuse("not_allowed", "Read run.inspect or run.page for run information.");
-    const stopping = full && (button === "stop_run" || button === "stop_step" || button === "stop_explanation");
-    const privateRun = !stopping && (subjectTarget.outside || (full && subjectTarget.tainted) || program?.outside) && action !== "run.inspect" && action !== "run.page";
-    const subject = { ...subjectTarget, ...(program?.project && { project: program.project }), ...(typeof button === "string" && { fields: [button] }) };
-    if (full && projects !== "all" && subject.project && !projects?.includes(subject.project)) return beyondKey();
-    if (privateRun && (who.caller.key || (who.caller.entry !== "app" && who.caller.entry !== "public_app"))) {
+    const stopping =
+      full && (button === "stop_run" || button === "stop_step" || button === "stop_explanation");
+    const privateRun =
+      !stopping &&
+      (subjectTarget.outside || (full && subjectTarget.tainted) || program?.outside) &&
+      action !== "run.inspect" &&
+      action !== "run.page";
+    const subject = {
+      ...subjectTarget,
+      ...(program?.project && { project: program.project }),
+      ...(typeof button === "string" && { fields: [button] }),
+    };
+    if (full && projects !== "all" && subject.project && !projects?.includes(subject.project))
+      return beyondKey();
+    if (
+      privateRun &&
+      (who.caller.key || (who.caller.entry !== "app" && who.caller.entry !== "public_app"))
+    ) {
       record(who.caller, action, parsed.data, false);
-      return refuse("not_allowed", full ? "The owner must review this outside run in the app. Open /inbox." : "The owner must review this untrusted run in the app. Open /inbox.");
+      return refuse(
+        "not_allowed",
+        full
+          ? "The owner must review this outside run in the app. Open /inbox."
+          : "The owner must review this untrusted run in the app. Open /inbox.",
+      );
     }
     const verdict = accessRules.can(who.caller, action, subject);
     const retention = action === "system.space_to_free" || action === "system.free_up_space";
@@ -281,7 +410,10 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
         const trigger = programTriggerSave.safeParse(body);
         if (!trigger.success) {
           const field = trigger.error.issues[0]?.path.join(".");
-          return refuse("invalid", `Check ${field || "the settings"} with describe_operation for trigger.save.`);
+          return refuse(
+            "invalid",
+            `Check ${field || "the settings"} with describe_operation for trigger.save.`,
+          );
         }
       }
       const restriction = programRestriction(action, body);
@@ -291,64 +423,145 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
       }
       return ok(parsed.data);
     }
-    if (review && who.caller.entry === "main_agent" && (verdict === "needs_button" || verdict === "needs_button_in_app")) return ok(parsed.data);
-    const mainRead = who.caller.entry === "main_agent" && READS.includes(action) && (!action.startsWith("notification.") || action === "notification.webhook_list" || action === "notification.status");
-    if (verdict === "yes" && (!needsSession || mainRead || ((who.session || (!retention && who.chatApproved)) && !who.caller.key))) return ok(parsed.data);
+    if (
+      review &&
+      who.caller.entry === "main_agent" &&
+      (verdict === "needs_button" || verdict === "needs_button_in_app")
+    )
+      return ok(parsed.data);
+    const mainRead =
+      who.caller.entry === "main_agent" &&
+      READS.includes(action) &&
+      (!action.startsWith("notification.") ||
+        action === "notification.webhook_list" ||
+        action === "notification.status");
+    if (
+      verdict === "yes" &&
+      (!needsSession ||
+        mainRead ||
+        ((who.session || (!retention && who.chatApproved)) && !who.caller.key))
+    )
+      return ok(parsed.data);
     record(who.caller, action, parsed.data, false);
     const { key } = who.caller;
-    const reason = full && action === "run.press" && typeof button === "string" && runOwnerDecision(button);
+    const reason =
+      full && action === "run.press" && typeof button === "string" && runOwnerDecision(button);
     if (reason) return refuse("not_allowed", `${reason} Open /runs/${Reflect.get(body, "id")}.`);
-    if (key && accessRules.can({ ...who.caller, key: { ...key, projects: "all", pipelines: undefined } }, action, subject) === "yes") return beyondKey();
-    return refuse("not_allowed", verdict === "no" ? "You aren't allowed to do this." : "This needs your approval first.");
+    if (
+      key &&
+      accessRules.can(
+        { ...who.caller, key: { ...key, projects: "all", pipelines: undefined } },
+        action,
+        subject,
+      ) === "yes"
+    )
+      return beyondKey();
+    return refuse(
+      "not_allowed",
+      verdict === "no" ? "You aren't allowed to do this." : "This needs your approval first.",
+    );
   }
 
-  async function call<A extends Action>(who: Visitor, action: A, input: Operations[A]["in"], request: RequestId): Promise<Result<Operations[A]["out"]>> {
+  async function call<A extends Action>(
+    who: Visitor,
+    action: A,
+    input: Operations[A]["in"],
+    request: RequestId,
+  ): Promise<Result<Operations[A]["out"]>> {
     const services = all();
     const cookie = who.session;
-    const csrf = cookie ? store.read((tx) => tx.table("sessions").get(sessionId(cookie))?.csrf) : undefined;
+    const csrf = cookie
+      ? store.read((tx) => tx.table("sessions").get(sessionId(cookie))?.csrf)
+      : undefined;
     const own = ofSession(services, ports, cookie, csrf ?? "");
-    if (who.caller?.key?.may === "use_everything" && "user" in who.caller.actor) Object.assign(own, notifications(ports, undefined, who.caller.actor.user));
-    const webhooks = action.startsWith("notification.webhook_") && (who.chatApproved || who.caller?.entry === "main_agent") ? webhookHandlers(ports, undefined, store.read(ownerOf)?.id) : undefined;
-    const module: Partial<Handlers> | undefined = webhooks ?? (own[action] ? own : moduleOf(services, action));
-    const caller: Caller = who.caller ?? { actor: { service: "app", id: "visitor" }, entry: who.listener === "public_app" ? "public_app" : "app" };
-    const result = (await module?.[action]?.(caller, input, request)) ?? refuse("unavailable", "This isn't available yet.");
-    if (caller.key?.may === "use_everything" && result.ok && result.value && typeof result.value === "object") {
+    if (who.caller?.key?.may === "use_everything" && "user" in who.caller.actor)
+      Object.assign(own, notifications(ports, undefined, who.caller.actor.user));
+    const webhooks =
+      action.startsWith("notification.webhook_") &&
+      (who.chatApproved || who.caller?.entry === "main_agent")
+        ? webhookHandlers(ports, undefined, store.read(ownerOf)?.id)
+        : undefined;
+    const module: Partial<Handlers> | undefined =
+      webhooks ?? (own[action] ? own : moduleOf(services, action));
+    const caller: Caller = who.caller ?? {
+      actor: { service: "app", id: "visitor" },
+      entry: who.listener === "public_app" ? "public_app" : "app",
+    };
+    const result =
+      (await module?.[action]?.(caller, input, request)) ??
+      refuse("unavailable", "This isn't available yet.");
+    if (
+      caller.key?.may === "use_everything" &&
+      result.ok &&
+      result.value &&
+      typeof result.value === "object"
+    ) {
       if (action === "trigger.save" && "credential" in result.value) delete result.value.credential;
-      if (action === "notification.webhook_save" && "signingSecret" in result.value) delete result.value.signingSecret;
+      if (action === "notification.webhook_save" && "signingSecret" in result.value)
+        delete result.value.signingSecret;
     }
     return result;
   }
 
   /** Runs a write once for each request id of a caller. */
-  function once<A extends Action>(who: Visitor, action: A, input: Operations[A]["in"], request: RequestId): Promise<Result<Operations[A]["out"]>> {
+  function once<A extends Action>(
+    who: Visitor,
+    action: A,
+    input: Operations[A]["in"],
+    request: RequestId,
+  ): Promise<Result<Operations[A]["out"]>> {
     type Answer = Promise<Result<Operations[A]["out"]>>;
     // A stranger can't make us store anything.
     if (!who.caller) return call(who, action, input, request);
     const { caller } = who;
-    // The chat module can read its own saved reply by request id. Keep its text out of request history.
-    const chatReplay = caller.key?.may === "use_everything" && (action === "chat.open" || action === "chat.send");
+    // The chat module can read its own saved reply by request id. Keep its text out of request
+    // history.
+    const chatReplay =
+      caller.key?.may === "use_everything" && (action === "chat.open" || action === "chat.send");
     const scopedRequest = chatReplay ? (`key/${caller.key?.id}/${request}` as RequestId) : request;
     // Keys act for their owner, but never get the answer of another caller.
-    const session = action.startsWith("notification.") && who.session ? sessionId(who.session) : undefined;
+    const session =
+      action.startsWith("notification.") && who.session ? sessionId(who.session) : undefined;
     const id = `${session ? `session/${session}` : caller.key ? `key/${caller.key.id}` : "user" in caller.actor ? caller.actor.user : `${caller.actor.service}/${caller.actor.id}`}:${request}`;
     const active = running.get(id);
     const before =
       active ??
       store.change((tx) => {
-        // A claimed chat card may still be recovering a completed request. Never turn that receipt into a new write.
-        for (const row of tx.table("requests").find()) if (row.at <= clock.now() - DAY && !(who.chatApproved && row.id === id)) tx.table("requests").remove(row.id);
+        // A claimed chat card may still be recovering a completed request. Never turn that receipt
+        // into a new write.
+        for (const row of tx.table("requests").find())
+          if (row.at <= clock.now() - DAY && !(who.chatApproved && row.id === id))
+            tx.table("requests").remove(row.id);
         const row = tx.table("requests").get(id);
         return row && { action: row.action, answer: row.answer };
       });
-    if (before && before.action !== action) return Promise.resolve(refuse("invalid", "This request id was already used."));
+    if (before && before.action !== action)
+      return Promise.resolve(refuse("invalid", "This request id was already used."));
     // Begun, but never answered: the app stopped in between.
-    if (before && before.answer === null) return Promise.resolve(refuse("changed_meanwhile", "Runvo stopped while it was doing this. Look whether it happened before you try again."));
+    if (before && before.answer === null)
+      return Promise.resolve(
+        refuse(
+          "changed_meanwhile",
+          "Runvo stopped while it was doing this. Look whether it happened before you try again.",
+        ),
+      );
     if (before)
       return (Promise.resolve(before.answer) as Answer).then((result) =>
-        chatReplay && !active && result.ok ? call(who, action, input, scopedRequest) : shownOnce(action, result) ? hiddenAnswer(action) : result,
+        chatReplay && !active && result.ok
+          ? call(who, action, input, scopedRequest)
+          : shownOnce(action, result)
+            ? hiddenAnswer(action)
+            : result,
       );
     if (caller.key?.may === "use_everything") {
-      const problem = store.read((tx) => programConfirmation(action, input, who.operation?.confirm, programTarget(tx, action, input).name));
+      const problem = store.read((tx) =>
+        programConfirmation(
+          action,
+          input,
+          who.operation?.confirm,
+          programTarget(tx, action, input).name,
+        ),
+      );
       if (problem) return Promise.resolve({ ok: false, problems: [problem] });
     }
     const begun = { id, action, answer: null, at: clock.now() };
@@ -371,7 +584,8 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
         action === "trigger.decide_text" ||
         action === "project.footer.save" ||
         action === "project.setup_save" ||
-        (caller.key?.may === "use_everything" && (action === "pipeline.save" || action === "pipeline.delete")) ||
+        (caller.key?.may === "use_everything" &&
+          (action === "pipeline.save" || action === "pipeline.delete")) ||
         action === "pipeline.propose" ||
         action === "start.now" ||
         action === "agent.save_model_list" ||
@@ -381,9 +595,14 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
         action === "agent.delete" ||
         action === "system.free_up_space" ||
         action === "system.backup_settings" ||
-        (action === "run.press" && "button" in input && (input.button === "explain_failure" || input.button === "fix_failure" || (input.button === "restart_run" && caller.key !== undefined)));
+        (action === "run.press" &&
+          "button" in input &&
+          (input.button === "explain_failure" ||
+            input.button === "fix_failure" ||
+            (input.button === "restart_run" && caller.key !== undefined)));
       const manualBackup = action === "system.backup_now" || action === "system.backup";
-      if (!manualBackup && !chatReplay && (!audited || !result.ok)) record(caller, action, input, true);
+      if (!manualBackup && !chatReplay && (!audited || !result.ok))
+        record(caller, action, input, true);
       store.change((tx) => {
         if (manualBackup)
           tx.table("audit").add({
@@ -408,11 +627,24 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
             key: caller.key.name,
           });
         const requests = tx.table("requests");
-        if (caller.key && action === "start.now" && request.startsWith("mcp/") && !result.ok && result.problems.every(({ code }) => code === "paused")) requests.remove(id);
+        if (
+          caller.key &&
+          action === "start.now" &&
+          request.startsWith("mcp/") &&
+          !result.ok &&
+          result.problems.every(({ code }) => code === "paused")
+        )
+          requests.remove(id);
         else
           requests.replace(begun, {
             ...begun,
-            answer: shownOnce(action, result) ? hiddenAnswer(action) : chatReplay && result.ok ? ok(null) : action === "notification.webhook_save" && result.ok ? ok({}) : result,
+            answer: shownOnce(action, result)
+              ? hiddenAnswer(action)
+              : chatReplay && result.ok
+                ? ok(null)
+                : action === "notification.webhook_save" && result.ok
+                  ? ok({})
+                  : result,
           });
       });
       return result;
@@ -445,24 +677,50 @@ export function makeDoor(ports: Ports, all: () => Services, notifications = noti
     },
   };
 
-  async function handle<A extends Action>(who: Visitor, action: A, input: unknown, request?: RequestId): Promise<Result<Operations[A]["out"]>> {
+  async function handle<A extends Action>(
+    who: Visitor,
+    action: A,
+    input: unknown,
+    request?: RequestId,
+  ): Promise<Result<Operations[A]["out"]>> {
     const checked = check<A>(who, action, input);
     if (!checked.ok) return checked;
-    const turnsTelegramOff = action === "notification.telegram_switch" && "on" in checked.value && checked.value.on === false;
-    const locked = WHILE_LOCKED.includes(action) || turnsTelegramOff ? undefined : all().system.locked();
-    if (locked) return refuse("locked", `The app is locked: ${locked}. Ask the owner to restore a backup into a new installation. Open /backups.`);
-    if (READS.includes(action)) return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
+    const turnsTelegramOff =
+      action === "notification.telegram_switch" &&
+      "on" in checked.value &&
+      checked.value.on === false;
+    const locked =
+      WHILE_LOCKED.includes(action) || turnsTelegramOff ? undefined : all().system.locked();
+    if (locked)
+      return refuse(
+        "locked",
+        `The app is locked: ${locked}. Ask the owner to restore a backup into a new installation. Open /backups.`,
+      );
+    if (READS.includes(action))
+      return call(who, action, checked.value, request ?? (clock.newId() as RequestId));
     if (!request) return refuse("invalid", "This request has no id.");
     // Opening a review may queue a check, but its provider text must never enter request history.
-    if (who.caller?.key?.may !== "use_everything" && (action === "chat.send" || action === "chat.open" || action === "chat.pending" || action === "chat.delete")) {
+    if (
+      who.caller?.key?.may !== "use_everything" &&
+      (action === "chat.send" ||
+        action === "chat.open" ||
+        action === "chat.pending" ||
+        action === "chat.delete")
+    ) {
       const answer = await call(who, action, checked.value, request);
       if (who.caller) record(who.caller, action, checked.value, answer.ok);
       return answer;
     }
-    if (action === "chat.secret_give" || action === "chat.secret_answer") return call(who, action, checked.value, request);
+    if (action === "chat.secret_give" || action === "chat.secret_answer")
+      return call(who, action, checked.value, request);
     if (action === "trigger.text_review") return call(who, action, checked.value, request);
-    if (who.caller?.entry === "telegram" && (action.startsWith("inbox.") || action === "start.now" || action === "run.press")) return call(who, action, checked.value, request);
-    if (action !== "person.sign_out" || !who.caller) return once(who, action, checked.value, request);
+    if (
+      who.caller?.entry === "telegram" &&
+      (action.startsWith("inbox.") || action === "start.now" || action === "run.press")
+    )
+      return call(who, action, checked.value, request);
+    if (action !== "person.sign_out" || !who.caller)
+      return once(who, action, checked.value, request);
     // Never answered from memory: each session must really end.
     record(who.caller, action, checked.value, true);
     return call(who, action, checked.value, request);

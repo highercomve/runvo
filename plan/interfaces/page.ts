@@ -2,27 +2,83 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { PACKAGES } from "./layers";
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** The file of a package that declares a name. Packages that aren't built yet have a draft beside this file. */
+
+/**
+ * The file of a package that declares a name. Packages that aren't built yet have a draft beside
+ * this file.
+ */
 function fileOf(pkg: string, name: string) {
-  const root = `${import.meta.dir}/../../packages/${pkg}/src`, files = existsSync(root) ? readdirSync(root, { recursive: true }).map(f => `${root}/${f}`).filter(f => f.endsWith(".ts") && !f.endsWith(".test.ts")) : [`${import.meta.dir}/${pkg}.ts`];
-  const text = files.map(f => readFileSync(f, "utf8")).find(t => new RegExp(`export (interface|type) ${name}\\b`).test(t));
+  const root = `${import.meta.dir}/../../packages/${pkg}/src`,
+    files = existsSync(root)
+      ? readdirSync(root, { recursive: true })
+          .map((f) => `${root}/${f}`)
+          .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+      : [`${import.meta.dir}/${pkg}.ts`];
+  const text = files
+    .map((f) => readFileSync(f, "utf8"))
+    .find((t) => new RegExp(`export (interface|type) ${name}\\b`).test(t));
   if (!text) throw new Error(`${pkg} has no interface ${name}`);
   return text;
 }
+
 /** The declaration of one name, with the comment above it. */
 function source(pkg: string, name: string) {
-  const text = fileOf(pkg, name), at = text.search(new RegExp(`export (interface|type) ${name}\\b`));
-  const length = text.slice(at).search(/\n(?=export |type |const |\/\*\*|\/\/|\n)/), end = length < 0 ? text.length : at + length;
-  const above = text.lastIndexOf("/**", at), note = above >= 0 && /^\/\*\*(?:(?!\*\/)[^])*\*\/\n$/.test(text.slice(above, at)) ? text.slice(above, at) : "";
+  const text = fileOf(pkg, name),
+    at = text.search(new RegExp(`export (interface|type) ${name}\\b`));
+  const length = text.slice(at).search(/\n(?=export |type |const |\/\*\*|\/\/|\n)/),
+    end = length < 0 ? text.length : at + length;
+  const above = text.lastIndexOf("/**", at),
+    note =
+      above >= 0 && /^\/\*\*(?:(?!\*\/)[^])*\*\/\n$/.test(text.slice(above, at))
+        ? text.slice(above, at)
+        : "";
   return esc(note + text.slice(at, end).trimEnd());
 }
-const module = (pkg: string) => ([m, when, does]: [string, string, string]) => `<details><summary>${m} <span>${when}</span><small>${does}</small></summary><pre>${source(pkg, m)}</pre></details>`;
-const card = (n: string) => { const p = PACKAGES[n]!; return `<section id="${n.replace("/", "-")}"><h3><code>${n}</code> ${p.layer}</h3><p>${p.about}</p>
-<p class="meta"><b>Runs in:</b> ${p.runs}. <b>May use:</b> ${p.may.map(m => `<code>${m}</code>`).join(" ") || "nothing"}.${p.implements ? ` <b>Provides:</b> ${p.implements}.` : ""}</p>${p.modules.map(module(n)).join("")}</section>`; };
-const group = (title: string, about: string, names: string[]) => `<h2>${title}</h2><p>${about}</p>${names.map(card).join("")}`;
-const shown = ["core", "api", "client", "screens", "apps/web", "apps/cli", "apps/desktop", "apps/mobile", "ports", "services", "db", "backend", "connectors", "agents", "apps/server", "protocol", "runner", "installation", "apps/runner", "apps/setup", "apps/shim", "apps/proxy"];
-for (const n of Object.keys(PACKAGES)) if (!shown.includes(n)) throw new Error(`${n} is missing on the page`);
-writeFileSync(`${import.meta.dir}/../layers.html`, `<!doctype html>
+
+const module =
+  (pkg: string) =>
+  ([m, when, does]: [string, string, string]) =>
+    `<details><summary>${m} <span>${when}</span><small>${does}</small></summary><pre>${source(pkg, m)}</pre></details>`;
+
+const card = (n: string) => {
+  const p = PACKAGES[n]!;
+  return `<section id="${n.replace("/", "-")}"><h3><code>${n}</code> ${p.layer}</h3><p>${p.about}</p>
+<p class="meta"><b>Runs in:</b> ${p.runs}. <b>May use:</b> ${p.may.map((m) => `<code>${m}</code>`).join(" ") || "nothing"}.${p.implements ? ` <b>Provides:</b> ${p.implements}.` : ""}</p>${p.modules.map(module(n)).join("")}</section>`;
+};
+
+const group = (title: string, about: string, names: string[]) =>
+  `<h2>${title}</h2><p>${about}</p>${names.map(card).join("")}`;
+
+const shown = [
+  "core",
+  "api",
+  "client",
+  "screens",
+  "apps/web",
+  "apps/cli",
+  "apps/desktop",
+  "apps/mobile",
+  "ports",
+  "services",
+  "db",
+  "backend",
+  "connectors",
+  "agents",
+  "apps/server",
+  "protocol",
+  "runner",
+  "installation",
+  "apps/runner",
+  "apps/setup",
+  "apps/shim",
+  "apps/proxy",
+];
+
+for (const n of Object.keys(PACKAGES))
+  if (!shown.includes(n)) throw new Error(`${n} is missing on the page`);
+writeFileSync(
+  `${import.meta.dir}/../layers.html`,
+  `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Layers and modules · Runvo plan</title><link rel="stylesheet" href="plan.css">
 <style>section{margin:22px 0 30px}section h3{font-size:17px}.meta{font-size:14.5px;color:var(--mute)}details{margin-bottom:6px}summary small{display:block;font-weight:400;color:var(--mute);font-size:14px}details pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;border:0;padding:0 0 12px;margin:0}</style></head>
@@ -62,4 +118,5 @@ diagram("#srv",{rows:[{label:"What it does",nodes:[n("services","core","services
  {label:"Connections to the outside",nodes:[n("db","run","db","SQLite"),n("backend","run","backend","runner"),n("connectors","run","connec&shy;tors","GitHub, chat"),n("agents","run","agents","each CLI")]}],
  edges:[["services","ports"],["db","ports"],["backend","ports"],["connectors","ports"],["agents","ports"]]});
 </script></body></html>
-`);
+`,
+);

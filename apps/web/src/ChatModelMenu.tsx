@@ -1,6 +1,14 @@
 import type { ChatModel, Message } from "@runvo/api";
 import { usageForModel } from "@runvo/core";
-import { agentName, type ChatBoxScreen, chatNotes, chatPreferenceKey, type MenuAgent, modelText, showHiddenChars } from "@runvo/screens";
+import {
+  agentName,
+  type ChatBoxScreen,
+  chatNotes,
+  chatPreferenceKey,
+  type MenuAgent,
+  modelText,
+  showHiddenChars,
+} from "@runvo/screens";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { ProblemsList } from "./components";
 
@@ -12,23 +20,45 @@ export function AgentMark({ agent }: { agent: string }) {
   return <span aria-hidden="true" className="chat-agent-mark" data-agent={agent} />;
 }
 
-export const ChatNotes = ({ before, message }: { before?: ChatModel; message: Pick<Message, "model" | "fresh"> }) =>
+export const ChatNotes = ({
+  before,
+  message,
+}: {
+  before?: ChatModel;
+  message: Pick<Message, "model" | "fresh">;
+}) =>
   chatNotes(before, message).map((note) => (
     <p key={note} className="chat-note">
       {note}
     </p>
   ));
 
-export function ChatConnections({ agents, screen, connect }: { agents: MenuAgent[]; screen: ChatBoxScreen; connect: Connect }) {
+export function ChatConnections({
+  agents,
+  screen,
+  connect,
+}: {
+  agents: MenuAgent[];
+  screen: ChatBoxScreen;
+  connect: Connect;
+}) {
   return (
     <section className="chat-connections" aria-label="Chat connections">
       {agents.map((agent) => (
         <div className="chat-connection" key={agent.agent}>
           <AgentMark agent={agent.agent} />
           <strong>{agentName(agent.agent)}</strong>
-          {agent.state === "ready" || agent.state === "quota" ? <span>Connected{agent.account ? ` · ${showHiddenChars(agent.account)}` : ""}</span> : null}
+          {agent.state === "ready" || agent.state === "quota" ? (
+            <span>Connected{agent.account ? ` · ${showHiddenChars(agent.account)}` : ""}</span>
+          ) : null}
           {agent.state === "signed_out" ? (
-            <button className="chat-choice" type="button" data-arrow aria-label={`Connect ${agentName(agent.agent)}`} onClick={() => connect(agent.agent)}>
+            <button
+              className="chat-choice"
+              type="button"
+              data-arrow
+              aria-label={`Connect ${agentName(agent.agent)}`}
+              onClick={() => connect(agent.agent)}
+            >
               Connect
             </button>
           ) : null}
@@ -36,10 +66,18 @@ export function ChatConnections({ agents, screen, connect }: { agents: MenuAgent
           {agent.state === "checking" ? <span role="status">Checking sign-in…</span> : null}
           {agent.state === "other_account" ? (
             <>
-              <button className="chat-choice" type="button" onClick={() => void screen.accept(agent, true)}>
+              <button
+                className="chat-choice"
+                type="button"
+                onClick={() => void screen.accept(agent, true)}
+              >
                 Use {showHiddenChars(agent.newAccount ?? "this account")}
               </button>
-              <button className="chat-choice" type="button" onClick={() => void screen.accept(agent, false)}>
+              <button
+                className="chat-choice"
+                type="button"
+                onClick={() => void screen.accept(agent, false)}
+              >
                 Cancel
               </button>
             </>
@@ -51,7 +89,9 @@ export function ChatConnections({ agents, screen, connect }: { agents: MenuAgent
 }
 
 export function quotaText(until?: number) {
-  return until === undefined ? "The provider reached its usage limit." : `Usage resets ${new Date(until).toLocaleString()}.`;
+  return until === undefined
+    ? "The provider reached its usage limit."
+    : `Usage resets ${new Date(until).toLocaleString()}.`;
 }
 
 function Picker({
@@ -83,15 +123,25 @@ function Picker({
           .map((entry) => ({ ...entry, agent, model: entry.id }))
           .filter((row) =>
             query.trim()
-              ? words.every((word) => `${agentName(agent)} ${row.name} ${row.id}`.toLowerCase().includes(word))
-              : source === agent || (source === "favorites" && preferences[chatPreferenceKey(row)]?.favorite),
+              ? words.every((word) =>
+                  `${agentName(agent)} ${row.name} ${row.id}`.toLowerCase().includes(word),
+                )
+              : source === agent ||
+                (source === "favorites" && preferences[chatPreferenceKey(row)]?.favorite),
           )
       : [],
   );
   const current = agents.find(({ agent }) => agent === source);
   const choose = (row: (typeof rows)[number]) => {
-    const effort = row.agent === model?.agent && row.model === model.model ? model.effort : preferences[chatPreferenceKey(row)]?.effort;
-    void screen.choose({ agent: row.agent, model: row.model, effort: row.efforts?.find((level) => level === effort) });
+    const effort =
+      row.agent === model?.agent && row.model === model.model
+        ? model.effort
+        : preferences[chatPreferenceKey(row)]?.effort;
+    void screen.choose({
+      agent: row.agent,
+      model: row.model,
+      effort: row.efforts?.find((level) => level === effort),
+    });
   };
   useEffect(() => search.current?.focus(), []);
 
@@ -110,13 +160,21 @@ function Picker({
       }
       return;
     }
-    const group = event.target instanceof HTMLElement ? event.target.closest("[data-picker-column]") : null;
+    const group =
+      event.target instanceof HTMLElement ? event.target.closest("[data-picker-column]") : null;
     if (!group || !panel.current) return;
     const controls = "button:not(:disabled), input";
-    const columns = [...panel.current.querySelectorAll("[data-picker-column]")].filter((column) => column.querySelector(controls));
+    const columns = [...panel.current.querySelectorAll("[data-picker-column]")].filter((column) =>
+      column.querySelector(controls),
+    );
     const isQuery = event.target === search.current;
-    const sidewaysRail = group.getAttribute("data-picker-column") === "providers" && window.matchMedia("(max-width: 639px)").matches;
-    const vertical = event.key === "ArrowDown" || event.key === "ArrowUp" || (sidewaysRail && (event.key === "ArrowLeft" || event.key === "ArrowRight"));
+    const sidewaysRail =
+      group.getAttribute("data-picker-column") === "providers" &&
+      window.matchMedia("(max-width: 639px)").matches;
+    const vertical =
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      (sidewaysRail && (event.key === "ArrowLeft" || event.key === "ArrowRight"));
     const lateral = !isQuery && (event.key === "ArrowLeft" || event.key === "ArrowRight");
     if (isQuery && event.key === "Enter") {
       event.preventDefault();
@@ -125,12 +183,22 @@ function Picker({
     }
     if (vertical || lateral || event.key === "Tab") {
       const next = columns.indexOf(group) + (event.shiftKey || event.key === "ArrowLeft" ? -1 : 1);
-      const within = vertical ? group : columns[event.key === "Tab" ? (next + columns.length) % columns.length : next];
-      const targets = [...(within?.querySelectorAll<HTMLElement>(vertical ? "[data-arrow]" : controls) ?? [])];
+      const within = vertical
+        ? group
+        : columns[event.key === "Tab" ? (next + columns.length) % columns.length : next];
+      const targets = [
+        ...(within?.querySelectorAll<HTMLElement>(vertical ? "[data-arrow]" : controls) ?? []),
+      ];
       if (!targets.length) return;
       const from = targets.findIndex((target) => target === document.activeElement);
       const back = event.key === "ArrowUp" || event.key === "ArrowLeft";
-      const position = !vertical ? 0 : from < 0 ? (back ? targets.length - 1 : 0) : (from + (back ? -1 : 1) + targets.length) % targets.length;
+      const position = !vertical
+        ? 0
+        : from < 0
+          ? back
+            ? targets.length - 1
+            : 0
+          : (from + (back ? -1 : 1) + targets.length) % targets.length;
       event.preventDefault();
       targets[position]?.focus();
     }
@@ -187,28 +255,55 @@ function Picker({
       </section>
       <div className="chat-picker-models" data-picker-column>
         <div className="chat-picker-search">
-          <input ref={search} className="input" placeholder="Search models" aria-label="Search models" value={query} onChange={(event) => setQuery(event.target.value)} />
-          <button type="button" className="chat-choice" aria-label="Close model menu" onClick={close}>
+          <input
+            ref={search}
+            className="input"
+            placeholder="Search models"
+            aria-label="Search models"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <button
+            type="button"
+            className="chat-choice"
+            aria-label="Close model menu"
+            onClick={close}
+          >
             ×
           </button>
         </div>
         {menu.agents.is === "failed" ? <ProblemsList problems={menu.agents.problems} /> : null}
-        {!query.trim() && (source === "connect" || (current && current.state !== "ready" && current.state !== "quota")) ? (
-          <ChatConnections agents={source === "connect" ? agents : current ? [current] : []} screen={screen} connect={connect} />
+        {!query.trim() &&
+        (source === "connect" ||
+          (current && current.state !== "ready" && current.state !== "quota")) ? (
+          <ChatConnections
+            agents={source === "connect" ? agents : current ? [current] : []}
+            screen={screen}
+            connect={connect}
+          />
         ) : null}
         {current?.state === "ready" && current.models.is === "loading" ? (
           <p className="chat-picker-message" role="status">
             Asking the CLI for models…
           </p>
         ) : null}
-        {current?.models.is === "failed" ? <ProblemsList problems={current.models.problems} /> : null}
+        {current?.models.is === "failed" ? (
+          <ProblemsList problems={current.models.problems} />
+        ) : null}
         {rows.map((row, index) => {
           const key = chatPreferenceKey(row);
           const favorite = preferences[key]?.favorite === true;
           const selected = row.agent === model?.agent && row.id === model.model;
           return (
             <div className="chat-picker-model" key={key}>
-              <button className="chat-choice" type="button" data-arrow aria-label={showHiddenChars(row.name)} aria-pressed={selected} onClick={() => choose(row)}>
+              <button
+                className="chat-choice"
+                type="button"
+                data-arrow
+                aria-label={showHiddenChars(row.name)}
+                aria-pressed={selected}
+                onClick={() => choose(row)}
+              >
                 <AgentMark agent={row.agent} />
                 <span>{showHiddenChars(row.name)}</span>
                 {index < 9 ? <kbd>Ctrl+{index + 1}</kbd> : null}
@@ -227,13 +322,24 @@ function Picker({
             </div>
           );
         })}
-        {rows.length === 0 && (query.trim() || source === "favorites") ? <p className="chat-picker-message">{query.trim() ? "No matching models" : "Star a model to find it here."}</p> : null}
+        {rows.length === 0 && (query.trim() || source === "favorites") ? (
+          <p className="chat-picker-message">
+            {query.trim() ? "No matching models" : "Star a model to find it here."}
+          </p>
+        ) : null}
       </div>
       <div className="chat-picker-effort" data-picker-column>
         <h2>Reasoning</h2>
         {model && menu.efforts.length ? (
           [undefined, ...menu.efforts].map((effort) => (
-            <button className="chat-choice" type="button" data-arrow key={effort ?? ""} aria-pressed={model.effort === effort} onClick={() => void screen.choose({ ...model, effort })}>
+            <button
+              className="chat-choice"
+              type="button"
+              data-arrow
+              key={effort ?? ""}
+              aria-pressed={model.effort === effort}
+              onClick={() => void screen.choose({ ...model, effort })}
+            >
               {effort ? showHiddenChars(effort) : "CLI default"}
               {model.effort === effort ? <span className="chat-check" aria-hidden="true" /> : null}
             </button>
@@ -247,18 +353,39 @@ function Picker({
   );
 }
 
-export function ChatModelMenu({ screen, menu, model, connections, preferences, connect }: Pick<State, "menu" | "model" | "connections" | "preferences"> & { screen: ChatBoxScreen; connect: Connect }) {
+export function ChatModelMenu({
+  screen,
+  menu,
+  model,
+  connections,
+  preferences,
+  connect,
+}: Pick<State, "menu" | "model" | "connections" | "preferences"> & {
+  screen: ChatBoxScreen;
+  connect: Connect;
+}) {
   const around = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const open = menu !== undefined;
-  const windows = model && connections.is === "ready" ? connections.value.find(({ agent }) => agent === model.agent)?.windows : undefined;
-  const usage = model ? usageForModel(windows ?? [], model.model, Date.now()).filter(({ used }) => used !== undefined) : [];
-  const details = usage.map(({ name, used, resetsAt }) => `${showHiddenChars(name)}: ${used}% used.${resetsAt ? ` Resets ${new Date(resetsAt).toLocaleString()}.` : ""}`).join(" ");
+  const windows =
+    model && connections.is === "ready"
+      ? connections.value.find(({ agent }) => agent === model.agent)?.windows
+      : undefined;
+  const usage = model
+    ? usageForModel(windows ?? [], model.model, Date.now()).filter(({ used }) => used !== undefined)
+    : [];
+  const details = usage
+    .map(
+      ({ name, used, resetsAt }) =>
+        `${showHiddenChars(name)}: ${used}% used.${resetsAt ? ` Resets ${new Date(resetsAt).toLocaleString()}.` : ""}`,
+    )
+    .join(" ");
   const fullest = usage.toSorted((a, b) => (b.used ?? 0) - (a.used ?? 0))[0];
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !around.current?.contains(event.target)) screen.openMenu(false);
+      if (event.target instanceof Node && !around.current?.contains(event.target))
+        screen.openMenu(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);

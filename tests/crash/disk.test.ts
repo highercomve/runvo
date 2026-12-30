@@ -25,14 +25,31 @@ class DiskLab extends WebLab {
       await runSetup({
         id: this.installation,
         stateDir: this.env.RUNVO_STATE_DIR,
-        volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR, keys: this.env.RUNVO_KEYS_DIR },
+        volumes: {
+          app: this.env.RUNVO_APP_DIR,
+          runner: this.env.RUNVO_RUNNER_DIR,
+          files: this.env.RUNVO_FILES_DIR,
+          run: this.env.RUNVO_RUN_DIR,
+          keys: this.env.RUNVO_KEYS_DIR,
+        },
         createStore: (file, id) => createStore(file, id, 32 * 1024 * 1024),
         createJournal: (file, id) => createJournal(file, id, 16),
       }),
     );
     await this.openDocker();
     await docker("volume", "rm", this.installation);
-    await docker("volume", "create", ...this.labels, "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", "o=size=600m,nr_inodes=20000", this.installation);
+    await docker(
+      "volume",
+      "create",
+      ...this.labels,
+      "--opt",
+      "type=tmpfs",
+      "--opt",
+      "device=tmpfs",
+      "--opt",
+      "o=size=600m,nr_inodes=20000",
+      this.installation,
+    );
     await docker(
       "run",
       "-d",
@@ -56,7 +73,14 @@ class DiskLab extends WebLab {
     await docker("cp", `${this.env.RUNVO_FILES_DIR}/.`, `${this.holder}:/disk/`);
     await docker("cp", `${this.env.RUNVO_APP_DIR}/.`, `${this.holder}:/disk/app/`);
     await docker("cp", `${this.env.RUNVO_RUNNER_DIR}/.`, `${this.holder}:/disk/runner/`);
-    await docker("exec", this.holder, "chown", "-R", `${process.getuid?.()}:${process.getgid?.()}`, "/disk/app");
+    await docker(
+      "exec",
+      this.holder,
+      "chown",
+      "-R",
+      `${process.getuid?.()}:${process.getgid?.()}`,
+      "/disk/app",
+    );
     await this.createProxy();
     await this.startRunner();
     await this.ask("set_allowed_images", [this.image], 1);
@@ -101,14 +125,29 @@ class DiskLab extends WebLab {
     await until(
       "runner socket file",
       async () =>
-        docker("exec", this.runnerContainer, "chown", `${process.getuid?.()}:${process.getgid?.()}`, this.socket).then(
+        docker(
+          "exec",
+          this.runnerContainer,
+          "chown",
+          `${process.getuid?.()}:${process.getgid?.()}`,
+          this.socket,
+        ).then(
           () => true,
           () => undefined,
         ),
       10_000,
     );
-    await until("containerized runner socket", async () => this.ask("list").catch(() => undefined), 10_000).catch(async (error: Error) => {
-      const state = await docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", this.runnerContainer);
+    await until(
+      "containerized runner socket",
+      async () => this.ask("list").catch(() => undefined),
+      10_000,
+    ).catch(async (error: Error) => {
+      const state = await docker(
+        "inspect",
+        "-f",
+        "{{.State.Status}} {{.State.ExitCode}}",
+        this.runnerContainer,
+      );
       throw new Error(`${error.message} Runner container: ${state}.`);
     });
   }
@@ -120,31 +159,70 @@ class DiskLab extends WebLab {
       () => false,
     );
     if (!fixed) {
-      await docker("run", "--rm", "--pull=never", "--network", "none", "--user", "0:0", ...this.labels, "--mount", `type=bind,src=${this.root},dst=/fix`, HELPER, "chown", "-R", owner, "/fix");
+      await docker(
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network",
+        "none",
+        "--user",
+        "0:0",
+        ...this.labels,
+        "--mount",
+        `type=bind,src=${this.root},dst=/fix`,
+        HELPER,
+        "chown",
+        "-R",
+        owner,
+        "/fix",
+      );
     }
     await docker("rm", "-f", this.runnerContainer).catch(() => {});
   }
 
   async free() {
-    return Number(await docker("exec", this.holder, "sh", "-c", "df -Pk /disk | tail -1 | awk '{print $4}'"));
+    return Number(
+      await docker("exec", this.holder, "sh", "-c", "df -Pk /disk | tail -1 | awk '{print $4}'"),
+    );
   }
 
   async freeInodes() {
-    return Number(await docker("exec", this.holder, "sh", "-c", "df -Pi /disk | tail -1 | awk '{print $4}'"));
+    return Number(
+      await docker("exec", this.holder, "sh", "-c", "df -Pi /disk | tail -1 | awk '{print $4}'"),
+    );
   }
 
   async startAppProbe() {
     await docker("exec", this.holder, "mkfifo", "/disk/c2-request", "/disk/c2-reply");
-    await docker("exec", "-d", this.holder, "bun", "/app/tests/crash/app-probe.ts", "/disk/app/app.db", "/disk/c2-request", "/disk/c2-reply");
+    await docker(
+      "exec",
+      "-d",
+      this.holder,
+      "bun",
+      "/app/tests/crash/app-probe.ts",
+      "/disk/app/app.db",
+      "/disk/c2-request",
+      "/disk/c2-reply",
+    );
     expect(await this.appCommit()).toBe("ok");
   }
 
   appCommit() {
-    return docker("exec", this.holder, "sh", "-c", "timeout 8 sh -c 'printf commit > /disk/c2-request; cat /disk/c2-reply'");
+    return docker(
+      "exec",
+      this.holder,
+      "sh",
+      "-c",
+      "timeout 8 sh -c 'printf commit > /disk/c2-request; cat /disk/c2-reply'",
+    );
   }
 
   async startServer() {
-    const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+    const reservation = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null),
+    });
     const port = reservation.port;
     await reservation.stop(true);
     await docker(
@@ -187,10 +265,22 @@ class DiskLab extends WebLab {
     this.address = `http://127.0.0.1:${port}`;
     await until(
       "containerized server",
-      async () => ((await fetch(`${this.address}/api/system.status`, { signal: AbortSignal.timeout(500) }).catch(() => undefined))?.ok ? true : undefined),
+      async () =>
+        (
+          await fetch(`${this.address}/api/system.status`, {
+            signal: AbortSignal.timeout(500),
+          }).catch(() => undefined)
+        )?.ok
+          ? true
+          : undefined,
       15_000,
     ).catch(async (error: Error) => {
-      const state = await docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", this.serverContainer);
+      const state = await docker(
+        "inspect",
+        "-f",
+        "{{.State.Status}} {{.State.ExitCode}}",
+        this.serverContainer,
+      );
       throw new Error(`${error.message} Server container: ${state}.`);
     });
     value(await this.client.session.signIn({ password: "C1 disposable owner password" }));
@@ -218,7 +308,10 @@ test("row 33 · full disk stop survives runner death before and after the signal
   for (const point of ["runner.before_signal", "runner.signal_sent"] as const) {
     await withDisk(async (lab) => {
       expect(await lab.free()).toBeGreaterThan(200_000);
-      const spec = lab.spec("while :; do dd if=/dev/zero of=/workspace/fill bs=1M count=1 oflag=append conv=notrunc 2>/dev/null || :; sleep 0.02; done", 180);
+      const spec = lab.spec(
+        "while :; do dd if=/dev/zero of=/workspace/fill bs=1M count=1 oflag=append conv=notrunc 2>/dev/null || :; sleep 0.02; done",
+        180,
+      );
       spec.limits.diskMb = 550;
       spec.limits.memoryMb = 512;
       lab.arm("runner", point);
@@ -228,14 +321,22 @@ test("row 33 · full disk stop survives runner death before and after the signal
       const exit = await until(
         "runner killed by point",
         async () => {
-          const state = await docker("inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", lab.runnerContainer);
+          const state = await docker(
+            "inspect",
+            "-f",
+            "{{.State.Status}} {{.State.ExitCode}}",
+            lab.runnerContainer,
+          );
           return state.startsWith("exited ") ? state : undefined;
         },
         10_000,
       );
       expect(exit).toBe("exited 137");
       await lab.startRunner();
-      expect(await lab.over(spec)).toMatchObject({ state: "over", ending: { known: true, success: false, reason: "disk" } });
+      expect(await lab.over(spec)).toMatchObject({
+        state: "over",
+        ending: { known: true, success: false, reason: "disk" },
+      });
       expect(await lab.free()).toBeLessThan(20_000);
     });
   }
@@ -255,7 +356,10 @@ for (const kind of ["blocks", "inodes"] as const) {
         spec.limits.diskMb = 550;
         spec.limits.memoryMb = 512;
         expect(await lab.ask("launch", spec)).toMatchObject({ admitted: true });
-        expect(await lab.over(spec)).toMatchObject({ state: "over", ending: { known: true, success: false, reason: "disk" } });
+        expect(await lab.over(spec)).toMatchObject({
+          state: "over",
+          ending: { known: true, success: false, reason: "disk" },
+        });
         if (kind === "blocks") expect(await lab.free()).toBeLessThan(20_000);
         else expect(await lab.freeInodes()).toBeLessThan(600);
         expect(await lab.appCommit()).toBe("ok");
@@ -271,16 +375,29 @@ test(
   () =>
     withDisk(async (lab) => {
       await lab.startServer();
-      const script = "echo first; while :; do dd if=/dev/zero of=/tmp/fill bs=1M count=1 oflag=append conv=notrunc 2>/dev/null || :; echo tick; sleep 0.02; done";
-      const pipeline = await lab.pipeline(`  - id: fill\n    type: script\n    image: ${HELPER}\n    network: []\n    resources: { memory: 512m }\n    run: ${JSON.stringify(script)}\n`);
+      const script =
+        "echo first; while :; do dd if=/dev/zero of=/tmp/fill bs=1M count=1 oflag=append conv=notrunc 2>/dev/null || :; echo tick; sleep 0.02; done";
+      const pipeline = await lab.pipeline(
+        `  - id: fill\n    type: script\n    image: ${HELPER}\n    network: []\n    resources: { memory: 512m }\n    run: ${JSON.stringify(script)}\n`,
+      );
       value(await lab.client.call("start.now", { pipeline, inputs: {} }));
-      const run = await until("disk run", async () => (await lab.call("run.list", { pipeline })).items[0]?.id);
+      const run = await until(
+        "disk run",
+        async () => (await lab.call("run.list", { pipeline })).items[0]?.id,
+      );
       const done = await lab.step(run, "fill", "failed");
       expect(done.reason).toContain("disk");
       const execution = done.executions[0];
       if (!execution) throw new Error("No execution for the fill step.");
       await until("private files removed", async () =>
-        docker("exec", lab.holder, "test", "!", "-e", `/disk/attempts/${execution}/private/0/fill`).then(
+        docker(
+          "exec",
+          lab.holder,
+          "test",
+          "!",
+          "-e",
+          `/disk/attempts/${execution}/private/0/fill`,
+        ).then(
           () => true,
           () => undefined,
         ),

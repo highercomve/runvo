@@ -4,7 +4,16 @@ import { isGone, labelsOf, openDocker, Refused, withContainer } from "./docker";
 import { createToolImageCheck } from "./tool-image";
 
 const NAME = /^[a-z0-9][\w.\-/:@]*$/;
-type Inspected = { RepoDigests: string[] | null; Config: { Labels?: Record<string, string>; User?: string; Env?: string[]; Volumes?: Record<string, object> | null } | null };
+
+type Inspected = {
+  RepoDigests: string[] | null;
+  Config: {
+    Labels?: Record<string, string>;
+    User?: string;
+    Env?: string[];
+    Volumes?: Record<string, object> | null;
+  } | null;
+};
 
 export function makeImages(settings: RunnerSettings): Images {
   const docker = openDocker(settings.dockerSocket);
@@ -15,22 +24,39 @@ export function makeImages(settings: RunnerSettings): Images {
   };
   async function hasShell(image: string): Promise<boolean> {
     // The container is never started: nothing of a new image runs just to look at it.
-    const body = { Image: image, Cmd: ["/bin/sh"], Labels: labelsOf(settings), HostConfig: { NetworkMode: "none" } };
+    const body = {
+      Image: image,
+      Cmd: ["/bin/sh"],
+      Labels: labelsOf(settings),
+      HostConfig: { NetworkMode: "none" },
+    };
     return withContainer(docker, body, (id) =>
-      docker.open("HEAD", `/containers/${id}/archive?path=/bin/sh`, undefined, AbortSignal.timeout(10_000)).then(
-        () => true,
-        (error) => {
-          if (isGone(error)) return false;
-          throw error;
-        },
-      ),
+      docker
+        .open(
+          "HEAD",
+          `/containers/${id}/archive?path=/bin/sh`,
+          undefined,
+          AbortSignal.timeout(10_000),
+        )
+        .then(
+          () => true,
+          (error) => {
+            if (isGone(error)) return false;
+            throw error;
+          },
+        ),
     );
   }
   async function pull(name: string) {
     if (!NAME.test(name)) throw new Refused(400, "This isn't the name of an image.");
     // Without a tag Docker would fetch all of them.
     const exact = /[:@][^/]*$/.test(name) ? name : `${name}:latest`;
-    const answer = await docker.open("POST", `/images/create?fromImage=${encodeURIComponent(exact)}`, undefined, AbortSignal.timeout(30 * 60_000));
+    const answer = await docker.open(
+      "POST",
+      `/images/create?fromImage=${encodeURIComponent(exact)}`,
+      undefined,
+      AbortSignal.timeout(30 * 60_000),
+    );
     // Docker says 200 first and reports problems in the lines that follow.
     for (const line of (await answer.text()).split("\n")) {
       const news: { error?: string } = line.trim() ? JSON.parse(line) : {};
@@ -47,11 +73,13 @@ export function makeImages(settings: RunnerSettings): Images {
   return {
     supportsImageMounts,
     async fetchTool(name) {
-      if (!(await supportsImageMounts())) throw new Refused(400, "Enable Docker’s containerd image store to mount tool images.");
+      if (!(await supportsImageMounts()))
+        throw new Refused(400, "Enable Docker’s containerd image store to mount tool images.");
       const digest = await pull(name);
       return { digest };
     },
-    createToolCheck: (execution, digest, commands) => createToolImageCheck(docker, settings, execution, digest, commands),
+    createToolCheck: (execution, digest, commands) =>
+      createToolImageCheck(docker, settings, execution, digest, commands),
     async look(digest) {
       const { Config } = await inspect(digest);
       return {
@@ -63,7 +91,8 @@ export function makeImages(settings: RunnerSettings): Images {
     },
     async fetch(name) {
       const digest = await pull(name);
-      if (!(await hasShell(digest))) throw new Refused(500, "This image has no /bin/sh, so it can't run a script.");
+      if (!(await hasShell(digest)))
+        throw new Refused(500, "This image has no /bin/sh, so it can't run a script.");
       return { digest };
     },
     allow: (digests) => {

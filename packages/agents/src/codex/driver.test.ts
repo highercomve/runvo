@@ -21,8 +21,17 @@ async function talk(more: Partial<StartOptions> = {}, existing?: string) {
     tools: { name: "runvo", command: ["cat"] },
     permissions: "ask",
     spawn(command, { env, cwd }) {
-      const argv = command[0] === "codex" ? [process.execPath, join(import.meta.dir, "fake-codex.ts"), ...command.slice(1)] : command;
-      const child = Bun.spawn(argv, { env: { ...env, PATH: process.env.PATH, CODEX_HOME: home }, cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      const argv =
+        command[0] === "codex"
+          ? [process.execPath, join(import.meta.dir, "fake-codex.ts"), ...command.slice(1)]
+          : command;
+      const child = Bun.spawn(argv, {
+        env: { ...env, PATH: process.env.PATH, CODEX_HOME: home },
+        cwd,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       clean.push(() => child.kill("SIGKILL"));
       return {
         write(text) {
@@ -63,8 +72,18 @@ test("uses an untrusted workspace and tells which model actually ran", async () 
   expect(ready.model).toBe("actual");
   expect(await turn("hello")).toMatchObject({ how: "normal", text: "hello" });
   const settings = await Bun.file(join(home, "settings.json")).json();
-  expect(settings.args).toEqual(expect.arrayContaining(["features.plugins=false", "features.apps=false", "features.default_mode_request_user_input=false"]));
-  expect(settings.params).toMatchObject({ model: "wanted", approvalPolicy: "untrusted", config: { model_reasoning_effort: "high" } });
+  expect(settings.args).toEqual(
+    expect.arrayContaining([
+      "features.plugins=false",
+      "features.apps=false",
+      "features.default_mode_request_user_input=false",
+    ]),
+  );
+  expect(settings.params).toMatchObject({
+    model: "wanted",
+    approvalPolicy: "untrusted",
+    config: { model_reasoning_effort: "high" },
+  });
   expect(settings.args.join(" ")).toContain('trust_level="untrusted"');
   await session.close();
   const defaults = await talk();
@@ -107,7 +126,9 @@ test("keeps the end of an active turn when a second message joins, and detects a
   const file = join(home, "sessions", `rollout-${ready.session}.jsonl`);
   truncateSync(file, readFileSync(file).length - 5);
   expect(await session.saved("next")).toBe(false);
-  await expect(talk({ session: ready.session }, home)).rejects.toThrow("saved conversation is missing");
+  await expect(talk({ session: ready.session }, home)).rejects.toThrow(
+    "saved conversation is missing",
+  );
 });
 
 test("reports quota, sign-in, overload and network failures, and an interrupted turn", async () => {
@@ -118,8 +139,14 @@ test("reports quota, sign-in, overload and network failures, and an interrupted 
   expect(noReset.how).toBe("quota");
   expect(noReset.until).toBeUndefined();
   expect(await turn("sign-in")).toMatchObject({ how: "sign_in" });
-  expect(await turn("busy")).toMatchObject({ how: "error", reason: "Codex is busy. Try again later." });
-  expect(await turn("network")).toMatchObject({ how: "error", reason: "Codex couldn't reach its provider." });
+  expect(await turn("busy")).toMatchObject({
+    how: "error",
+    reason: "Codex is busy. Try again later.",
+  });
+  expect(await turn("network")).toMatchObject({
+    how: "error",
+    reason: "Codex couldn't reach its provider.",
+  });
   await session.send("hold", "cancel");
   await session.interrupt();
   expect(await until("turn_ended")).toMatchObject({ how: "error", reason: "It was interrupted." });
@@ -146,19 +173,25 @@ test("checks all handed messages, ended turns and the last tool result before re
   const last = lines.at(-1) ?? "";
   const one = { message: "one", ended: true };
   const two = { message: "allow", ended: true };
-  const resume = (turns = [one, two]) => talk({ session, sessionCheck: { turns, call } }, first.home);
+  const resume = (turns = [one, two]) =>
+    talk({ session, sessionCheck: { turns, call } }, first.home);
   await (await resume()).session.close();
 
   writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
   await expect(resume()).rejects.toThrow("saved conversation is missing");
   await (await resume([one, { ...two, ended: false }])).session.close();
   writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n${last.slice(0, -5)}`);
-  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow(
+    "saved conversation is missing",
+  );
 
   const prompt = lines.findIndex((line) => line.includes('"type":"UserMessage"'));
   writeFileSync(file, `${lines.filter((_, index) => index !== prompt).join("\n")}\n`);
   await expect(resume()).rejects.toThrow("saved conversation is missing");
-  writeFileSync(file, `${lines.map((line) => line.replace(',"aggregated_output":""', "")).join("\n")}\n`);
+  writeFileSync(
+    file,
+    `${lines.map((line) => line.replace(',"aggregated_output":""', "")).join("\n")}\n`,
+  );
   await expect(resume()).rejects.toThrow("saved conversation is missing");
 });
 
@@ -171,7 +204,8 @@ test.each([
   const session = first.ready.session;
   const file = join(first.home, "sessions", `rollout-${session}.jsonl`);
   await first.session.close();
-  if (history === "legacy") writeFileSync(file, '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n');
+  if (history === "legacy")
+    writeFileSync(file, '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n');
 
   const agent = await talk({ session, sessionCheck: { turns: [] } }, first.home);
   const end = await agent.turn(tool);
@@ -192,8 +226,13 @@ test("a legacy rollout without an end cannot resume without a verification recor
   const first = await talk();
   await first.session.close();
   const file = join(first.home, "sessions", `rollout-${first.ready.session}.jsonl`);
-  writeFileSync(file, '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n{"type":"event_msg","payload":{"type":"task_started","turn_id":"cut"}}\n');
-  await expect(talk({ session: first.ready.session }, first.home)).rejects.toThrow("saved conversation is missing");
+  writeFileSync(
+    file,
+    '{"type":"session_meta","payload":{"history_mode":"legacy"}}\n{"type":"event_msg","payload":{"type":"task_started","turn_id":"cut"}}\n',
+  );
+  await expect(talk({ session: first.ready.session }, first.home)).rejects.toThrow(
+    "saved conversation is missing",
+  );
 });
 
 test("approved memory index is passed as Codex thread developer instructions", async () => {
@@ -208,7 +247,11 @@ test("the explainer disables Codex web search and starts without MCP servers", a
   const { home, session } = await talk({ explainer: true, tools: undefined });
   const settings = await Bun.file(join(home, "settings.json")).json();
   expect(settings.args).toContain('web_search="disabled"');
-  expect(settings.params.config).toMatchObject({ web_search: "disabled", mcp_servers: {}, project_doc_max_bytes: 0 });
+  expect(settings.params.config).toMatchObject({
+    web_search: "disabled",
+    mcp_servers: {},
+    project_doc_max_bytes: 0,
+  });
   expect(settings.params).toMatchObject({
     sandbox: "read-only",
     ephemeral: true,
@@ -217,7 +260,11 @@ test("the explainer disables Codex web search and starts without MCP servers", a
     baseInstructions: expect.any(String),
     developerInstructions: expect.any(String),
   });
-  expect(settings.params.dynamicTools.map(({ name }: { name: string }) => name)).toEqual(["list_checkout", "read_checkout", "search_checkout_file"]);
+  expect(settings.params.dynamicTools.map(({ name }: { name: string }) => name)).toEqual([
+    "list_checkout",
+    "read_checkout",
+    "search_checkout_file",
+  ]);
   await session.close();
 });
 
@@ -227,7 +274,10 @@ test("a step on a restricted network disables Codex provider search on start and
   expect(first.args).toContain('web_search="disabled"');
   expect(first.params.config).toMatchObject({ web_search: "disabled" });
   await session.close();
-  const resumed = await talk({ noProviderWebSearch: true, session: ready.session, sessionCheck: { turns: [] } }, home);
+  const resumed = await talk(
+    { noProviderWebSearch: true, session: ready.session, sessionCheck: { turns: [] } },
+    home,
+  );
   const second = await Bun.file(join(home, "settings.json")).json();
   expect(second.args).toContain('web_search="disabled"');
   expect(second.params.config).toMatchObject({ web_search: "disabled" });
@@ -237,35 +287,67 @@ test("a step on a restricted network disables Codex provider search on start and
 test("the learner starts Codex with no command environment, file tools, MCP servers, or web search", async () => {
   const { home, session } = await talk({ explainer: true, learner: true, tools: undefined });
   const { params } = await Bun.file(join(home, "settings.json")).json();
-  expect(params).toMatchObject({ dynamicTools: [], environments: [], config: { mcp_servers: {}, web_search: "disabled" } });
+  expect(params).toMatchObject({
+    dynamicTools: [],
+    environments: [],
+    config: { mcp_servers: {}, web_search: "disabled" },
+  });
   await session.close();
 });
 
 test("Codex streams main-agent text and completes the same activity", async () => {
   const { heard, turn, session } = await talk({ main: true, tools: undefined });
   expect(await turn("stream reply")).toMatchObject({ how: "normal", text: "Partial reply" });
-  const replies = heard.flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity] : []));
-  expect(replies).toEqual([expect.objectContaining({ status: "running", result: "Partial" }), expect.objectContaining({ id: replies[0]?.id, status: "done" })]);
+  const replies = heard.flatMap((event) =>
+    event.is === "activity" && event.activity.kind === "message" ? [event.activity] : [],
+  );
+  expect(replies).toEqual([
+    expect.objectContaining({ status: "running", result: "Partial" }),
+    expect.objectContaining({ id: replies[0]?.id, status: "done" }),
+  ]);
   await session.close();
 });
 
 test("a failed command tells its exit code as Claude Code does, and a search keeps its results", () => {
   const show = (item: Record<string, unknown>) => activityFor({ id: "a", ...item }, "runvo", true);
-  expect(show({ type: "commandExecution", command: "make", status: "failed", exitCode: 2, aggregatedOutput: "no rule" })).toMatchObject({
+  expect(
+    show({
+      type: "commandExecution",
+      command: "make",
+      status: "failed",
+      exitCode: 2,
+      aggregatedOutput: "no rule",
+    }),
+  ).toMatchObject({
     status: "failed",
     input: "make",
     result: "Exit code 2\nno rule",
   });
-  expect(show({ type: "commandExecution", command: "make", status: "completed", exitCode: 0, aggregatedOutput: "ok" })).toMatchObject({ status: "done", result: "ok" });
+  expect(
+    show({
+      type: "commandExecution",
+      command: "make",
+      status: "completed",
+      exitCode: 0,
+      aggregatedOutput: "ok",
+    }),
+  ).toMatchObject({ status: "done", result: "ok" });
   const results = [{ title: "One", url: "https://example.org" }];
-  expect(show({ type: "webSearch", query: "one", action: { type: "search", query: "one" }, results })).toMatchObject({ title: "one", input: { query: "one" }, result: results });
+  expect(
+    show({ type: "webSearch", query: "one", action: { type: "search", query: "one" }, results }),
+  ).toMatchObject({ title: "one", input: { query: "one" }, result: results });
 });
 
 test("the main agent's plan is one activity that changes", async () => {
   const { turn, heard } = await talk({ main: true });
   await turn("plan");
-  const plans = heard.flatMap((one) => (one.is === "activity" && one.activity.kind === "plan" ? [one.activity] : []));
-  expect(plans).toEqual([expect.objectContaining({ input: { plan: [{ step: "One", status: "inProgress" }] } }), expect.objectContaining({ input: { plan: [{ step: "One", status: "completed" }] } })]);
+  const plans = heard.flatMap((one) =>
+    one.is === "activity" && one.activity.kind === "plan" ? [one.activity] : [],
+  );
+  expect(plans).toEqual([
+    expect.objectContaining({ input: { plan: [{ step: "One", status: "inProgress" }] } }),
+    expect.objectContaining({ input: { plan: [{ step: "One", status: "completed" }] } }),
+  ]);
   expect(new Set(plans.map(({ id }) => id)).size).toBe(1);
 });
 
@@ -273,10 +355,19 @@ test("a saved thread goes on with another model and effort, and pictures are giv
   const { home, session, ready, turn } = await talk({ model: "first", effort: "low" });
   await turn("hello");
   await session.close();
-  const next = await talk({ model: "second", effort: "high", session: ready.session, sessionCheck: { turns: [] } }, home);
+  const next = await talk(
+    { model: "second", effort: "high", session: ready.session, sessionCheck: { turns: [] } },
+    home,
+  );
   const { params } = await Bun.file(join(home, "settings.json")).json();
-  expect(params).toMatchObject({ threadId: ready.session, model: "second", config: { model_reasoning_effort: "high" } });
-  await next.session.send("look", "look", [{ path: "attachments/m/a.png", type: "image/png", bytes: new Uint8Array() }]);
+  expect(params).toMatchObject({
+    threadId: ready.session,
+    model: "second",
+    config: { model_reasoning_effort: "high" },
+  });
+  await next.session.send("look", "look", [
+    { path: "attachments/m/a.png", type: "image/png", bytes: new Uint8Array() },
+  ]);
   await next.until("turn_ended");
   expect(await Bun.file(join(home, "input.json")).json()).toEqual([
     { type: "text", text: "look", text_elements: [] },

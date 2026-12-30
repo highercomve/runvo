@@ -11,6 +11,11 @@ declare module "ws" {
   }
   export class WebSocketServer {
     constructor(options: { noServer: true });
-    handleUpgrade(request: IncomingMessage, socket: Duplex, head: Uint8Array, tell: (socket: WebSocket) => void): void;
+    handleUpgrade(
+      request: IncomingMessage,
+      socket: Duplex,
+      head: Uint8Array,
+      tell: (socket: WebSocket) => void,
+    ): void;
   }
 }

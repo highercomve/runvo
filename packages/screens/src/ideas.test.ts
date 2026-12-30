@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { ideaInputValues } from "./ideas";
 
 test("idea details fill matching text inputs and preserve other input defaults", () => {
-  const entry = { title: "Use a cache", body: "Keep package files.\nReuse them later.", appliesWhen: "When rebuilding" };
+  const entry = {
+    title: "Use a cache",
+    body: "Keep package files.\nReuse them later.",
+    appliesWhen: "When rebuilding",
+  };
   expect(
     ideaInputValues(
       {
@@ -16,6 +20,14 @@ test("idea details fill matching text inputs and preserve other input defaults",
       },
       entry,
     ),
-  ).toEqual({ idea: entry.body, task: entry.body, title: entry.title, text: entry.body, count: "3", test: true, other: "" });
+  ).toEqual({
+    idea: entry.body,
+    task: entry.body,
+    title: entry.title,
+    text: entry.body,
+    count: "3",
+    test: true,
+    other: "",
+  });
   expect(ideaInputValues({ idea: { type: "number", default: 8 } }, entry)).toEqual({ idea: "8" });
 });

@@ -12,10 +12,20 @@ if (!data || !socket) throw new Error("Missing server test settings.");
 const store = openStore(join(data, "app.db"), 0);
 try {
   const files = openFiles(join(data, "files"));
-  const services = makeServices({ store, files, logs: openLogs(join(data, "logs")), backend: connectRunner(socket), clock: realClock });
+  const services = makeServices({
+    store,
+    files,
+    logs: openLogs(join(data, "logs")),
+    backend: connectRunner(socket),
+    clock: realClock,
+  });
   const code = services.people.setUpCode();
   if (code) {
-    const owner = await services.people.open({ code, name: "C1 fixture owner", password: "C1 disposable owner password" }, "local", "127.0.0.1");
+    const owner = await services.people.open(
+      { code, name: "C1 fixture owner", password: "C1 disposable owner password" },
+      "local",
+      "127.0.0.1",
+    );
     if (!owner.ok) throw new Error("The test owner could not be created.");
   }
 } finally {

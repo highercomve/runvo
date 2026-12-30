@@ -29,7 +29,10 @@ steps:
       echo "Received: $GREETING"
 `;
 
-export function buildInitialValues(rules: Record<string, c.InputRule>, preset?: Record<string, c.Value>): Record<string, string | boolean> {
+export function buildInitialValues(
+  rules: Record<string, c.InputRule>,
+  preset?: Record<string, c.Value>,
+): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   for (const [key, rule] of Object.entries(rules)) {
     const val = preset?.[key] ?? rule.default;
@@ -39,24 +42,41 @@ export function buildInitialValues(rules: Record<string, c.InputRule>, preset?: 
   return out;
 }
 
-export function collectInputValues(rules: Record<string, c.InputRule>, inputValues: Record<string, string | boolean>): c.Result<Record<string, c.Value>> {
+export function collectInputValues(
+  rules: Record<string, c.InputRule>,
+  inputValues: Record<string, string | boolean>,
+): c.Result<Record<string, c.Value>> {
   const inputs: Record<string, c.Value> = {};
   const validationProblems: c.Problem[] = [];
 
   for (const [key, rule] of Object.entries(rules)) {
-    const raw = inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
+    const raw =
+      inputValues[key] ??
+      (rule.type === "boolean"
+        ? Boolean(rule.default)
+        : rule.default !== undefined
+          ? String(rule.default)
+          : "");
     if (rule.type === "boolean") {
       inputs[key] = Boolean(raw);
     } else if (rule.type === "number") {
       const text = String(raw).trim();
       if (text === "") {
         if (rule.required && rule.default === undefined) {
-          validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
+          validationProblems.push({
+            code: "invalid",
+            text: "This input is required.",
+            at: { field: key },
+          });
         }
       } else {
         const num = Number(text);
         if (Number.isNaN(num)) {
-          validationProblems.push({ code: "invalid", text: "Must be a number.", at: { field: key } });
+          validationProblems.push({
+            code: "invalid",
+            text: "Must be a number.",
+            at: { field: key },
+          });
         } else {
           inputs[key] = num;
         }
@@ -65,7 +85,11 @@ export function collectInputValues(rules: Record<string, c.InputRule>, inputValu
       const text = String(raw);
       if (text === "") {
         if (rule.required && rule.default === undefined) {
-          validationProblems.push({ code: "invalid", text: "This input is required.", at: { field: key } });
+          validationProblems.push({
+            code: "invalid",
+            text: "This input is required.",
+            at: { field: key },
+          });
         } else if (rule.default !== undefined) {
           inputs[key] = rule.default;
         }
@@ -92,8 +116,12 @@ export type PipelineHooks = {
 };
 
 export function openPipelineView(
-  client: Parameters<OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen>>[0],
-  _device: Parameters<OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen>>[1],
+  client: Parameters<
+    OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen>
+  >[0],
+  _device: Parameters<
+    OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen>
+  >[1],
   target: { project: c.ProjectId; pipeline?: c.PipelineId },
   hooks?: PipelineHooks,
 ): PipelineScreen {
@@ -161,11 +189,13 @@ export function openPipelineView(
       update();
       return;
     }
-    void client.call("pipeline.check", { project: target.project, id: target.pipeline, yaml }).then((result) => {
-      if (closed || seq !== checkSeq) return;
-      serverProblems = result.ok ? result.value.problems : result.problems;
-      update();
-    });
+    void client
+      .call("pipeline.check", { project: target.project, id: target.pipeline, yaml })
+      .then((result) => {
+        if (closed || seq !== checkSeq) return;
+        serverProblems = result.ok ? result.value.problems : result.problems;
+        update();
+      });
   };
 
   if (target.pipeline) {
@@ -237,7 +267,11 @@ export function openPipelineView(
       problems = [];
       update();
       try {
-        const result = await client.call("pipeline.save_inputs", { id: pipelineId, name: trimmed, values: built.value });
+        const result = await client.call("pipeline.save_inputs", {
+          id: pipelineId,
+          name: trimmed,
+          values: built.value,
+        });
         if (!result.ok) {
           problems = result.problems;
           return result;
@@ -257,7 +291,11 @@ export function openPipelineView(
       problems = [];
       update();
       try {
-        const result = await client.call("pipeline.save_inputs", { id: pipelineId, name: presetName, values: null });
+        const result = await client.call("pipeline.save_inputs", {
+          id: pipelineId,
+          name: presetName,
+          values: null,
+        });
         if (!result.ok) {
           problems = result.problems;
           return result;
@@ -347,4 +385,8 @@ export function openPipelineView(
 }
 
 export type StartCheck = api.StartCheck;
-export const openPipeline: OpenScreen<{ project: c.ProjectId; pipeline?: c.PipelineId }, PipelineScreen> = (client, device, target) => openPipelineView(client, device, target);
+
+export const openPipeline: OpenScreen<
+  { project: c.ProjectId; pipeline?: c.PipelineId },
+  PipelineScreen
+> = (client, device, target) => openPipelineView(client, device, target);

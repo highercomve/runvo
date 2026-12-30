@@ -9,10 +9,27 @@ setDefaultTimeout(30_000);
 const dist = join(import.meta.dir, "../dist");
 const key = Array.from({ length: 8 }, (_, index) => `RUNVO-TEST-ONLY-LINE-${index}`).join("\n");
 
-type SecretRow = { id: string; name: string; project?: string; version: number; on: boolean; createdAt: number; usedBy: { id: string; name: string }[] };
+type SecretRow = {
+  id: string;
+  name: string;
+  project?: string;
+  version: number;
+  on: boolean;
+  createdAt: number;
+  usedBy: { id: string; name: string }[];
+};
+
 function mock(initialSecrets: SecretRow[] = []) {
   let secrets: SecretRow[] = initialSecrets;
-  let connections: { id: string; kind: string; name: string; address: string; on: boolean; state: string; usedBy: string[] }[] = [];
+  let connections: {
+    id: string;
+    kind: string;
+    name: string;
+    address: string;
+    on: boolean;
+    state: string;
+    usedBy: string[];
+  }[] = [];
   let recoveryConfirmed = false;
   const received: string[] = [];
   const connectionInputs: { id?: unknown; name: unknown }[] = [];
@@ -33,9 +50,24 @@ function mock(initialSecrets: SecretRow[] = []) {
         );
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, recoveryConfirmed, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: "01900000-0000-7000-8000-000000000001", name: "Site" }]);
+        if (action === "system.status")
+          return ok({
+            version: "0.1.0",
+            api: 1,
+            needsSetUp: false,
+            signedIn: true,
+            recoveryConfirmed,
+            problems: [],
+          });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "app",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: "01900000-0000-7000-8000-000000000001", name: "Site" }]);
         if (action === "inbox.list") return ok({ items: [] });
         if (action === "run.list") return ok({ items: [] });
         if (action === "system.settings") return ok({});
@@ -59,7 +91,14 @@ function mock(initialSecrets: SecretRow[] = []) {
         }
         if (action === "secret.save") {
           received.push(String(body.input.value));
-          const row = { id: "01900000-0000-7000-8000-000000000010", name: String(body.input.name), version: secrets.length + 1, on: true, createdAt: 1, usedBy: [] };
+          const row = {
+            id: "01900000-0000-7000-8000-000000000010",
+            name: String(body.input.name),
+            version: secrets.length + 1,
+            on: true,
+            createdAt: 1,
+            usedBy: [],
+          };
           secrets = [row];
           return ok(row);
         }
@@ -68,10 +107,22 @@ function mock(initialSecrets: SecretRow[] = []) {
           recoveryConfirmed = body.input.key === key;
           return ok(null);
         }
-        return Response.json({ ok: false, problems: [{ code: "unavailable", text: "Not mocked." }] }, { status: 503 });
+        return Response.json(
+          { ok: false, problems: [{ code: "unavailable", text: "Not mocked." }] },
+          { status: 503 },
+        );
       }
-      const path = url.pathname.startsWith("/assets/") || url.pathname.endsWith(".svg") ? join(dist, url.pathname) : join(dist, "index.html");
-      const contentType = path.endsWith(".js") ? "application/javascript" : path.endsWith(".css") ? "text/css" : path.endsWith(".svg") ? "image/svg+xml" : "text/html";
+      const path =
+        url.pathname.startsWith("/assets/") || url.pathname.endsWith(".svg")
+          ? join(dist, url.pathname)
+          : join(dist, "index.html");
+      const contentType = path.endsWith(".js")
+        ? "application/javascript"
+        : path.endsWith(".css")
+          ? "text/css"
+          : path.endsWith(".svg")
+            ? "image/svg+xml"
+            : "text/html";
       return new Response(Bun.file(path), { headers: { "content-type": contentType } });
     },
   });
@@ -82,7 +133,15 @@ test("deleting a project secret explains the installation fallback", async () =>
   const id = "01900000-0000-7000-8000-000000000001";
   const { server } = mock([
     { id: "global", name: "API_KEY", version: 1, on: true, createdAt: 1, usedBy: [] },
-    { id: "project", project: id, name: "API_KEY", version: 1, on: true, createdAt: 2, usedBy: [{ id: "pipeline", name: "Build" }] },
+    {
+      id: "project",
+      project: id,
+      name: "API_KEY",
+      version: 1,
+      on: true,
+      createdAt: 2,
+      usedBy: [{ id: "pipeline", name: "Build" }],
+    },
   ]);
   const browser = await chromium.launch();
   try {
@@ -92,7 +151,11 @@ test("deleting a project secret explains the installation fallback", async () =>
     await page.getByRole("button", { name: "Menu" }).click();
     expect(await page.getByRole("button", { name: "Projects" }).count()).toBe(1);
     await page.keyboard.press("Escape");
-    await page.getByRole("region", { name: "Saved secrets" }).getByRole("button", { name: "Delete" }).last().click();
+    await page
+      .getByRole("region", { name: "Saved secrets" })
+      .getByRole("button", { name: "Delete" })
+      .last()
+      .click();
     const question = page.getByRole("alertdialog", { name: "Confirm delete secret" });
     expect(await question.innerText()).toContain("Build will use the installation secret");
   } finally {
@@ -138,7 +201,9 @@ for (const width of [1200, 390])
       expect(received).toEqual(["test-only-value-42"]);
       expect(await page.getByLabel("Value", { exact: true }).inputValue()).toBe("");
       expect(await page.locator("body").innerText()).not.toContain("test-only-value-42");
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
       await page.getByLabel("Environment variable name").fill("API_KEY");
       await page.getByLabel("Value", { exact: true }).fill("test-only-value-43");
       await page.getByRole("button", { name: "Save secret" }).click();
@@ -146,18 +211,31 @@ for (const width of [1200, 390])
       expect(received).toHaveLength(1);
       await page.getByRole("button", { name: "Replace secret" }).click();
       expect(received).toHaveLength(2);
-      await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("#secret-value")?.value === "");
+      await page.waitForFunction(
+        () => document.querySelector<HTMLTextAreaElement>("#secret-value")?.value === "",
+      );
       expect(await page.getByLabel("Value", { exact: true }).inputValue()).toBe("");
       const longName = `LONG_${"X".repeat(90)}`;
       await page.getByLabel("Environment variable name").fill(longName);
       await page.getByLabel("Value", { exact: true }).fill("test-only-value-44");
       await page.getByRole("button", { name: "Save secret" }).click();
       await page.getByRole("heading", { name: longName }).waitFor();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.getByRole("region", { name: "Saved secrets" }).getByRole("button", { name: "Switch off" }).click();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await page
+        .getByRole("region", { name: "Saved secrets" })
+        .getByRole("button", { name: "Switch off" })
+        .click();
       const question = page.getByRole("alertdialog", { name: "Confirm off secret" });
       await question.waitFor();
-      expect(await question.evaluate((element) => element === document.activeElement && element.getBoundingClientRect().top < window.innerHeight)).toBe(true);
+      expect(
+        await question.evaluate(
+          (element) =>
+            element === document.activeElement &&
+            element.getBoundingClientRect().top < window.innerHeight,
+        ),
+      ).toBe(true);
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: `${shots}/secrets-${width}.png`, fullPage: true });
@@ -166,7 +244,11 @@ for (const width of [1200, 390])
       await page.getByLabel("Your password").fill("test-only-password");
       await page.getByRole("button", { name: "Make a new recovery key" }).click();
       expect(await page.getByLabel("Recovery key shown once").inputValue()).toBe(key);
-      expect(await page.getByLabel("Recovery key shown once").evaluate((element) => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
+      expect(
+        await page
+          .getByLabel("Recovery key shown once")
+          .evaluate((element) => element.scrollHeight <= element.clientHeight + 1),
+      ).toBe(true);
       await page.screenshot({ path: `${shots}/recovery-key-${width}.png`, fullPage: true });
       await page.getByLabel("Type the key again to confirm").fill(key);
       await page.getByRole("button", { name: "Confirm key" }).click();
@@ -194,7 +276,11 @@ test("a prepared connection replacement keeps the saved self-hosted address", as
     await page.getByRole("button", { name: "Save connection" }).click();
     await page.getByRole("heading", { name: "Internal GitLab" }).waitFor();
     await page.goto(`${url}?connection=connection-1&kind=github&connectionName=Different`);
-    await page.waitForFunction(() => document.querySelector<HTMLInputElement>("#connection-address")?.value === "https://gitlab.example.org");
+    await page.waitForFunction(
+      () =>
+        document.querySelector<HTMLInputElement>("#connection-address")?.value ===
+        "https://gitlab.example.org",
+    );
     expect(await page.getByLabel("Name", { exact: true }).inputValue()).toBe("Internal GitLab");
     expect(await page.getByLabel("Provider").inputValue()).toBe("gitlab");
   } finally {

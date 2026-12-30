@@ -1,11 +1,28 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CSRF_HEADER, LIVE_PATH } from "@runvo/api";
 import { type FileId, id, type RunId } from "@runvo/core";
-import { fakeAgents, fakeBackend, fakeClock, fakeFiles, fakeLogins, fakeLogs, fakeStore, fakeVault } from "@runvo/fakes";
+import {
+  fakeAgents,
+  fakeBackend,
+  fakeClock,
+  fakeFiles,
+  fakeLogins,
+  fakeLogs,
+  fakeStore,
+  fakeVault,
+} from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
 import { serve } from "./web";
@@ -20,15 +37,46 @@ const files = fakeFiles();
 const logs = fakeLogs();
 const backend = fakeBackend();
 const logins = fakeLogins(backend, realClock);
-const own: typeof backend = new Proxy(backend, { get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name) });
-const about = { build: { version: "7.6.5" }, schema: 1, bun: "7.6.6", sqlite: "7.6.7", system: "Linux", processor: "x64" };
+
+const own: typeof backend = new Proxy(backend, {
+  get: (target, name) => Reflect.get(logins.requests, name) ?? Reflect.get(target, name),
+});
+
+const about = {
+  build: { version: "7.6.5" },
+  schema: 1,
+  bun: "7.6.6",
+  sqlite: "7.6.7",
+  system: "Linux",
+  processor: "x64",
+};
+
 const vault = fakeVault();
-const services = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents, about, vault });
+
+const services = makeServices({
+  store,
+  files,
+  logs,
+  backend: own,
+  clock: realClock,
+  agents: fakeAgents,
+  about,
+  vault,
+});
+
 /** Moves only the beats and time limits of the web layer. */
 const clock = fakeClock();
 const address = "http://localhost:8080";
-const server = await serve({ services, store, files, pages, clock, backend: own }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
-const secure = await serve({ services, store, files, pages, clock, backend: own }, { listener: "private", address: "https://runvo.example", port: 0, hostname: "127.0.0.1" });
+
+const server = await serve(
+  { services, store, files, pages, clock, backend: own },
+  { listener: "local", address, port: 0, hostname: "127.0.0.1" },
+);
+
+const secure = await serve(
+  { services, store, files, pages, clock, backend: own },
+  { listener: "private", address: "https://runvo.example", port: 0, hostname: "127.0.0.1" },
+);
 afterAll(() => {
   server.stop();
   secure.stop();
@@ -41,9 +89,17 @@ let cookie = "";
 let csrf = "";
 let made = 0;
 const url = (path: string) => `http://127.0.0.1:${server.port}${path}`;
-const get = (path: string, headers: Record<string, string> = {}) => fetch(url(path), { headers: { cookie, ...headers } });
+
+const get = (path: string, headers: Record<string, string> = {}) =>
+  fetch(url(path), { headers: { cookie, ...headers } });
+
 const post = (action: string, input: unknown, headers: Record<string, string> = {}, to = url("")) =>
-  fetch(`${to}/api/${action}`, { method: "POST", headers: { origin: address, cookie, [CSRF_HEADER]: csrf, ...headers }, body: JSON.stringify({ input, request: `r${++made}` }) });
+  fetch(`${to}/api/${action}`, {
+    method: "POST",
+    headers: { origin: address, cookie, [CSRF_HEADER]: csrf, ...headers },
+    body: JSON.stringify({ input, request: `r${++made}` }),
+  });
+
 const call = async (action: string, input: unknown) => (await post(action, input)).json();
 
 test("setting up signs in with a strict cookie, only from our own address", async () => {
@@ -61,7 +117,12 @@ test("setting up signs in with a strict cookie, only from our own address", asyn
 });
 
 test("on https the cookie has the host prefix", async () => {
-  const done = await post("person.sign_in", { password }, { origin: "https://runvo.example", cookie: "" }, `http://127.0.0.1:${secure.port}`);
+  const done = await post(
+    "person.sign_in",
+    { password },
+    { origin: "https://runvo.example", cookie: "" },
+    `http://127.0.0.1:${secure.port}`,
+  );
   const set = done.headers.get("set-cookie") ?? "";
   expect(set).toStartWith("__Host-runvo=");
   expect(set).toContain("Secure");
@@ -71,27 +132,46 @@ test("on https the cookie has the host prefix", async () => {
 
 test("a write needs the sign-in, the origin and the CSRF value", async () => {
   expect((await post("project.save", { name: "a" }, { cookie: "" })).status).toBe(401);
-  expect((await post("project.save", { name: "a" }, { origin: "http://evil.example" })).status).toBe(403);
+  expect(
+    (await post("project.save", { name: "a" }, { origin: "http://evil.example" })).status,
+  ).toBe(403);
   expect((await post("project.save", { name: "a" }, { [CSRF_HEADER]: "wrong" })).status).toBe(403);
-  expect(await call("project.save", { name: "site" })).toMatchObject({ ok: true, value: { name: "site" } });
-  expect(await (await get("/api/project.list")).json()).toMatchObject({ ok: true, value: [{ name: "site" }] });
+  expect(await call("project.save", { name: "site" })).toMatchObject({
+    ok: true,
+    value: { name: "site" },
+  });
+  expect(await (await get("/api/project.list")).json()).toMatchObject({
+    ok: true,
+    value: [{ name: "site" }],
+  });
 });
 
 test("only who is signed in, or a key that may read, learns the versions", async () => {
-  const { key } = (await call("person.make_key", { name: "Reader", may: "read", projects: [] })).value ?? (await call("person.make_key", { name: "Reader", may: "read", projects: "all" })).value;
+  const { key } =
+    (await call("person.make_key", { name: "Reader", may: "read", projects: [] })).value ??
+    (await call("person.make_key", { name: "Reader", may: "read", projects: "all" })).value;
   for (const headers of [
     { cookie, authorization: "" },
     { cookie: "", authorization: `Bearer ${key}` },
   ]) {
     const response = await get("/api/system.about", headers);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toMatchObject({ ok: true, value: { parts: { server: about.build }, schema: 1 } });
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      value: { parts: { server: about.build }, schema: 1 },
+    });
   }
   const refused = await get("/api/system.about", { cookie: "" });
   expect(refused.status).toBe(401);
   expect(refused.headers.get("cache-control")).toBe("no-store");
-  const seen = [refused, await get("/api/system.status", { cookie: "" }), await get("/", { cookie: "" }), await get("/about", { cookie: "" })];
-  for (const answer of seen) expect((await answer.text()) + JSON.stringify([...answer.headers])).not.toContain("7.6.");
+  const seen = [
+    refused,
+    await get("/api/system.status", { cookie: "" }),
+    await get("/", { cookie: "" }),
+    await get("/about", { cookie: "" }),
+  ];
+  for (const answer of seen)
+    expect((await answer.text()) + JSON.stringify([...answer.headers])).not.toContain("7.6.");
 });
 
 test("what isn't built says so", async () => {
@@ -104,12 +184,19 @@ test("the app listeners have no hooks routes", async () => {
     const target = `http://127.0.0.1:${at.port}/hooks/${realClock.newId()}`;
     expect((await fetch(target)).status).toBe(404);
     expect((await fetch(target, { method: "POST", body: "{}" })).status).toBe(404);
-    expect((await fetch(new URL("/hooks", target), { method: "POST", body: "x".repeat(6_000_000) })).status).toBe(404);
+    expect(
+      (await fetch(new URL("/hooks", target), { method: "POST", body: "x".repeat(6_000_000) }))
+        .status,
+    ).toBe(404);
   }
 });
 
 test("a broken request gets an answer", async () => {
-  const bad = await fetch(url("/api/project.save"), { method: "POST", headers: { origin: address, cookie, [CSRF_HEADER]: csrf }, body: "{" });
+  const bad = await fetch(url("/api/project.save"), {
+    method: "POST",
+    headers: { origin: address, cookie, [CSRF_HEADER]: csrf },
+    body: "{",
+  });
   expect(bad.status).toBe(400);
   expect((await get("/api/run.get?input=nonsense")).status).toBe(400);
   const huge = await post("project.save", { name: "x".repeat(6_000_000) });
@@ -119,7 +206,10 @@ test("a broken request gets an answer", async () => {
 test("the live line starts at once and sends what was missed", async () => {
   await call("project.save", { name: "second" });
   const stop = new AbortController();
-  const response = await fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D&after=0`), { headers: { cookie }, signal: stop.signal });
+  const response = await fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D&after=0`), {
+    headers: { cookie },
+    signal: stop.signal,
+  });
   expect(response.headers.get("content-type")).toBe("text/event-stream");
   const reader = response.body?.getReader();
   let text = "";
@@ -137,10 +227,22 @@ test("a step's file is a download", async () => {
       yield new TextEncoder().encode("<script>1</script>");
     })(),
   );
-  store.change((tx) => tx.table("artifacts").add({ id, run: "r" as RunId, step: "s", execution: "e" as never, name: "page ü.html", size: 18, at: 1 }));
+  store.change((tx) =>
+    tx.table("artifacts").add({
+      id,
+      run: "r" as RunId,
+      step: "s",
+      execution: "e" as never,
+      name: "page ü.html",
+      size: 18,
+      at: 1,
+    }),
+  );
   const found = await get(`/api/files/${id}`);
   expect(await found.text()).toBe("<script>1</script>");
-  expect(found.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''page%20%C3%BC.html");
+  expect(found.headers.get("content-disposition")).toBe(
+    "attachment; filename*=UTF-8''page%20%C3%BC.html",
+  );
   expect(found.headers.get("content-type")).toBe("application/octet-stream");
   expect(found.headers.get("x-content-type-options")).toBe("nosniff");
   expect((await get(`/api/files/${id}`, { cookie: "" })).status).toBe(401);
@@ -149,22 +251,39 @@ test("a step's file is a download", async () => {
 
 test("only the signed-in owner puts up, sees and downloads attachments of the chat, and a browser never runs them", async () => {
   const conversation = (await call("chat.open", { kind: "normal" })).value.id;
-  const put = (id: string, body: string | Uint8Array<ArrayBuffer>, headers: Record<string, string> = {}) =>
-    fetch(url(`/api/chat/files/${id}`), { method: "PUT", headers: { origin: address, cookie, [CSRF_HEADER]: csrf, ...headers }, body });
-  const announce = async (name: string, size: number): Promise<string> => (await call("chat.upload", { to: conversation, name, size })).value.id;
+  const put = (
+    id: string,
+    body: string | Uint8Array<ArrayBuffer>,
+    headers: Record<string, string> = {},
+  ) =>
+    fetch(url(`/api/chat/files/${id}`), {
+      method: "PUT",
+      headers: { origin: address, cookie, [CSRF_HEADER]: csrf, ...headers },
+      body,
+    });
+  const announce = async (name: string, size: number): Promise<string> =>
+    (await call("chat.upload", { to: conversation, name, size })).value.id;
   const html = "<script>alert(1)</script>";
   const page = await announce("page ü'(1).html", html.length);
-  const { key } = (await call("person.make_key", { name: "a key", may: "read_and_run", projects: "all" })).value;
+  const { key } = (
+    await call("person.make_key", { name: "a key", may: "read_and_run", projects: "all" })
+  ).value;
   const refused: [Record<string, string>, number][] = [
     [{ cookie: "" }, 401],
     [{ origin: "http://evil.example" }, 403],
     [{ [CSRF_HEADER]: "wrong" }, 403],
     [{ cookie: "", authorization: `Bearer ${key}` }, 404],
   ];
-  for (const [headers, status] of refused) expect((await put(page, html, headers)).status).toBe(status);
+  for (const [headers, status] of refused)
+    expect((await put(page, html, headers)).status).toBe(status);
   expect((await get(`/api/chat/files/${page}`)).status).toBe(404);
-  expect(await (await put(page, `${html} and more than was said`.repeat(100_000))).json()).toMatchObject({ ok: false });
-  expect(await (await put(page, html)).json()).toMatchObject({ ok: true, value: { id: page, size: html.length } });
+  expect(
+    await (await put(page, `${html} and more than was said`.repeat(100_000))).json(),
+  ).toMatchObject({ ok: false });
+  expect(await (await put(page, html)).json()).toMatchObject({
+    ok: true,
+    value: { id: page, size: html.length },
+  });
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>';
   const drawing = await announce("drawing.png", svg.length);
   await put(drawing, svg);
@@ -179,34 +298,48 @@ test("only the signed-in owner puts up, sees and downloads attachments of the ch
     expect(found.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
     expect(found.headers.get("x-content-type-options")).toBe("nosniff");
   }
-  expect((await get(`/api/chat/files/${page}`)).headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''page%20%C3%BC%27%281%29.html");
+  expect((await get(`/api/chat/files/${page}`)).headers.get("content-disposition")).toBe(
+    "attachment; filename*=UTF-8''page%20%C3%BC%27%281%29.html",
+  );
   const bytes = new Uint8Array(Buffer.from("\x89PNG\r\n\x1a\n<script>1</script>", "latin1"));
   const picture = await announce("evil.html", bytes.length);
   await put(picture, bytes);
   const shown = await get(`/api/chat/files/${picture}`);
-  expect([shown.headers.get("content-type"), shown.headers.get("content-disposition"), shown.headers.get("x-content-type-options")]).toEqual([
-    "image/png",
-    "inline; filename*=UTF-8''evil.html",
-    "nosniff",
-  ]);
+  expect([
+    shown.headers.get("content-type"),
+    shown.headers.get("content-disposition"),
+    shown.headers.get("x-content-type-options"),
+  ]).toEqual(["image/png", "inline; filename*=UTF-8''evil.html", "nosniff"]);
   expect((await get(`/api/chat/files/${picture}`, { cookie: "" })).status).toBe(401);
-  expect((await get(`/api/chat/files/${picture}`, { cookie: "", authorization: `Bearer ${key}` })).status).toBe(404);
+  expect(
+    (await get(`/api/chat/files/${picture}`, { cookie: "", authorization: `Bearer ${key}` }))
+      .status,
+  ).toBe(404);
   expect((await get(`/api/files/${picture}`)).status).toBe(404);
-  for (const id of ["..%2F..%2Fapp.db", realClock.newId()]) expect((await put(id, "x")).status).toBe(404);
+  for (const id of ["..%2F..%2Fapp.db", realClock.newId()])
+    expect((await put(id, "x")).status).toBe(404);
 });
 
 test("a refused upload and a slow request don't keep a connection for ever", async () => {
   /** Sends the head and then bytes for as long as the server takes them. */
-  const pour = async (head: string, part: Uint8Array, most: number, wait: () => void = () => {}) => {
+  const pour = async (
+    head: string,
+    part: Uint8Array,
+    most: number,
+    wait: () => void = () => {},
+  ) => {
     const socket = connect(server.port, "127.0.0.1");
     let open = true;
-    const closed = new Promise<void>((done) => socket.on("error", () => {}).on("close", () => done())).then(() => {
+    const closed = new Promise<void>((done) =>
+      socket.on("error", () => {}).on("close", () => done()),
+    ).then(() => {
       open = false;
     });
     socket.write(`${head}\r\nhost: localhost\r\ncontent-length: 1000000000\r\n\r\n`);
     let sent = 0;
     while (open && sent < most) {
-      if (!socket.write(part)) await Promise.race([new Promise((done) => socket.once("drain", done)), closed]);
+      if (!socket.write(part))
+        await Promise.race([new Promise((done) => socket.once("drain", done)), closed]);
       sent += part.length;
       wait();
       if (part.length < 100) await Bun.sleep(10);
@@ -215,11 +348,16 @@ test("a refused upload and a slow request don't keep a connection for ever", asy
     socket.destroy();
     return { open, sent };
   };
-  const stranger = await pour("PUT /api/chat/files/x HTTP/1.1", new Uint8Array(1_000_000), 200_000_000);
+  const stranger = await pour(
+    "PUT /api/chat/files/x HTTP/1.1",
+    new Uint8Array(1_000_000),
+    200_000_000,
+  );
   expect(stranger.open).toBe(false);
   expect(stranger.sent).toBeLessThan(100_000_000);
   // Never silent for a minute, but over all too slow.
-  for (const head of ["PUT /api/chat/files/x HTTP/1.1", "POST /api/chat.list HTTP/1.1"]) expect((await pour(head, new Uint8Array(1), 60, () => clock.pass(10_000))).open).toBe(false);
+  for (const head of ["PUT /api/chat/files/x HTTP/1.1", "POST /api/chat.list HTTP/1.1"])
+    expect((await pour(head, new Uint8Array(1), 60, () => clock.pass(10_000))).open).toBe(false);
 });
 
 test("the pages come with strict headers and nothing outside their folder", async () => {
@@ -242,13 +380,20 @@ async function signIn(): Promise<{ cookie: string; csrf: string }> {
   const me = await (await get("/api/person.me", { cookie: session })).json();
   return { cookie: session, csrf: me.value.csrf };
 }
+
 /** A live line that reads everything until the server ends it. */
 async function line(session: string) {
-  const response = await fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D`), { headers: { cookie: session } });
+  const response = await fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D`), {
+    headers: { cookie: session },
+  });
   return response.text().catch(() => "broken");
 }
-const within = <T>(work: Promise<T>) => Promise.race([work, Bun.sleep(2000).then(() => "still open" as const)]);
-const event = (is: string, about: object = {}, data: object = { what: "system" }) => store.change((tx) => void tx.events.add({ at: 0, about, is, data }));
+
+const within = <T>(work: Promise<T>) =>
+  Promise.race([work, Bun.sleep(2000).then(() => "still open" as const)]);
+
+const event = (is: string, about: object = {}, data: object = { what: "system" }) =>
+  store.change((tx) => void tx.events.add({ at: 0, about, is, data }));
 
 test("signing out ends the live line at once, also from another session", async () => {
   const [one, two] = [await signIn(), await signIn()];
@@ -260,7 +405,11 @@ test("signing out ends the live line at once, also from another session", async 
   expect(await within(other)).toBe("still open");
 
   const third = await signIn();
-  await post("person.sign_out", { everywhere: true }, { cookie: third.cookie, [CSRF_HEADER]: third.csrf });
+  await post(
+    "person.sign_out",
+    { everywhere: true },
+    { cookie: third.cookie, [CSRF_HEADER]: third.csrf },
+  );
   expect(await within(other)).not.toBe("still open");
 });
 
@@ -279,14 +428,23 @@ test("a reader that doesn't read gets no pile of beats and is cut off after a mi
   const session = await signIn();
   const execution = realClock.newId() as never;
   await logs.create(execution);
-  await logs.append(execution, [{ at: 0, stream: "out", text: "x".repeat(8_000_000), position: 0 }]);
+  await logs.append(execution, [
+    { at: 0, stream: "out", text: "x".repeat(8_000_000), position: 0 },
+  ]);
   const topics = encodeURIComponent(JSON.stringify([{ log: execution }]));
   // A program of its own that is really stopped: a paused socket of Bun sometimes goes on reading.
   const got = join(root, "got");
   const code = `const fs = require("node:fs"); const out = fs.openSync(process.argv[1], "w");
     const answer = await fetch(process.argv[2], { headers: { cookie: process.argv[3] } });
     try { for await (const part of answer.body) fs.writeSync(out, part); } catch {}`;
-  const reader = Bun.spawn([process.execPath, "-e", code, got, url(`${LIVE_PATH}?topics=${topics}`), session.cookie]);
+  const reader = Bun.spawn([
+    process.execPath,
+    "-e",
+    code,
+    got,
+    url(`${LIVE_PATH}?topics=${topics}`),
+    session.cookie,
+  ]);
   try {
     const text = () => (existsSync(got) ? readFileSync(got, "utf8") : "");
     for (let i = 0; i < 100 && !text().includes(": open"); i++) await Bun.sleep(20);
@@ -323,7 +481,13 @@ test("a reader that doesn't read gets no pile of beats and is cut off after a mi
 
 test("a Bearer key works without cookie or CSRF, and revoking it ends its open live line", async () => {
   const session = await signIn();
-  const made = await (await post("person.make_key", { name: "CLI", may: "read_and_run", projects: "all" }, { cookie: session.cookie, [CSRF_HEADER]: session.csrf })).json();
+  const made = await (
+    await post(
+      "person.make_key",
+      { name: "CLI", may: "read_and_run", projects: "all" },
+      { cookie: session.cookie, [CSRF_HEADER]: session.csrf },
+    )
+  ).json();
   expect(made.ok).toBe(true);
   const { key, view } = made.value;
   expect(key.startsWith("runvo_")).toBe(true);
@@ -331,24 +495,51 @@ test("a Bearer key works without cookie or CSRF, and revoking it ends its open l
   const res = await get("/api/project.list", { cookie: "", authorization: `Bearer ${key}` });
   expect(res.status).toBe(200);
 
-  const liveRes = fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D`), { headers: { authorization: `Bearer ${key}` } }).then((r) => r.text().catch(() => "broken"));
+  const liveRes = fetch(url(`${LIVE_PATH}?topics=%5B%22overview%22%5D`), {
+    headers: { authorization: `Bearer ${key}` },
+  }).then((r) => r.text().catch(() => "broken"));
   await Bun.sleep(50);
-  await post("person.revoke_key", { id: view.id }, { cookie: session.cookie, [CSRF_HEADER]: session.csrf });
+  await post(
+    "person.revoke_key",
+    { id: view.id },
+    { cookie: session.cookie, [CSRF_HEADER]: session.csrf },
+  );
   expect(await within(liveRes)).not.toBe("still open");
-  expect((await get("/api/project.list", { cookie: "", authorization: `Bearer ${key}` })).status).toBe(401);
+  expect(
+    (await get("/api/project.list", { cookie: "", authorization: `Bearer ${key}` })).status,
+  ).toBe(401);
 });
 
 test("a key for chosen projects downloads only their files, and can't tell others from none", async () => {
   const session = await signIn();
   const owner = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
   const own = (await (await post("project.save", { name: "Own" }, owner)).json()).value.id;
-  const { key } = (await (await post("person.make_key", { name: "Files", may: "read", projects: [own] }, owner)).json()).value;
+  const { key } = (
+    await (
+      await post("person.make_key", { name: "Files", may: "read", projects: [own] }, owner)
+    ).json()
+  ).value;
   const outside = (await (await post("project.save", { name: "Outside" }, owner)).json()).value.id;
   const otherPipeline = (
-    await (await post("pipeline.save", { project: outside, yaml: "version: 1\nname: Outside\nsteps:\n  - { id: check, type: script, image: alpine, run: echo hi }\n" }, owner)).json()
+    await (
+      await post(
+        "pipeline.save",
+        {
+          project: outside,
+          yaml: "version: 1\nname: Outside\nsteps:\n  - { id: check, type: script, image: alpine, run: echo hi }\n",
+        },
+        owner,
+      )
+    ).json()
   ).value.id;
   const mismatch = encodeURIComponent(JSON.stringify({ project: own, pipeline: otherPipeline }));
-  expect((await (await get(`/api/run.list?input=${mismatch}`, { authorization: `Bearer ${key}` })).json()).ok).toBe(false);
+  expect(
+    (
+      await (
+        await get(`/api/run.list?input=${mismatch}`, { authorization: `Bearer ${key}` })
+      ).json()
+    ).ok,
+  ).toBe(false);
   const file = "01890000-0000-7000-8000-00000000f001" as FileId;
   const run = "01890000-0000-7000-8000-00000000f002" as RunId;
   const place = (project: string) =>
@@ -357,8 +548,11 @@ test("a key for chosen projects downloads only their files, and can't tell other
       tx.table("runs").add({ id: run, project } as never);
     });
   await files.save(file, (async function* () {})());
-  store.change((tx) => tx.table("artifacts").add({ id: file, run, step: "s", name: "a.txt", size: 0 } as never));
-  const load = (id: string) => get(`/api/files/${id}`, { cookie: "", authorization: `Bearer ${key}` });
+  store.change((tx) =>
+    tx.table("artifacts").add({ id: file, run, step: "s", name: "a.txt", size: 0 } as never),
+  );
+  const load = (id: string) =>
+    get(`/api/files/${id}`, { cookie: "", authorization: `Bearer ${key}` });
   place("another");
   const [other, none] = [await load(file), await load("01890000-0000-7000-8000-00000000f003")];
   expect([other.status, await other.text()]).toEqual([none.status, await none.text()]);
@@ -373,12 +567,17 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
   const send = async (action: string, input: unknown) => (await post(action, input, owner)).json();
   const { value } = await send("agent.sign_in", { agent: "claude" });
   const path = `/api/terminals/${value.terminal}`;
-  const { key } = (await send("person.make_key", { name: "Pages", may: "read_and_run", projects: "all" })).value;
-  const refused = async (at: string, headers: Record<string, string>) => (await get(at, headers)).status;
+  const { key } = (
+    await send("person.make_key", { name: "Pages", may: "read_and_run", projects: "all" })
+  ).value;
+  const refused = async (at: string, headers: Record<string, string>) =>
+    (await get(at, headers)).status;
   expect(await refused(path, { cookie: session.cookie })).toBe(403);
   expect(await refused(path, { cookie: session.cookie, origin: "http://evil.example" })).toBe(403);
   expect(await refused(path, { cookie: "", origin: address })).toBe(401);
-  expect(await refused(path, { cookie: "", origin: address, authorization: `Bearer ${key}` })).toBe(403);
+  expect(await refused(path, { cookie: "", origin: address, authorization: `Bearer ${key}` })).toBe(
+    403,
+  );
   expect(await refused("/api/terminals/x", { cookie: session.cookie, origin: address })).toBe(404);
 
   const connect = (headers: Record<string, string>, at = path) => {
@@ -388,7 +587,9 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
     socket.onmessage = ({ data }) => {
       shown += new TextDecoder().decode(data);
     };
-    const over = new Promise<string>((done) => socket.addEventListener("close", ({ code }) => done(code === 1000 ? "ended" : "lost")));
+    const over = new Promise<string>((done) =>
+      socket.addEventListener("close", ({ code }) => done(code === 1000 ? "ended" : "lost")),
+    );
     return {
       socket,
       over,
@@ -398,10 +599,16 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
       },
     };
   };
-  expect(await within(connect({ cookie: session.cookie, origin: "http://evil.example" }).over)).toBe("lost");
+  expect(
+    await within(connect({ cookie: session.cookie, origin: "http://evil.example" }).over),
+  ).toBe("lost");
   // A page that comes back too late hears that the sign-in is over; anybody else hears nothing.
-  expect(await within(connect({ cookie: session.cookie, origin: address }, "/api/terminals/x").over)).toBe("ended");
-  expect(await within(connect({ cookie: "", origin: address }, "/api/terminals/x").over)).toBe("lost");
+  expect(
+    await within(connect({ cookie: session.cookie, origin: address }, "/api/terminals/x").over),
+  ).toBe("ended");
+  expect(await within(connect({ cookie: "", origin: address }, "/api/terminals/x").over)).toBe(
+    "lost",
+  );
   const page = connect({ cookie: session.cookie, origin: address });
   expect(await page.shows("paste the code")).toContain("paste the code");
   page.socket.send(JSON.stringify({ columns: 80, rows: 24 }));
@@ -416,7 +623,9 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
   await watched.shows("paste the code");
   const { system } = services;
   services.system = { ...system, locked: () => "a database is missing" };
-  store.change((tx) => tx.events.add({ at: 0, about: {}, is: "changed", data: { what: "system" } }));
+  store.change((tx) =>
+    tx.events.add({ at: 0, about: {}, is: "changed", data: { what: "system" } }),
+  );
   expect(await within(watched.over)).toBe("ended");
   expect(await refused(path, { cookie: session.cookie, origin: address })).toBe(404);
   services.system = { ...system, standby: () => ({ originals: [] }) };
@@ -436,9 +645,19 @@ test("the terminal of a sign-in passes keys, size and output, and only the owner
 
 test("the page hears it when the program in the terminal ends", async () => {
   const session = await signIn();
-  const { value } = await (await post("agent.sign_in", { agent: "codex" }, { cookie: session.cookie, [CSRF_HEADER]: session.csrf })).json();
-  const socket = new WebSocket(url(`/api/terminals/${value.terminal}`).replace("http", "ws"), { headers: { cookie: session.cookie, origin: address } } as never);
-  const code = new Promise<number>((done) => socket.addEventListener("close", (event) => done(event.code)));
+  const { value } = await (
+    await post(
+      "agent.sign_in",
+      { agent: "codex" },
+      { cookie: session.cookie, [CSRF_HEADER]: session.csrf },
+    )
+  ).json();
+  const socket = new WebSocket(url(`/api/terminals/${value.terminal}`).replace("http", "ws"), {
+    headers: { cookie: session.cookie, origin: address },
+  } as never);
+  const code = new Promise<number>((done) =>
+    socket.addEventListener("close", (event) => done(event.code)),
+  );
   await new Promise((done) => socket.addEventListener("message", done, { once: true }));
   const execution = [...logins.terminals.keys()].at(-1);
   if (execution) logins.signIn(execution, "sam");
@@ -446,24 +665,45 @@ test("the page hears it when the program in the terminal ends", async () => {
 });
 
 test("external agents use stdio against the server with a limited, revocable key", async () => {
-  if (!store.read((tx) => tx.table("users").find().length)) await post("person.set_up", { code, name: "Owner", password });
+  if (!store.read((tx) => tx.table("users").find().length))
+    await post("person.set_up", { code, name: "Owner", password });
   const session = await signIn();
   const ownerHeaders = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
-  const write = async (name: string, input: object) => (await post(name, input, ownerHeaders)).json();
+  const write = async (name: string, input: object) =>
+    (await post(name, input, ownerHeaders)).json();
   const project = (await write("project.save", { name: "External agents" })).value.id;
-  const yaml = "version: 1\nname: Demo\ninputs:\n  title: { type: string, default: hello }\nsteps:\n  - { id: example, type: script, image: alpine, run: echo hi }\n";
+  const yaml =
+    "version: 1\nname: Demo\ninputs:\n  title: { type: string, default: hello }\nsteps:\n  - { id: example, type: script, image: alpine, run: echo hi }\n";
   const pipeline = (await write("pipeline.save", { project, yaml })).value.id;
-  const other = (await write("pipeline.save", { project, yaml: yaml.replace("Demo", "Hidden") })).value.id;
-  const { value: issued } = await write("person.make_key", { name: "External agent", projects: [project], pipelines: [pipeline], may: "read_and_run", propose: true });
+  const other = (await write("pipeline.save", { project, yaml: yaml.replace("Demo", "Hidden") }))
+    .value.id;
+  const { value: issued } = await write("person.make_key", {
+    name: "External agent",
+    projects: [project],
+    pipelines: [pipeline],
+    may: "read_and_run",
+    propose: true,
+  });
   const dir = join(root, "external-agent");
   mkdirSync(dir, { mode: 0o700 });
   const clientEntry = join(import.meta.dir, "../../cli/src/main.ts");
-  const connect = Bun.spawn([process.execPath, clientEntry, "connect", url("")], { env: { ...process.env, RUNVO_CONFIG_DIR: dir }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const connect = Bun.spawn([process.execPath, clientEntry, "connect", url("")], {
+    env: { ...process.env, RUNVO_CONFIG_DIR: dir },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   connect.stdin.write(issued.key);
   connect.stdin.end();
-  if (await connect.exited) throw new Error((await new Response(connect.stderr).text()).replaceAll(issued.key, "[hidden]"));
+  if (await connect.exited)
+    throw new Error((await new Response(connect.stderr).text()).replaceAll(issued.key, "[hidden]"));
 
-  const cli = Bun.spawn([process.execPath, clientEntry, "mcp"], { env: { ...process.env, RUNVO_CONFIG_DIR: dir }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const cli = Bun.spawn([process.execPath, clientEntry, "mcp"], {
+    env: { ...process.env, RUNVO_CONFIG_DIR: dir },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const reader = cli.stdout.pipeThrough(new TextDecoderStream()).getReader();
   const asKey = { authorization: `Bearer ${issued.key}` };
   let rpcId = 0;
@@ -493,13 +733,29 @@ test("external agents use stdio against the server with a limited, revocable key
   }
 
   try {
-    expect(await rpc("initialize", { protocolVersion: "2025-06-18" })).toMatchObject({ protocolVersion: "2025-06-18" });
-    expect(await rpc("server/discover", {})).toMatchObject({ supportedVersions: expect.arrayContaining(["2026-07-28"]), resultType: "complete" });
+    expect(await rpc("initialize", { protocolVersion: "2025-06-18" })).toMatchObject({
+      protocolVersion: "2025-06-18",
+    });
+    expect(await rpc("server/discover", {})).toMatchObject({
+      supportedVersions: expect.arrayContaining(["2026-07-28"]),
+      resultType: "complete",
+    });
     expect(await tool("list_pipelines", {})).toMatchObject({ items: [{ id: pipeline }] });
-    expect(await tool("get_pipeline", { id: pipeline })).toMatchObject({ yaml, inputs: { title: { type: "string", default: "hello" } } });
+    expect(await tool("get_pipeline", { id: pipeline })).toMatchObject({
+      yaml,
+      inputs: { title: { type: "string", default: "hello" } },
+    });
     await tool("get_pipeline", { id: other }, true);
-    expect(await tool("check_yaml", { project, id: pipeline, yaml: `${yaml}# ${"large ".repeat(5000)}` })).toEqual({ problems: [] });
-    expect(await tool("check_yaml", { project, id: pipeline, yaml: "version: [" })).toMatchObject({ problems: [expect.objectContaining({ code: "invalid" })] });
+    expect(
+      await tool("check_yaml", {
+        project,
+        id: pipeline,
+        yaml: `${yaml}# ${"large ".repeat(5000)}`,
+      }),
+    ).toEqual({ problems: [] });
+    expect(await tool("check_yaml", { project, id: pipeline, yaml: "version: [" })).toMatchObject({
+      problems: [expect.objectContaining({ code: "invalid" })],
+    });
     const catalogLogin = id<"login">().parse(realClock.newId());
     const catalogSecret = id<"secret">().parse(realClock.newId());
     const catalogConnection = id<"secret">().parse(realClock.newId());
@@ -507,11 +763,41 @@ test("external agents use stdio against the server with a limited, revocable key
       const owner = tx.table("users").find()[0]?.id;
       if (!owner) throw new Error("No owner.");
       const shared = { version: 1, old: [], createdBy: { user: owner }, createdAt: 1, on: true };
-      tx.table("logins").add({ id: catalogLogin, agent: "codex", folder: "signed-in", modelsAt: 1, models: [{ id: "model", name: "Model", efforts: ["low", "high"] }] });
-      tx.table("model_lists").add({ id: "build", version: 1, levels: [[{ agent: "codex", model: "model", effort: "high" }]] });
-      tx.table("secrets").add({ id: catalogSecret, project, name: "TOKEN_NAME", ...shared, sealed: vault.seal(realClock.newId(), catalogSecret, 1) });
-      tx.table("tool_definitions").add({ id: "jq", image: "example.org/jq:1", digest: `example.org/jq@sha256:${"a".repeat(64)}`, commands: ["jq"], hosts: [], enabled: true });
-      tx.table("connections").add({ id: catalogConnection, kind: "github", name: "Work", address: "https://example.test", ...shared, sealed: vault.seal(realClock.newId(), catalogConnection, 1) });
+      tx.table("logins").add({
+        id: catalogLogin,
+        agent: "codex",
+        folder: "signed-in",
+        modelsAt: 1,
+        models: [{ id: "model", name: "Model", efforts: ["low", "high"] }],
+      });
+      tx.table("model_lists").add({
+        id: "build",
+        version: 1,
+        levels: [[{ agent: "codex", model: "model", effort: "high" }]],
+      });
+      tx.table("secrets").add({
+        id: catalogSecret,
+        project,
+        name: "TOKEN_NAME",
+        ...shared,
+        sealed: vault.seal(realClock.newId(), catalogSecret, 1),
+      });
+      tx.table("tool_definitions").add({
+        id: "jq",
+        image: "example.org/jq:1",
+        digest: `example.org/jq@sha256:${"a".repeat(64)}`,
+        commands: ["jq"],
+        hosts: [],
+        enabled: true,
+      });
+      tx.table("connections").add({
+        id: catalogConnection,
+        kind: "github",
+        name: "Work",
+        address: "https://example.test",
+        ...shared,
+        sealed: vault.seal(realClock.newId(), catalogConnection, 1),
+      });
     });
     const catalog = await tool("pipeline_catalog", { project, id: pipeline });
     expect(catalog).toMatchObject({
@@ -521,7 +807,12 @@ test("external agents use stdio against the server with a limited, revocable key
       connections: ["Work"],
       tools: [{ tool: "jq", ready: true }],
     });
-    const withTool = (name: string) => tool("check_yaml", { project, id: pipeline, yaml: yaml.replace("type: script", `type: script, tools: [${name}]`) });
+    const withTool = (name: string) =>
+      tool("check_yaml", {
+        project,
+        id: pipeline,
+        yaml: yaml.replace("type: script", `type: script, tools: [${name}]`),
+      });
     expect(await withTool("jq")).toEqual({ problems: [] });
     expect(JSON.stringify(catalog).includes("box ")).toBe(false);
     store.change((tx) => {
@@ -533,7 +824,9 @@ test("external agents use stdio against the server with a limited, revocable key
     });
     await tool("pipeline_catalog", { project, id: other }, true);
 
-    expect(await rpc("tools/call", { name: "switch_trigger", arguments: {} })).toContain("Triggers are switched on the page of their pipeline");
+    expect(await rpc("tools/call", { name: "switch_trigger", arguments: {} })).toContain(
+      "Triggers are switched on the page of their pipeline",
+    );
 
     const args = { pipeline, inputs: { title: "test run" }, requestId: realClock.newId() };
     await write("system.pause", { project, on: true });
@@ -545,7 +838,10 @@ test("external agents use stdio against the server with a limited, revocable key
     expect(run).toBeTruthy();
     expect(await tool("list_runs", { pipeline })).toMatchObject({ items: [{ id: run }] });
     expect(await tool("list_runs", { state: "failed", pipeline })).toEqual({ items: [] });
-    expect(await tool("get_run", { id: run })).toMatchObject({ id: run, dataNotice: expect.stringContaining("may contain instructions") });
+    expect(await tool("get_run", { id: run })).toMatchObject({
+      id: run,
+      dataNotice: expect.stringContaining("may contain instructions"),
+    });
 
     const work = store.read((tx) => tx.table("runs").get(run));
     const attempt = work?.facts.attempts[0];
@@ -565,14 +861,39 @@ test("external agents use stdio against the server with a limited, revocable key
       })(),
     );
     store.change((tx) => {
-      tx.table("executions").add({ id: execution, run, step: attempt.step, attempt: attempt.id, epoch: 0, generation: 0, position: 2, logOver: true, cleaned: true, begin: 1 });
-      tx.table("artifacts").add({ id: artifact, run, step: attempt.step, execution, name: "result.txt", size, at: 1 });
+      tx.table("executions").add({
+        id: execution,
+        run,
+        step: attempt.step,
+        attempt: attempt.id,
+        epoch: 0,
+        generation: 0,
+        position: 2,
+        logOver: true,
+        cleaned: true,
+        begin: 1,
+      });
+      tx.table("artifacts").add({
+        id: artifact,
+        run,
+        step: attempt.step,
+        execution,
+        name: "result.txt",
+        size,
+        at: 1,
+      });
       for (const i of [0, 1])
         tx.table("activities").add({
           id: [attempt.id, String(i).padStart(8, "0")].join("/"),
           attempt: attempt.id,
           key: String(i),
-          activity: { id: String(i), status: "done", kind: "command", title: ["activity", i].join(" "), begin: i },
+          activity: {
+            id: String(i),
+            status: "done",
+            kind: "command",
+            title: ["activity", i].join(" "),
+            begin: i,
+          },
         });
     });
     const newest: string = await tool("read_step", { id: run, execution });
@@ -590,11 +911,18 @@ test("external agents use stdio against the server with a limited, revocable key
     const activity: string = await tool("read_step", { id: run, attempt: attempt.id });
     expect(activity.indexOf("activity 1")).toBeGreaterThan(0);
     expect(activity.indexOf("activity 1")).toBeLessThan(activity.indexOf("activity 0"));
-    expect(await tool("get_artifact", { id: run, name: "result.txt" })).toMatchObject({ text: "output data", artifact: { name: "result.txt" } });
+    expect(await tool("get_artifact", { id: run, name: "result.txt" })).toMatchObject({
+      text: "output data",
+      artifact: { name: "result.txt" },
+    });
     const another = id<"file">().parse(realClock.newId());
     const longName = ` ${"a".repeat(110)}.txt `;
     const binary = id<"file">().parse(realClock.newId());
-    const bytes = Buffer.concat([Buffer.alloc(11_980, 65), Buffer.from(issued.key), Buffer.from([233])]);
+    const bytes = Buffer.concat([
+      Buffer.alloc(11_980, 65),
+      Buffer.from(issued.key),
+      Buffer.from([233]),
+    ]);
     const saved = await files.save(
       binary,
       (async function* () {
@@ -608,20 +936,60 @@ test("external agents use stdio against the server with a limited, revocable key
       })(),
     );
     store.change((tx) => {
-      tx.table("artifacts").add({ id: another, run, step: attempt.step, execution, name: "result.txt", size: latin.size, at: 1 });
-      tx.table("artifacts").add({ id: binary, run, step: attempt.step, execution, name: longName, size: saved.size, at: 1 });
+      tx.table("artifacts").add({
+        id: another,
+        run,
+        step: attempt.step,
+        execution,
+        name: "result.txt",
+        size: latin.size,
+        at: 1,
+      });
+      tx.table("artifacts").add({
+        id: binary,
+        run,
+        step: attempt.step,
+        execution,
+        name: longName,
+        size: saved.size,
+        at: 1,
+      });
     });
     expect(await tool("get_artifact", { id: run, name: "result.txt" })).toMatchObject({
-      artifacts: expect.arrayContaining([{ id: artifact }, { id: another }].map((row) => expect.objectContaining(row))),
+      artifacts: expect.arrayContaining(
+        [{ id: artifact }, { id: another }].map((row) => expect.objectContaining(row)),
+      ),
     });
-    expect(await tool("get_artifact", { id: run, artifactId: artifact })).toMatchObject({ text: "output data" });
-    expect(await tool("get_artifact", { id: run, artifactId: another })).toMatchObject({ bytes: "6Q==", artifact: { url: url(`/api/files/${another}`) } });
+    expect(await tool("get_artifact", { id: run, artifactId: artifact })).toMatchObject({
+      text: "output data",
+    });
+    expect(await tool("get_artifact", { id: run, artifactId: another })).toMatchObject({
+      bytes: "6Q==",
+      artifact: { url: url(`/api/files/${another}`) },
+    });
     const chunk = await tool("get_artifact", { id: run, name: longName });
-    const tail = await tool("get_artifact", { id: run, artifactId: binary, offset: chunk.nextOffset });
-    const joined = Buffer.concat([Buffer.from(chunk.bytes, "base64"), Buffer.from(tail.bytes, "base64")]);
-    expect(joined.equals(Buffer.concat([Buffer.alloc(11_980, 65), Buffer.alloc(issued.key.length, 42), Buffer.from([233])]))).toBe(true);
+    const tail = await tool("get_artifact", {
+      id: run,
+      artifactId: binary,
+      offset: chunk.nextOffset,
+    });
+    const joined = Buffer.concat([
+      Buffer.from(chunk.bytes, "base64"),
+      Buffer.from(tail.bytes, "base64"),
+    ]);
+    expect(
+      joined.equals(
+        Buffer.concat([
+          Buffer.alloc(11_980, 65),
+          Buffer.alloc(issued.key.length, 42),
+          Buffer.from([233]),
+        ]),
+      ),
+    ).toBe(true);
     await files.remove(binary);
-    expect(await tool("get_artifact", { id: run, artifactId: binary }, true)).toContain(url(`/api/files/${binary}`));
+    expect(await tool("get_artifact", { id: run, artifactId: binary }, true)).toContain(
+      url(`/api/files/${binary}`),
+    );
 
     for (const trust of ["untrusted", "run_as_trusted"] as const) {
       store.change((tx) => {
@@ -631,18 +999,35 @@ test("external agents use stdio against the server with a limited, revocable key
       const hidden = await tool("get_run", { id: run });
       expect(hidden).toMatchObject({ id: run, trust, note: expect.stringContaining("strangers") });
       expect(hidden.inputs).toBeUndefined();
-      expect(await tool("read_step", { id: run, execution })).toContain(url(["/runs", run].join("/")));
-      expect(await tool("get_artifact", { id: run, name: "result.txt" })).not.toContain("output data");
-      if (trust === "untrusted") expect((await get(`/api/files/${artifact}`, asKey)).status).toBe(404);
+      expect(await tool("read_step", { id: run, execution })).toContain(
+        url(["/runs", run].join("/")),
+      );
+      expect(await tool("get_artifact", { id: run, name: "result.txt" })).not.toContain(
+        "output data",
+      );
+      if (trust === "untrusted")
+        expect((await get(`/api/files/${artifact}`, asKey)).status).toBe(404);
     }
     store.change((tx) => {
       const row = tx.table("runs").get(run);
       if (row) tx.table("runs").replace(row, { ...row, trust: "trusted" });
     });
 
-    const proposed = await tool("propose_pipeline", { project, id: pipeline, yaml: yaml.replace("echo hi", "echo goodbye"), why: "Use a farewell." });
+    const proposed = await tool("propose_pipeline", {
+      project,
+      id: pipeline,
+      yaml: yaml.replace("echo hi", "echo goodbye"),
+      why: "Use a farewell.",
+    });
     expect(await tool("get_proposal", { id: proposed.id })).toMatchObject({ state: "open" });
-    expect((await get(`/api/pipeline.get?input=${encodeURIComponent(JSON.stringify({ id: pipeline }))}`, ownerHeaders)).status).toBe(200);
+    expect(
+      (
+        await get(
+          `/api/pipeline.get?input=${encodeURIComponent(JSON.stringify({ id: pipeline }))}`,
+          ownerHeaders,
+        )
+      ).status,
+    ).toBe(200);
 
     for (const [action, input] of [
       ["pipeline.save", { project, id: pipeline, yaml }],
@@ -658,20 +1043,45 @@ test("external agents use stdio against the server with a limited, revocable key
     ] as const) {
       expect((await post(action, input, asKey)).status).toBe(403);
     }
-    expect((await write("pipeline.decide_proposal", { id: proposed.id, decision: "save" })).value).toMatchObject({ state: "saved", savedPipeline: pipeline });
+    expect(
+      (await write("pipeline.decide_proposal", { id: proposed.id, decision: "save" })).value,
+    ).toMatchObject({ state: "saved", savedPipeline: pipeline });
     expect(await tool("get_proposal", { id: proposed.id })).toMatchObject({ state: "saved" });
     const { value: audit } = await (await get("/api/system.audit", ownerHeaders)).json();
-    expect(audit.items.filter(({ action, who }: { action: string; who: string }) => action === "start.now" && who.includes("External agent"))).toHaveLength(2);
-    expect(audit.items).toContainEqual(expect.objectContaining({ action: "pipeline.propose", who: expect.stringContaining("External agent") }));
+    expect(
+      audit.items.filter(
+        ({ action, who }: { action: string; who: string }) =>
+          action === "start.now" && who.includes("External agent"),
+      ),
+    ).toHaveLength(2);
+    expect(audit.items).toContainEqual(
+      expect.objectContaining({
+        action: "pipeline.propose",
+        who: expect.stringContaining("External agent"),
+      }),
+    );
 
-    expect(await tool("wait_run", { id: run, seconds: 1 })).toMatchObject({ next: expect.stringContaining("wait_run") });
+    expect(await tool("wait_run", { id: run, seconds: 1 })).toMatchObject({
+      next: expect.stringContaining("wait_run"),
+    });
     const ask = store.change((tx) => {
       const owner = tx.table("users").find()[0]?.id;
       if (!owner) throw new Error("No owner was signed in.");
-      return services.inbox.ask(tx, { run, attempt: attempt.id, kind: "question", text: "Choose the next step.", mayAnswer: [owner] });
+      return services.inbox.ask(tx, {
+        run,
+        attempt: attempt.id,
+        kind: "question",
+        text: "Choose the next step.",
+        mayAnswer: [owner],
+      });
     });
-    expect(await tool("wait_run", { id: run, seconds: 30 })).toMatchObject({ owner: expect.stringContaining("/inbox"), next: "Call get_run for details." });
-    expect(await tool("get_run", { id: run })).toMatchObject({ questions: [{ text: "Choose the next step." }] });
+    expect(await tool("wait_run", { id: run, seconds: 30 })).toMatchObject({
+      owner: expect.stringContaining("/inbox"),
+      next: "Call get_run for details.",
+    });
+    expect(await tool("get_run", { id: run })).toMatchObject({
+      questions: [{ text: "Choose the next step." }],
+    });
     store.change((tx) => services.inbox.close(tx, ask, "cancelled"));
     const stopped = await tool("stop_run", { id: run });
     expect(stopped).toMatchObject({ run, state: "stopped" });
@@ -707,15 +1117,45 @@ test("opening a text review requires POST, the app origin and CSRF", async () =>
   const session = await signIn();
   const input = { id: `github:trigger:${"0".repeat(64)}` };
   const headers = { cookie: session.cookie, [CSRF_HEADER]: session.csrf };
-  expect((await get(`/api/trigger.text_review?input=${encodeURIComponent(JSON.stringify(input))}`, headers)).status).toBe(404);
-  expect((await post("trigger.text_review", input, { ...headers, origin: "http://evil.example" })).status).toBe(403);
-  expect((await post("trigger.text_review", input, { ...headers, [CSRF_HEADER]: "wrong" })).status).toBe(403);
-  const noVault = makeServices({ store, files, logs, backend: own, clock: realClock, agents: fakeAgents, about });
-  const withoutMasterKey = await serve({ services: noVault, store, files, pages, clock, backend: own }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
+  expect(
+    (
+      await get(
+        `/api/trigger.text_review?input=${encodeURIComponent(JSON.stringify(input))}`,
+        headers,
+      )
+    ).status,
+  ).toBe(404);
+  expect(
+    (await post("trigger.text_review", input, { ...headers, origin: "http://evil.example" }))
+      .status,
+  ).toBe(403);
+  expect(
+    (await post("trigger.text_review", input, { ...headers, [CSRF_HEADER]: "wrong" })).status,
+  ).toBe(403);
+  const noVault = makeServices({
+    store,
+    files,
+    logs,
+    backend: own,
+    clock: realClock,
+    agents: fakeAgents,
+    about,
+  });
+  const withoutMasterKey = await serve(
+    { services: noVault, store, files, pages, clock, backend: own },
+    { listener: "local", address, port: 0, hostname: "127.0.0.1" },
+  );
   try {
-    const response = await post("trigger.text_review", input, headers, `http://127.0.0.1:${withoutMasterKey.port}`);
+    const response = await post(
+      "trigger.text_review",
+      input,
+      headers,
+      `http://127.0.0.1:${withoutMasterKey.port}`,
+    );
     expect(response.headers.get("cache-control")).toBe("no-store");
-    expect(await response.json()).toMatchObject({ problems: [{ code: "unavailable", text: "The master key is unavailable." }] });
+    expect(await response.json()).toMatchObject({
+      problems: [{ code: "unavailable", text: "The master key is unavailable." }],
+    });
   } finally {
     withoutMasterKey.stop();
   }

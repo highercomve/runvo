@@ -2,21 +2,56 @@ import type { AskId, Given, Time } from "./base";
 import type { AttemptState } from "./runs";
 
 export type ActivityKind =
-  "message" | "thinking" | "tool_call" | "mcp_call" | "command" | "file_edit" | "search" | "subagent" | "permission" | "question" | "memory" | "plan" | "usage" | "error" | "unknown";
-/** One format for what any agent does. Drivers write it, the activity view draws it. */
-export type Activity = { id: string; parent?: string; kind: ActivityKind; status: "running" | "done" | "failed"; title: string; begin: Time; end?: Time; input?: unknown; result?: unknown };
+  | "message"
+  | "thinking"
+  | "tool_call"
+  | "mcp_call"
+  | "command"
+  | "file_edit"
+  | "search"
+  | "subagent"
+  | "permission"
+  | "question"
+  | "memory"
+  | "plan"
+  | "usage"
+  | "error"
+  | "unknown";
 
-/** What an agent did, oldest first and masked. `call` is one line for a tool call; `text` is its result, or what the agent said. */
+/** One format for what any agent does. Drivers write it, the activity view draws it. */
+export type Activity = {
+  id: string;
+  parent?: string;
+  kind: ActivityKind;
+  status: "running" | "done" | "failed";
+  title: string;
+  begin: Time;
+  end?: Time;
+  input?: unknown;
+  result?: unknown;
+};
+
+/**
+ * What an agent did, oldest first and masked. `call` is one line for a tool call; `text` is its
+ * result, or what the agent said.
+ */
 /** `missing`: some of it was removed, or never kept. */
 export type AgentHistory = { items: { call?: string; text?: string }[]; missing: boolean };
 
-/** Evidence the current CLI conversation must contain. Message ids name commands, which may include several answers. */
-export type SessionCheck = { turns: { message?: string; ended: boolean; nativeTurn?: string }[]; call?: string };
+/**
+ * Evidence the current CLI conversation must contain. Message ids name commands, which may include
+ * several answers.
+ */
+export type SessionCheck = {
+  turns: { message?: string; ended: boolean; nativeTurn?: string }[];
+  call?: string;
+};
 
 /** Model names or families as reported by the CLI, or every model of that CLI. */
 export type UsageWindow = { name: string; used: number; resetsAt?: Time; counts: "all" | string[] };
 
 export type AgentUse = { calls: number; milliseconds: number };
+
 /** The shim spool, read in order within one launch. */
 export type AgentSpoolEvent = { number: number; at: Time } & (
   | { is: "ready"; session?: string; model?: string }
@@ -37,7 +72,14 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
       used?: AgentUse;
     }
   | { is: "activity"; activity: Activity; savedCall?: string }
-  | { is: "asks"; ask: AskId; kind: "question" | "permission"; text: string; choices?: string[]; memories?: { open: number; all: number } }
+  | {
+      is: "asks";
+      ask: AskId;
+      kind: "question" | "permission";
+      text: string;
+      choices?: string[];
+      memories?: { open: number; all: number };
+    }
   | { is: "settled"; ask: AskId }
   | { is: "checkpointed" }
   | { is: "checkpoint_failed" }
@@ -53,13 +95,22 @@ export type AgentCommand =
 
 export type AgentMessage = {
   id: string;
-  kind: "prompt" | "answer" | "continue" | "closed" | "warning" | "expired" | "call_warning" | "record";
+  kind:
+    | "prompt"
+    | "answer"
+    | "continue"
+    | "closed"
+    | "warning"
+    | "expired"
+    | "call_warning"
+    | "record";
   text: string;
   /** The question that this answers. */
   about?: string;
   ask?: AskId;
   state: "due" | "handed" | "applied" | "in_doubt" | "withdrawn";
 };
+
 export type Wait = {
   for: "permission" | "question" | "finish" | "sign_in" | "quota" | "work_limit" | "quota_switch";
   ask?: AskId;
@@ -71,7 +122,14 @@ export type Wait = {
   /** `until`: the CLI must take it by then. Gone once it has. */
   decision?: { allow: boolean; until?: Time };
 };
-export type AgentEnding = { state: "failed" | "stopped" | "lost" | "replaced"; reason: string; force?: true; retry?: true };
+
+export type AgentEnding = {
+  state: "failed" | "stopped" | "lost" | "replaced";
+  reason: string;
+  force?: true;
+  retry?: true;
+};
+
 export type AgentFacts = {
   box: "off" | "starting" | "ready";
   spool: number;
@@ -81,7 +139,13 @@ export type AgentFacts = {
   waits: Wait[];
   requests: AskId[];
   inDoubt: { kind: "permission" | "call" | "turn"; text: string }[];
-  command?: { wire: AgentCommand; messages: string[]; until?: Time; humanCheckpoint?: true; saveFailed?: true };
+  command?: {
+    wire: AgentCommand;
+    messages: string[];
+    until?: Time;
+    humanCheckpoint?: true;
+    saveFailed?: true;
+  };
   ending?: AgentEnding;
   result?: { output: string };
   /** Set when the shim confirms that it saved the session for a checkpoint. */
@@ -105,7 +169,9 @@ export type AgentFacts = {
   outputCheck?: { turn: number; valid: boolean };
   corrected?: true;
   goingOn: number;
-  /** A saved Try again resets the count and clears the deadline, even if the reset is still ahead. */
+  /**
+   * A saved Try again resets the count and clears the deadline, even if the reset is still ahead.
+   */
   quota?: { count: number; deadline?: Time };
   /** Starts in a row that ended before the CLI could go on with `session`. */
   notLoaded?: number;
@@ -118,7 +184,15 @@ export type AgentFacts = {
   allowedCalls?: number;
   tryAt?: Time;
 };
-export type AgentSettings = { interactive: boolean; waitMs: number; onTimeout: "fail" | "continue"; callLimit?: number; workMs?: number; checkOutput?: boolean };
+
+export type AgentSettings = {
+  interactive: boolean;
+  waitMs: number;
+  onTimeout: "fail" | "continue";
+  callLimit?: number;
+  workMs?: number;
+  checkOutput?: boolean;
+};
 
 export type AgentEvent =
   | { is: "launch" }
@@ -127,8 +201,18 @@ export type AgentEvent =
   | { is: "output_checked"; turn: number; valid: boolean }
   | { is: "command_refused"; id: string; why: "too_late" | "turn_active" | "newer_turn" }
   /** Send after the execution is quiet and the spool has been drained. */
-  /** `again`: it never started, and that uses up no try. `history` is needed if the conversation can't be loaded. */
-  | { is: "gone"; spool: "read" | "unreadable"; ending?: AgentEnding; filesUnsafe?: true; again?: true; history?: AgentHistory }
+  /**
+   * `again`: it never started, and that uses up no try. `history` is needed if the conversation
+   * can't be loaded.
+   */
+  | {
+      is: "gone";
+      spool: "read" | "unreadable";
+      ending?: AgentEnding;
+      filesUnsafe?: true;
+      again?: true;
+      history?: AgentHistory;
+    }
   | { is: "end"; ending: AgentEnding }
   | { is: "answer"; ask: AskId; text: string }
   | { is: "permission"; ask: AskId; allow: boolean }
@@ -152,7 +236,12 @@ export type AgentJob =
 
 export interface AgentRules {
   begin(prompt: string, given: Given): AgentFacts;
-  next(facts: AgentFacts, event: AgentEvent, settings: AgentSettings, given: Given): { facts: AgentFacts; jobs: AgentJob[] };
+  next(
+    facts: AgentFacts,
+    event: AgentEvent,
+    settings: AgentSettings,
+    given: Given,
+  ): { facts: AgentFacts; jobs: AgentJob[] };
   resume(facts: AgentFacts, sendAgain: boolean, given: Given): AgentFacts;
   state(facts: AgentFacts): AttemptState;
 }

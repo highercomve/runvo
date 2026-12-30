@@ -1,13 +1,15 @@
 # Laws of Runvo
 
-These rules never change without the owner. A law is `agreed` only once the owner has said yes; until then it is `proposed`.
-[Lawgate](https://github.com/pantacor/lawgate) checks them with `bun run laws`: each law must hold, and a broken case of each must be noticed.
+These rules never change without the owner. A law is `agreed` only once the owner has said yes;
+until then it is `proposed`. [Lawgate](https://github.com/pantacor/lawgate) checks them with
+`bun run laws`: each law must hold, and a broken case of each must be noticed.
 
 ## Runs
 
 ### never-more-often-than-allowed
 
-A step's program starts once, and again only after your tap or a retry that the pipeline allows. This holds through crashes, lost replies and late messages.
+A step's program starts once, and again only after your tap or a retry that the pipeline allows.
+This holds through crashes, lost replies and late messages.
 
 - Source: owner decision 2026-12-27
 - Enforced by: test `laws::never-more-often-than-allowed`, script `tests/laws/bite.ts`
@@ -31,7 +33,8 @@ What was prepared before a crash of the runner never starts after it.
 
 ### done-means-files-are-safe
 
-A step counts as done only when its files are complete and safely on disk, so the next step never gets a part of them.
+A step counts as done only when its files are complete and safely on disk, so the next step never
+gets a part of them.
 
 - Source: owner decision 2026-12-27
 - Enforced by: test `laws::done-means-files-are-safe`, script `tests/laws/bite.ts`
@@ -39,7 +42,8 @@ A step counts as done only when its files are complete and safely on disk, so th
 
 ### unclear-waits-for-you
 
-A step whose end nobody knows is shown as unclear. It never counts as a success, and what may already have run doesn't run again without your tap.
+A step whose end nobody knows is shown as unclear. It never counts as a success, and what may
+already have run doesn't run again without your tap.
 
 - Source: owner decision 2026-12-27
 - Enforced by: test `laws::unclear-waits-for-you`, script `tests/laws/bite.ts`
@@ -55,7 +59,8 @@ Every line of a log is there exactly once, or the gap is shown.
 
 ### next-step-waits-for-the-group
 
-The step after parallel steps starts only when each of them succeeded, was skipped, or may fail; never after a Stop.
+The step after parallel steps starts only when each of them succeeded, was skipped, or may fail;
+never after a Stop.
 
 - Source: owner decision 2026-12-27
 - Enforced by: test `laws::next-step-waits-for-the-group`, script `tests/laws/bite.ts`
@@ -123,7 +128,8 @@ Nobody but the owner can do anything, with any action.
 
 ### programs-never-approve
 
-The main agent and the CLI can never answer a permission, an approval or a work limit, never "continue anyway", and never save a secret or make a key without you.
+The main agent and the CLI can never answer a permission, an approval or a work limit, never
+"continue anyway", and never save a secret or make a key without you.
 
 - Source: owner decision 2026-12-27
 - Enforced by: test `laws::programs-never-approve`, script `tests/laws/bite.ts`

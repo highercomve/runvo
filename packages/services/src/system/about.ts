@@ -6,14 +6,25 @@ import type { System } from "../interfaces";
 const LIMIT = 3000;
 const AGENTS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
-/** The versions of everything that runs. The runner is asked once; its answer, or that it gave none, is kept until the server starts again. */
-export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store" | "backend" | "about" | "clock">): System["system.about"] {
+/**
+ * The versions of everything that runs. The runner is asked once; its answer, or that it gave none,
+ * is kept until the server starts again.
+ */
+export function aboutRunvo({
+  store,
+  backend,
+  about,
+  clock,
+}: Pick<Ports, "store" | "backend" | "about" | "clock">): System["system.about"] {
   type Answer = Awaited<ReturnType<typeof backend.versions>> | { unknown: string };
   let asked: Promise<Answer> | undefined;
   let answer: Answer = { unknown: "asking the runner" };
   async function ask(): Promise<Answer> {
     const late = Promise.withResolvers<Answer>();
-    const timer = setTimeout(() => late.resolve({ unknown: "the runner didn't answer in time" }), LIMIT);
+    const timer = setTimeout(
+      () => late.resolve({ unknown: "the runner didn't answer in time" }),
+      LIMIT,
+    );
     try {
       return await Promise.race([backend.versions(), late.promise]);
     } catch {
@@ -26,7 +37,9 @@ export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store"
     if (!about) return refuse("unavailable", "This server doesn't know its version.");
     asked ??= ask().then((result) => {
       answer = result;
-      store.change((tx) => tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } }));
+      store.change((tx) =>
+        tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } }),
+      );
       return result;
     });
     const seen = wait ? await asked : answer;
@@ -41,10 +54,23 @@ export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store"
       }));
     const result: About = {
       ...(about.updatedAt !== undefined && { updatedAt: about.updatedAt }),
-      parts: { server: { ...about.build, ...(about.updatedAt !== undefined && { updatedAt: about.updatedAt }) }, runner: told?.runner ?? unknown, proxy: told?.proxy ?? unknown },
+      parts: {
+        server: {
+          ...about.build,
+          ...(about.updatedAt !== undefined && { updatedAt: about.updatedAt }),
+        },
+        runner: told?.runner ?? unknown,
+        proxy: told?.proxy ?? unknown,
+      },
       schema: about.schema,
-      agents: Object.entries(AGENTS).map(([cli, name]) => ({ name, version: told?.agents[cli] ?? unknown })),
-      tools: (["gh", "glab"] as const).map((name) => ({ name, ...(told?.tools[name] ?? { version: unknown }) })),
+      agents: Object.entries(AGENTS).map(([cli, name]) => ({
+        name,
+        version: told?.agents[cli] ?? unknown,
+      })),
+      tools: (["gh", "glab"] as const).map((name) => ({
+        name,
+        ...(told?.tools[name] ?? { version: unknown }),
+      })),
       added: added.sort((a, b) => a.name.localeCompare(b.name)),
       underneath: [
         { name: "Bun", version: { version: about.bun } },

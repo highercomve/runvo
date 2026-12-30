@@ -18,7 +18,9 @@ export const policyRules: PolicyRules = {
         if (step.type !== "script" || repair) {
           problems.push({
             code: "not_allowed",
-            text: repair ? `Step "${repair.of}" uses an agent to fix failures.` : `Step "${step.id}" cannot run from outside. Only script steps are allowed.`,
+            text: repair
+              ? `Step "${repair.of}" uses an agent to fix failures.`
+              : `Step "${step.id}" cannot run from outside. Only script steps are allowed.`,
             at: { step: step.id, field: "type" },
           });
         }

@@ -1,11 +1,31 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ConversationId, type ExecutionId, type FileId, id, type RunId } from "@runvo/core";
-import { BACKUP_MAGIC, cleanupBackupTemps, createBackup, newRecoveryKey, openFiles, openLogs, openVault, prepareRestoredStore, readRecoveryKey, sealMaster, verifyBackup } from "./index";
+import {
+  BACKUP_MAGIC,
+  cleanupBackupTemps,
+  createBackup,
+  newRecoveryKey,
+  openFiles,
+  openLogs,
+  openVault,
+  prepareRestoredStore,
+  readRecoveryKey,
+  sealMaster,
+  verifyBackup,
+} from "./index";
 import { createStore, openStore } from "./store";
 
 function makeTemp(prefix = "runvo-backup-test-"): string {
@@ -47,12 +67,29 @@ function setupSource(base: string, opts: { withRecovery?: boolean; installation?
     store.change((tx) => {
       tx.table("settings").add({
         id: "recovery",
-        value: { publicKey: rec.value.publicKey, sealed: sealMaster(masterKey, rec.value.publicKey), version: 1, confirmedAt: 1000 },
+        value: {
+          publicKey: rec.value.publicKey,
+          sealed: sealMaster(masterKey, rec.value.publicKey),
+          version: 1,
+          confirmedAt: 1000,
+        },
       });
     });
   }
 
-  return { installation, appDir, filesDir, logsDir, keysDir, dbPath, store, files, logs, recoveryKey, masterKey };
+  return {
+    installation,
+    appDir,
+    filesDir,
+    logsDir,
+    keysDir,
+    dbPath,
+    store,
+    files,
+    logs,
+    recoveryKey,
+    masterKey,
+  };
 }
 
 describe("backup format, verification and restore", () => {
@@ -73,7 +110,15 @@ describe("backup format, verification and restore", () => {
       await src.logs.confirm(execId, 2);
 
       src.store.change((tx) => {
-        tx.table("artifacts").add({ id: artId, run: "run-1" as RunId, step: "build" as never, execution: execId, name: "out.txt", size: 19, at: 5000 });
+        tx.table("artifacts").add({
+          id: artId,
+          run: "run-1" as RunId,
+          step: "build" as never,
+          execution: execId,
+          name: "out.txt",
+          size: 19,
+          at: 5000,
+        });
         tx.table("executions").add({
           id: execId,
           run: "run-1" as RunId,
@@ -105,7 +150,11 @@ describe("backup format, verification and restore", () => {
       expect(created.manifest.version).toBe(2);
       expect(created.manifest.originals).toEqual([src.installation]);
       // Keys, runner.db, sessions never in backup
-      expect(created.manifest.files.some((f) => f.name.includes("master") || f.name === "seal" || f.name === "runner.db")).toBe(false);
+      expect(
+        created.manifest.files.some(
+          (f) => f.name.includes("master") || f.name === "seal" || f.name === "runner.db",
+        ),
+      ).toBe(false);
 
       // Valid verify with recovery key
       const verified = verifyBackup(backupFile, { recoveryKey: src.recoveryKey });
@@ -123,7 +172,9 @@ describe("backup format, verification and restore", () => {
       // Without recovery key warns, unless allowUnsealed is set
       const noKey = verifyBackup(backupFile);
       expect(noKey.ok).toBe(false);
-      expect(noKey.ok ? "" : noKey.problems[0]?.text).toContain("Nobody can tell whether this backup was changed");
+      expect(noKey.ok ? "" : noKey.problems[0]?.text).toContain(
+        "Nobody can tell whether this backup was changed",
+      );
       const noKeyAllowed = verifyBackup(backupFile, { allowUnsealed: true });
       expect(noKeyAllowed.ok).toBe(true);
       if (noKeyAllowed.ok) {
@@ -133,7 +184,13 @@ describe("backup format, verification and restore", () => {
 
       // Flipping any byte anywhere in the file is noticed
       const original = readFileSync(backupFile);
-      for (const offset of [0, 20, Math.floor(original.byteLength / 2), original.byteLength - 10, original.byteLength - 1]) {
+      for (const offset of [
+        0,
+        20,
+        Math.floor(original.byteLength / 2),
+        original.byteLength - 10,
+        original.byteLength - 1,
+      ]) {
         const corrupted = Buffer.from(original);
         corrupted[offset] = (corrupted[offset] ?? 0) ^ 0xff;
         const badPath = join(base, `bad-${offset}.rvb`);
@@ -192,7 +249,10 @@ describe("backup format, verification and restore", () => {
         onPhase: async (phase) => {
           if (phase === "files") {
             // Simulate concurrent log writes AFTER the snapshot was taken
-            await src.logs.append(execId, [logLine(2, "c-after-snapshot"), logLine(3, "d-after-snapshot")]);
+            await src.logs.append(execId, [
+              logLine(2, "c-after-snapshot"),
+              logLine(3, "d-after-snapshot"),
+            ]);
           }
         },
       });
@@ -220,7 +280,16 @@ describe("backup format, verification and restore", () => {
       const len = Buffer.alloc(4);
       len.writeUInt32BE(Buffer.byteLength(evilHeader), 0);
       const evilPath = join(base, "evil.rvb");
-      writeFileSync(evilPath, Buffer.concat([Buffer.from(BACKUP_MAGIC), len, Buffer.from(evilHeader), Buffer.from("abc"), Buffer.alloc(4)]));
+      writeFileSync(
+        evilPath,
+        Buffer.concat([
+          Buffer.from(BACKUP_MAGIC),
+          len,
+          Buffer.from(evilHeader),
+          Buffer.from("abc"),
+          Buffer.alloc(4),
+        ]),
+      );
       expect(verifyBackup(evilPath, { allowUnsealed: true }).ok).toBe(false);
 
       // Craft an archive with unknown kind
@@ -228,7 +297,10 @@ describe("backup format, verification and restore", () => {
       const unkLen = Buffer.alloc(4);
       unkLen.writeUInt32BE(Buffer.byteLength(unkHeader), 0);
       const unkPath = join(base, "unk.rvb");
-      writeFileSync(unkPath, Buffer.concat([Buffer.from(BACKUP_MAGIC), unkLen, Buffer.from(unkHeader), Buffer.alloc(4)]));
+      writeFileSync(
+        unkPath,
+        Buffer.concat([Buffer.from(BACKUP_MAGIC), unkLen, Buffer.from(unkHeader), Buffer.alloc(4)]),
+      );
       expect(verifyBackup(unkPath, { allowUnsealed: true }).ok).toBe(false);
 
       // Failure during backup leaves no file at the final path
@@ -257,8 +329,20 @@ describe("backup format, verification and restore", () => {
     try {
       const src = setupSource(base, { withRecovery: true, installation: "orig-1" });
       const agent = { id: "reviewer", version: 1, archived: true };
-      const agentVersion = { id: "reviewer@1", version: 1, name: agent.id, purpose: "Review a patch", definition: { cli: "claude", instructions: "Review the changes.", max_tool_calls: 10 } };
-      const skill = { id: "skill-1", name: "review", description: "Review a patch", on: false, revision: "revision-1" };
+      const agentVersion = {
+        id: "reviewer@1",
+        version: 1,
+        name: agent.id,
+        purpose: "Review a patch",
+        definition: { cli: "claude", instructions: "Review the changes.", max_tool_calls: 10 },
+      };
+      const skill = {
+        id: "skill-1",
+        name: "review",
+        description: "Review a patch",
+        on: false,
+        revision: "revision-1",
+      };
       const files = [
         { path: "SKILL.md", text: "---\nname: review\ndescription: Review a patch\n---\n" },
         { path: "notes.txt", text: "Keep notes." },
@@ -267,7 +351,13 @@ describe("backup format, verification and restore", () => {
       const finished = id<"execution">().parse("01900000-0000-7000-8000-000000000011");
       const active = id<"execution">().parse("01900000-0000-7000-8000-000000000012");
       const attempt = id<"attempt">().parse("01900000-0000-7000-8000-000000000013");
-      const explanation = { source: attempt, result: { state: "done" as const, answer: { cause: "Missing file.", sure: "high" as const, lines: ["file missing"] } } };
+      const explanation = {
+        source: attempt,
+        result: {
+          state: "done" as const,
+          answer: { cause: "Missing file.", sure: "high" as const, lines: ["file missing"] },
+        },
+      };
       const project = id<"project">().parse(Bun.randomUUIDv7());
       const hookId = Bun.randomUUIDv7();
       const address = `https://receiver.example/${Bun.randomUUIDv7()}`;
@@ -289,11 +379,22 @@ describe("backup format, verification and restore", () => {
         last: { at: 1000, status: 204 },
       };
       src.store.change((tx) => {
-        tx.table("projects").add({ id: project, name: "Site", createdBy: { user: subscriber }, createdAt: 1000, webhooks: [hook] });
+        tx.table("projects").add({
+          id: project,
+          name: "Site",
+          createdBy: { user: subscriber },
+          createdAt: 1000,
+          webhooks: [hook],
+        });
         tx.table("saved_agents").add(agent);
         tx.table("saved_agent_versions").add(agentVersion);
         tx.table("skills").add(skill);
-        tx.table("skill_revisions").add({ id: skill.revision, name: skill.name, description: skill.description, files });
+        tx.table("skill_revisions").add({
+          id: skill.revision,
+          name: skill.name,
+          description: skill.description,
+          files,
+        });
         tx.table("runs").add({
           id: "run-active" as RunId,
           project: "proj-1" as never,
@@ -311,7 +412,18 @@ describe("backup format, verification and restore", () => {
             state: "running",
             wantStop: false,
             basis: 1,
-            attempts: [{ id: "att-1" as never, step: "build" as never, epoch: 1, state: "running", held: false, tries: 1, quiet: false, resumeUntil: 999999 }],
+            attempts: [
+              {
+                id: "att-1" as never,
+                step: "build" as never,
+                epoch: 1,
+                state: "running",
+                held: false,
+                tries: 1,
+                quiet: false,
+                resumeUntil: 999999,
+              },
+            ],
           },
         });
         const queued = tx.table("runs").get("run-active" as RunId);
@@ -321,9 +433,24 @@ describe("backup format, verification and restore", () => {
           id: "run-cleanup" as RunId,
           startKey: "sk-cleanup",
           state: "failed",
-          facts: { ...queued.facts, id: "run-cleanup" as RunId, state: "failed", attempts: [], restartsExpired: true, spaceReleasedAt: 1100 },
+          facts: {
+            ...queued.facts,
+            id: "run-cleanup" as RunId,
+            state: "failed",
+            attempts: [],
+            restartsExpired: true,
+            spaceReleasedAt: 1100,
+          },
         });
-        tx.jobs.add({ key: "tidy_up:queued", job: { do: "tidy_up", spaceCleanup: [{ run: "run-cleanup" as RunId, generations: [], executions: [finished] }] } });
+        tx.jobs.add({
+          key: "tidy_up:queued",
+          job: {
+            do: "tidy_up",
+            spaceCleanup: [
+              { run: "run-cleanup" as RunId, generations: [], executions: [finished] },
+            ],
+          },
+        });
         for (const execution of [finished, active]) {
           const done = execution === finished;
           tx.table("executions").add({
@@ -341,8 +468,19 @@ describe("backup format, verification and restore", () => {
             explanation: done ? explanation : { source: attempt },
           });
         }
-        tx.table("sessions").add({ id: "sess-1", user: "u1" as never, listener: "local", csrf: "c", createdAt: 1000, lastUsed: 1000, until: 999999 });
-        tx.table("settings").add({ id: "push_vapid", value: { publicKey: "public", sealed: "sealed-vapid" } });
+        tx.table("sessions").add({
+          id: "sess-1",
+          user: "u1" as never,
+          listener: "local",
+          csrf: "c",
+          createdAt: 1000,
+          lastUsed: 1000,
+          until: 999999,
+        });
+        tx.table("settings").add({
+          id: "push_vapid",
+          value: { publicKey: "public", sealed: "sealed-vapid" },
+        });
         tx.table("telegram_bot").add({
           id: "telegram",
           generation: "original",
@@ -352,15 +490,60 @@ describe("backup format, verification and restore", () => {
           notices: ["failed"],
           account: { id: "41", name: "Sam", user: subscriber },
         });
-        tx.table("telegram_updates").add({ id: id<"request">().parse(Bun.randomUUIDv7()), generation: "original", remote: 30, at: 1000, text: "/runs" });
-        tx.table("telegram_messages").add({ id: "notice", generation: "original", at: 1000, text: "Run failed" });
-        tx.table("push_subscriptions").add({ id: "sub-1", user: subscriber, session: "sess-1", device: "device-1", endpoint: "https://push.apple.com/endpoint", p256dh: "public", auth: "fixture" });
-        tx.table("push_batches").add({ id: "batch-1", user: subscriber, nextAt: 3000, pending: [{ test: "sub-1" }] });
+        tx.table("telegram_updates").add({
+          id: id<"request">().parse(Bun.randomUUIDv7()),
+          generation: "original",
+          remote: 30,
+          at: 1000,
+          text: "/runs",
+        });
+        tx.table("telegram_messages").add({
+          id: "notice",
+          generation: "original",
+          at: 1000,
+          text: "Run failed",
+        });
+        tx.table("push_subscriptions").add({
+          id: "sub-1",
+          user: subscriber,
+          session: "sess-1",
+          device: "device-1",
+          endpoint: "https://push.apple.com/endpoint",
+          p256dh: "public",
+          auth: "fixture",
+        });
+        tx.table("push_batches").add({
+          id: "batch-1",
+          user: subscriber,
+          nextAt: 3000,
+          pending: [{ test: "sub-1" }],
+        });
         tx.jobs.add({ key: "push:batch-1", job: { do: "push", batch: "batch-1" } });
-        tx.table("api_keys").add({ id: "key-1", user: "u1" as never, name: "cli", hash: "h", may: "read", projects: "all", createdAt: 1000 });
-        tx.table("logins").add({ id: "login-1" as never, agent: "claude", folder: "folder of a login", account: "me@example.com" });
+        tx.table("api_keys").add({
+          id: "key-1",
+          user: "u1" as never,
+          name: "cli",
+          hash: "h",
+          may: "read",
+          projects: "all",
+          createdAt: 1000,
+        });
+        tx.table("logins").add({
+          id: "login-1" as never,
+          agent: "claude",
+          folder: "folder of a login",
+          account: "me@example.com",
+        });
         tx.jobs.add({ key: "j1", job: { do: "tidy_up" } });
-        tx.table("asks").add({ id: "ask-1" as never, kind: "approval", title: "ok?", text: "ok?", mayAnswer: [], basis: "b", state: "open" });
+        tx.table("asks").add({
+          id: "ask-1" as never,
+          kind: "approval",
+          title: "ok?",
+          text: "ok?",
+          mayAnswer: [],
+          basis: "b",
+          state: "open",
+        });
         tx.table("start_requests").add({
           id: "sr-1",
           pipeline: "pipe-1" as never,
@@ -388,8 +571,15 @@ describe("backup format, verification and restore", () => {
       raw.close(true);
 
       const reopen = openStore(src.dbPath, 1024 * 1024, src.installation);
-      const backupSettings = { frequency: "weekly", hour: 7, timeZone: "America/New_York", limitBytes: 300_000_000 };
-      reopen.change((tx) => tx.table("settings").add({ id: "backup_settings", value: backupSettings }));
+      const backupSettings = {
+        frequency: "weekly",
+        hour: 7,
+        timeZone: "America/New_York",
+        limitBytes: 300_000_000,
+      };
+      reopen.change((tx) =>
+        tx.table("settings").add({ id: "backup_settings", value: backupSettings }),
+      );
       const backupFile = join(base, "full.rvb");
       await createBackup({
         to: backupFile,
@@ -404,12 +594,27 @@ describe("backup format, verification and restore", () => {
 
       // Credentials must be absent from the archive itself, including SQLite free pages.
       const extractSnapshot = join(base, "snapshot-only");
-      const snapshotCheck = verifyBackup(backupFile, { recoveryKey: src.recoveryKey, extractTo: extractSnapshot });
+      const snapshotCheck = verifyBackup(backupFile, {
+        recoveryKey: src.recoveryKey,
+        extractTo: extractSnapshot,
+      });
       expect(snapshotCheck.ok).toBe(true);
       const snapshotDb = new Database(join(extractSnapshot, "app", "app.db"), { readonly: true });
-      expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM sessions").get()?.count).toBe(0);
-      expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM api_keys").get()?.count).toBe(0);
-      expect(snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM settings WHERE id = 'setup_code'").get()?.count).toBe(0);
+      expect(
+        snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM sessions").get()
+          ?.count,
+      ).toBe(0);
+      expect(
+        snapshotDb.prepare<{ count: number }, []>("SELECT COUNT(*) AS count FROM api_keys").get()
+          ?.count,
+      ).toBe(0);
+      expect(
+        snapshotDb
+          .prepare<{ count: number }, []>(
+            "SELECT COUNT(*) AS count FROM settings WHERE id = 'setup_code'",
+          )
+          .get()?.count,
+      ).toBe(0);
       snapshotDb.close(false);
       expect(readFileSync(backupFile).includes(Buffer.from("sess-1"))).toBe(false);
       expect(readFileSync(backupFile).includes(Buffer.from("folder of a login"))).toBe(false);
@@ -442,27 +647,97 @@ describe("backup format, verification and restore", () => {
       expect(readFileSync(join(keys1, "master.1"))).toEqual(src.masterKey);
 
       const checkDb1 = new Database(join(extract1, "app", "app.db"), { readonly: true });
-      expect(checkDb1.query("SELECT json_extract(body, '$.value') AS value FROM settings WHERE id = 'backup_settings'").get()).toEqual({ value: JSON.stringify(backupSettings) });
-      expect(checkDb1.query("SELECT json_extract(body, '$.webhooks[0]') AS address FROM projects").get()).toEqual({ address: JSON.stringify({ ...hook, on: false }) });
-      const runRow1 = JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-active'").get()?.body ?? "{}");
+      expect(
+        checkDb1
+          .query(
+            "SELECT json_extract(body, '$.value') AS value FROM settings WHERE id = 'backup_settings'",
+          )
+          .get(),
+      ).toEqual({ value: JSON.stringify(backupSettings) });
+      expect(
+        checkDb1.query("SELECT json_extract(body, '$.webhooks[0]') AS address FROM projects").get(),
+      ).toEqual({ address: JSON.stringify({ ...hook, on: false }) });
+      const runRow1 = JSON.parse(
+        checkDb1
+          .prepare<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-active'")
+          .get()?.body ?? "{}",
+      );
       expect(runRow1.state).toBe("interrupted");
       expect(runRow1.facts.restartsExpired).toBe(true);
-      const pendingCleanup = JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-cleanup'").get()?.body ?? "{}");
-      expect(pendingCleanup).toMatchObject({ spaceCleanupEnded: true, facts: { restartsExpired: true, spaceReleasedAt: 1100 } });
+      const pendingCleanup = JSON.parse(
+        checkDb1.query<{ body: string }, []>("SELECT body FROM runs WHERE id = 'run-cleanup'").get()
+          ?.body ?? "{}",
+      );
+      expect(pendingCleanup).toMatchObject({
+        spaceCleanupEnded: true,
+        facts: { restartsExpired: true, spaceReleasedAt: 1100 },
+      });
       expect(pendingCleanup.spaceFreedAt).toBeUndefined();
-      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions").get()?.c).toBe(0);
-      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM logins").get()?.c).toBe(0);
-      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM api_keys").get()?.c).toBe(0);
-      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM jobs").get()?.c).toBe(0);
-      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM asks WHERE id = 'ask-1'").get()?.body ?? "{}").state).toBe("cancelled");
-      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM start_requests WHERE id = 'sr-1'").get()?.body ?? "{}").state).toBe("refused");
-      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false });
-      expect(JSON.parse(checkDb1.prepare<{ body: string }, []>("SELECT body FROM settings WHERE id = 'standby'").get()?.body ?? "{}").value.originals).toEqual(["orig-1"]);
-      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM settings WHERE id IN ('locked', 'update')").get()?.c).toBe(0);
-      expect(checkDb1.query("SELECT count(*) AS count FROM push_batches").get()).toEqual({ count: 0 });
-      expect(checkDb1.query("SELECT json_extract(body, '$.session') AS session FROM push_subscriptions").get()).toEqual({ session: "" });
-      expect(checkDb1.query("SELECT json_extract(body, '$.value.sealed') AS sealed FROM settings WHERE id = 'push_vapid'").get()).toEqual({ sealed: "sealed-vapid" });
-      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}")).toEqual({
+      expect(
+        checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM sessions").get()?.c,
+      ).toBe(0);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM logins").get()?.c).toBe(
+        0,
+      );
+      expect(
+        checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM api_keys").get()?.c,
+      ).toBe(0);
+      expect(checkDb1.prepare<{ c: number }, []>("SELECT COUNT(*) AS c FROM jobs").get()?.c).toBe(
+        0,
+      );
+      expect(
+        JSON.parse(
+          checkDb1.prepare<{ body: string }, []>("SELECT body FROM asks WHERE id = 'ask-1'").get()
+            ?.body ?? "{}",
+        ).state,
+      ).toBe("cancelled");
+      expect(
+        JSON.parse(
+          checkDb1
+            .prepare<{ body: string }, []>("SELECT body FROM start_requests WHERE id = 'sr-1'")
+            .get()?.body ?? "{}",
+        ).state,
+      ).toBe("refused");
+      expect(
+        JSON.parse(
+          checkDb1.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()
+            ?.body ?? "{}",
+        ),
+      ).toMatchObject({ on: false });
+      expect(
+        JSON.parse(
+          checkDb1
+            .prepare<{ body: string }, []>("SELECT body FROM settings WHERE id = 'standby'")
+            .get()?.body ?? "{}",
+        ).value.originals,
+      ).toEqual(["orig-1"]);
+      expect(
+        checkDb1
+          .prepare<{ c: number }, []>(
+            "SELECT COUNT(*) AS c FROM settings WHERE id IN ('locked', 'update')",
+          )
+          .get()?.c,
+      ).toBe(0);
+      expect(checkDb1.query("SELECT count(*) AS count FROM push_batches").get()).toEqual({
+        count: 0,
+      });
+      expect(
+        checkDb1
+          .query("SELECT json_extract(body, '$.session') AS session FROM push_subscriptions")
+          .get(),
+      ).toEqual({ session: "" });
+      expect(
+        checkDb1
+          .query(
+            "SELECT json_extract(body, '$.value.sealed') AS sealed FROM settings WHERE id = 'push_vapid'",
+          )
+          .get(),
+      ).toEqual({ sealed: "sealed-vapid" });
+      expect(
+        JSON.parse(
+          checkDb1.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}",
+        ),
+      ).toEqual({
         id: "telegram",
         generation: "original",
         projects: "all",
@@ -473,23 +748,47 @@ describe("backup format, verification and restore", () => {
       expect(checkDb1.query("SELECT id FROM telegram_questions").all()).toEqual([]);
       expect(checkDb1.query("SELECT id FROM telegram_updates").all()).toEqual([]);
       expect(checkDb1.query("SELECT id FROM telegram_messages").all()).toEqual([]);
-      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skills").get()?.body ?? "{}")).toEqual(skill);
-      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM skill_revisions").get()?.body ?? "{}").files).toEqual(files);
-      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agents").get()?.body ?? "{}")).toEqual(agent);
-      expect(JSON.parse(checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agent_versions").get()?.body ?? "{}")).toEqual(agentVersion);
-      const execution = checkDb1.query<{ body: string }, [string]>("SELECT body FROM executions WHERE id = ?");
+      expect(
+        JSON.parse(
+          checkDb1.query<{ body: string }, []>("SELECT body FROM skills").get()?.body ?? "{}",
+        ),
+      ).toEqual(skill);
+      expect(
+        JSON.parse(
+          checkDb1.query<{ body: string }, []>("SELECT body FROM skill_revisions").get()?.body ??
+            "{}",
+        ).files,
+      ).toEqual(files);
+      expect(
+        JSON.parse(
+          checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agents").get()?.body ?? "{}",
+        ),
+      ).toEqual(agent);
+      expect(
+        JSON.parse(
+          checkDb1.query<{ body: string }, []>("SELECT body FROM saved_agent_versions").get()
+            ?.body ?? "{}",
+        ),
+      ).toEqual(agentVersion);
+      const execution = checkDb1.query<{ body: string }, [string]>(
+        "SELECT body FROM executions WHERE id = ?",
+      );
       expect(JSON.parse(execution.get(finished)?.body ?? "{}").explanation).toEqual(explanation);
       expect(JSON.parse(execution.get(active)?.body ?? "{}")).toMatchObject({
         cleaned: true,
         logOver: true,
-        explanation: { result: { state: "failed", reason: "The explanation was interrupted by restore." } },
+        explanation: {
+          result: { state: "failed", reason: "The explanation was interrupted by restore." },
+        },
       });
       checkDb1.close(false);
       const restored = openStore(join(extract1, "app", "app.db"), 1024 * 1024, "new-1");
       const opened = openVault(restored, keys1);
       if (!opened.ok) throw new Error("Restored vault missing.");
       const restoredHook = restored.read((tx) => tx.table("projects").get(project)?.webhooks?.[0]);
-      expect(Boolean(restoredHook && opened.value.open(restoredHook.sealed, hookId, 1) === address)).toBe(true);
+      expect(
+        Boolean(restoredHook && opened.value.open(restoredHook.sealed, hookId, 1) === address),
+      ).toBe(true);
       restored.change((tx) => tx.table("runs").remove("run-active" as RunId));
       expect(restored.read((tx) => tx.table("executions").get(finished))).toBeUndefined();
       expect(restored.read((tx) => tx.table("executions").get(active))).toBeUndefined();
@@ -513,18 +812,39 @@ describe("backup format, verification and restore", () => {
       expect(readFileSync(join(keys2, "master.1")).equals(src.masterKey)).toBe(false);
       expect(existsSync(join(keys2, "seal"))).toBe(false);
       const checkDb2 = new Database(join(extract2, "app", "app.db"), { readonly: true });
-      expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
-      expect(JSON.parse(checkDb2.prepare<{ body: string }, []>("SELECT body FROM connections WHERE id = 'c1'").get()?.body ?? "{}")).toMatchObject({ on: false, problem: "Enter it again." });
-      expect(JSON.parse(checkDb2.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}")).toEqual({
+      expect(
+        JSON.parse(
+          checkDb2.prepare<{ body: string }, []>("SELECT body FROM secrets WHERE id = 's1'").get()
+            ?.body ?? "{}",
+        ),
+      ).toMatchObject({ on: false, problem: "Enter it again." });
+      expect(
+        JSON.parse(
+          checkDb2
+            .prepare<{ body: string }, []>("SELECT body FROM connections WHERE id = 'c1'")
+            .get()?.body ?? "{}",
+        ),
+      ).toMatchObject({ on: false, problem: "Enter it again." });
+      expect(
+        JSON.parse(
+          checkDb2.query<{ body: string }, []>("SELECT body FROM telegram_bot").get()?.body ?? "{}",
+        ),
+      ).toEqual({
         id: "telegram",
         generation: "original",
         projects: "all",
         notices: ["failed"],
         on: false,
       });
-      expect(checkDb2.query("SELECT count(*) AS count FROM push_subscriptions").get()).toEqual({ count: 0 });
+      expect(checkDb2.query("SELECT count(*) AS count FROM push_subscriptions").get()).toEqual({
+        count: 0,
+      });
       expect(checkDb2.query("SELECT id FROM settings WHERE id = 'push_vapid'").get()).toBeNull();
-      expect(checkDb2.query("SELECT json_extract(body, '$.webhooks[0].sealed') AS sealed FROM projects").get()).toEqual({ sealed: "" });
+      expect(
+        checkDb2
+          .query("SELECT json_extract(body, '$.webhooks[0].sealed') AS sealed FROM projects")
+          .get(),
+      ).toEqual({ sealed: "" });
       checkDb2.close(false);
     } finally {
       rmSync(base, { recursive: true, force: true });
@@ -542,7 +862,14 @@ describe("backup format, verification and restore", () => {
         database: dbPath,
         installation: "new-1",
         keysDir: join(base, "keys"),
-        manifest: { kind: "manifest", version: 1, createdAt: 1, originals: [], files: [], sealed: false },
+        manifest: {
+          kind: "manifest",
+          version: 1,
+          createdAt: 1,
+          originals: [],
+          files: [],
+          sealed: false,
+        },
         now: 1,
       });
       expect(res.ok).toBe(false);
@@ -557,7 +884,13 @@ describe("backup format, verification and restore", () => {
     try {
       const src = setupSource(base);
       const file = join(base, "plain.rvb");
-      await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+      await createBackup({
+        to: file,
+        snapshot: (to) => src.store.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+        installation: src.installation,
+      });
       const bytes = readFileSync(file);
       const changed = Buffer.from(bytes);
       const needle = Buffer.from(src.installation);
@@ -567,7 +900,9 @@ describe("backup format, verification and restore", () => {
       const bad = join(base, "changed.rvb");
       writeFileSync(bad, changed);
       expect(verifyBackup(bad, { allowUnsealed: true }).ok).toBe(false);
-      expect(verifyBackup(file, { recoveryKey: newRecoveryKey(), allowUnsealed: true }).ok).toBe(false);
+      expect(verifyBackup(file, { recoveryKey: newRecoveryKey(), allowUnsealed: true }).ok).toBe(
+        false,
+      );
       src.store.close();
     } finally {
       rmSync(base, { recursive: true, force: true });
@@ -578,9 +913,24 @@ describe("backup format, verification and restore", () => {
     const base = makeTemp();
     try {
       const src = setupSource(base);
-      src.store.change((tx) => tx.table("artifacts").add({ id: "missing-artifact" as FileId, run: "run-1" as RunId, step: "s" as never, execution: "e" as ExecutionId, name: "a", size: 1, at: 1 }));
+      src.store.change((tx) =>
+        tx.table("artifacts").add({
+          id: "missing-artifact" as FileId,
+          run: "run-1" as RunId,
+          step: "s" as never,
+          execution: "e" as ExecutionId,
+          name: "a",
+          size: 1,
+          at: 1,
+        }),
+      );
       const file = join(base, "missing.rvb");
-      const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+      const result = await createBackup({
+        to: file,
+        snapshot: (to) => src.store.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+      });
       expect(result.manifest.missing).toEqual(["missing-artifact"]);
       expect(verifyBackup(file, { allowUnsealed: true }).ok).toBe(true);
       src.store.close();
@@ -594,25 +944,48 @@ describe("backup format, verification and restore", () => {
     try {
       const src = setupSource(base);
       const row = { conversation: "c" as ConversationId, at: 1, name: "a.txt", size: 2, hash: "h" };
-      const add = (name: string, more: object = {}) => src.store.change((tx) => tx.table("chat_files").add({ ...row, id: name as FileId, ...more }));
+      const add = (name: string, more: object = {}) =>
+        src.store.change((tx) =>
+          tx.table("chat_files").add({ ...row, id: name as FileId, ...more }),
+        );
       add("kept");
       add("lost");
       add("coming", { hash: undefined });
       add("removed", { gone: true });
-      for (const name of ["kept", "coming", "removed"]) writeFileSync(join(src.filesDir, name), "ab");
+      for (const name of ["kept", "coming", "removed"])
+        writeFileSync(join(src.filesDir, name), "ab");
       const file = join(base, "chat.rvb");
-      const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
-      expect(result.manifest.files.filter(({ kind }) => kind === "file").map(({ name }) => name)).toEqual(["kept"]);
+      const result = await createBackup({
+        to: file,
+        snapshot: (to) => src.store.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+      });
+      expect(
+        result.manifest.files.filter(({ kind }) => kind === "file").map(({ name }) => name),
+      ).toEqual(["kept"]);
       expect(result.manifest.missing).toEqual(["lost"]);
       const extracted = join(base, "extracted");
       const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
       if (!verified.ok) throw new Error("The backup is broken.");
       expect(readFileSync(join(extracted, "files", "kept"), "utf8")).toBe("ab");
       const database = join(extracted, "app", "app.db");
-      expect(prepareRestoredStore({ database, installation: "restored-chat", keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 2000 }).ok).toBe(true);
+      expect(
+        prepareRestoredStore({
+          database,
+          installation: "restored-chat",
+          keysDir: join(base, "new-keys"),
+          manifest: verified.value.manifest,
+          now: 2000,
+        }).ok,
+      ).toBe(true);
       const restored = openStore(database, 1024 * 1024, "restored-chat");
-      expect(restored.read((tx) => tx.table("chat_files").get("lost" as FileId)?.missing)).toBe(true);
-      expect(restored.read((tx) => tx.table("chat_files").get("kept" as FileId)?.missing)).toBeUndefined();
+      expect(restored.read((tx) => tx.table("chat_files").get("lost" as FileId)?.missing)).toBe(
+        true,
+      );
+      expect(
+        restored.read((tx) => tx.table("chat_files").get("kept" as FileId)?.missing),
+      ).toBeUndefined();
       restored.close();
       src.store.close();
     } finally {
@@ -639,7 +1012,12 @@ describe("backup format, verification and restore", () => {
         }),
       );
       const file = join(base, "missing-log.rvb");
-      const result = await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+      const result = await createBackup({
+        to: file,
+        snapshot: (to) => src.store.snapshot(to),
+        filesDir: src.filesDir,
+        logsDir: src.logsDir,
+      });
       expect(result.manifest.missing).toEqual(["missing-log"]);
       const extracted = join(base, "extracted");
       const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
@@ -654,10 +1032,15 @@ describe("backup format, verification and restore", () => {
         });
         expect(restored.ok).toBe(true);
         const db = new Database(join(extracted, "app", "app.db"), { readonly: true });
-        const query = db.prepare<{ body: string }, []>("SELECT body FROM executions WHERE id = 'missing-log'");
+        const query = db.prepare<{ body: string }, []>(
+          "SELECT body FROM executions WHERE id = 'missing-log'",
+        );
         const row = query.get();
         query.finalize();
-        expect(JSON.parse(row?.body ?? "{}")).toMatchObject({ logDeleted: true, logMissing: "Missing from backup." });
+        expect(JSON.parse(row?.body ?? "{}")).toMatchObject({
+          logDeleted: true,
+          logMissing: "Missing from backup.",
+        });
         db.close(true);
       }
       src.store.close();
@@ -688,6 +1071,7 @@ describe("backup format, verification and restore", () => {
 
 const migrationsDir = join(import.meta.dir, "migrations");
 const migrations = readdirSync(migrationsDir).sort();
+
 for (const count of migrations.keys()) {
   if (count === 0) continue;
   // An update makes its backup with the new program, before it changes the old database.
@@ -696,20 +1080,41 @@ for (const count of migrations.keys()) {
     try {
       const file = join(base, "app.db");
       const db = new Database(file, { create: true });
-      for (const name of migrations.slice(0, count)) db.run(readFileSync(join(migrationsDir, name), "utf8"));
+      for (const name of migrations.slice(0, count))
+        db.run(readFileSync(join(migrationsDir, name), "utf8"));
       db.run(`PRAGMA user_version = ${count}`);
       db.run("INSERT INTO projects (id, body) VALUES ('p1', '{}')");
       db.run("INSERT INTO sessions (id, body) VALUES ('s1', '{}')");
       const to = join(base, "old.backup");
-      await createBackup({ to, snapshot: async (at) => void db.run(`VACUUM INTO '${at}'`), filesDir: base, logsDir: base, installation: "one" });
+      await createBackup({
+        to,
+        snapshot: async (at) => void db.run(`VACUUM INTO '${at}'`),
+        filesDir: base,
+        logsDir: base,
+        installation: "one",
+      });
       db.close(true);
       const extractTo = join(base, "restored");
       const checked = verifyBackup(to, { allowUnsealed: true, extractTo });
       if (!checked.ok) throw new Error(checked.problems[0]?.text);
       const database = join(extractTo, "app", "app.db");
-      expect(prepareRestoredStore({ database, installation: "two", keysDir: join(base, "keys"), manifest: checked.value.manifest, now: 1 }).ok).toBe(true);
+      expect(
+        prepareRestoredStore({
+          database,
+          installation: "two",
+          keysDir: join(base, "keys"),
+          manifest: checked.value.manifest,
+          now: 1,
+        }).ok,
+      ).toBe(true);
       const restored = new Database(database, { readonly: true });
-      expect(restored.query("SELECT (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM sessions) AS sessions").get()).toEqual({ projects: 1, sessions: 0 });
+      expect(
+        restored
+          .query(
+            "SELECT (SELECT COUNT(*) FROM projects) AS projects, (SELECT COUNT(*) FROM sessions) AS sessions",
+          )
+          .get(),
+      ).toEqual({ projects: 1, sessions: 0 });
       restored.close(false);
     } finally {
       rmSync(base, { recursive: true });
@@ -726,31 +1131,83 @@ test("a portable backup keeps project footer approval and the GitLab host, accou
     const footer = { template: "Runvo · {run}", comments: true, descriptions: false };
     const host = "gitlab.example.org:8443";
     const account = { id: `glab/${host}/42`, host, account: "team.bot" };
-    const row = { id: login, tool: "glab" as const, host, account: account.account, accountId: "42", name: "work", revision: 0, projects: [project], defaults: [project] };
-    const custom = { id: "probe", image: "example.org/probe:1", digest: `example.org/probe@sha256:${"a".repeat(64)}`, commands: ["probe"], hosts: [], enabled: true };
-    const customLogin = { ...row, id: id<"login">().parse(Bun.randomUUIDv7()), tool: custom.id, host: undefined };
+    const row = {
+      id: login,
+      tool: "glab" as const,
+      host,
+      account: account.account,
+      accountId: "42",
+      name: "work",
+      revision: 0,
+      projects: [project],
+      defaults: [project],
+    };
+    const custom = {
+      id: "probe",
+      image: "example.org/probe:1",
+      digest: `example.org/probe@sha256:${"a".repeat(64)}`,
+      commands: ["probe"],
+      hosts: [],
+      enabled: true,
+    };
+    const customLogin = {
+      ...row,
+      id: id<"login">().parse(Bun.randomUUIDv7()),
+      tool: custom.id,
+      host: undefined,
+    };
     src.store.change((tx) => {
-      tx.table("projects").add({ id: project, name: "Site", footer, footerHint: "seen", createdBy: { service: "app", id: "test" }, createdAt: 500 });
+      tx.table("projects").add({
+        id: project,
+        name: "Site",
+        footer,
+        footerHint: "seen",
+        createdBy: { service: "app", id: "test" },
+        createdAt: 500,
+      });
       tx.table("tool_logins").add({ ...row, folder: "login-folder", enabled: true });
       tx.table("tool_accounts").add(account);
       tx.table("tool_definitions").add(custom);
       tx.table("tool_logins").add({ ...customLogin, folder: "custom-folder", enabled: true });
     });
     const file = join(base, "gitlab.rvb");
-    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    await createBackup({
+      to: file,
+      snapshot: (to) => src.store.snapshot(to),
+      filesDir: src.filesDir,
+      logsDir: src.logsDir,
+      installation: src.installation,
+    });
     const extracted = join(base, "extracted");
     const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
     if (!verified.ok) throw new Error("Could not read the backup");
     const database = join(extracted, "app", "app.db");
     const installation = "restored";
-    expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
+    expect(
+      prepareRestoredStore({
+        database,
+        installation,
+        keysDir: join(base, "new-keys"),
+        manifest: verified.value.manifest,
+        now: 1000,
+      }).ok,
+    ).toBe(true);
     const store = openStore(database, 0, installation);
     try {
-      expect(store.read((tx) => tx.table("projects").get(project))).toMatchObject({ footer, footerHint: "seen" });
-      expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual({ ...row, enabled: false });
+      expect(store.read((tx) => tx.table("projects").get(project))).toMatchObject({
+        footer,
+        footerHint: "seen",
+      });
+      expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual({
+        ...row,
+        enabled: false,
+      });
       expect(store.read((tx) => tx.table("tool_accounts").get(account.id))).toEqual(account);
       expect(store.read((tx) => tx.table("tool_definitions").get(custom.id))).toEqual(custom);
-      expect(store.read((tx) => tx.table("tool_logins").get(customLogin.id))).toEqual({ ...customLogin, enabled: false });
+      expect(store.read((tx) => tx.table("tool_logins").get(customLogin.id))).toEqual({
+        ...customLogin,
+        enabled: false,
+      });
     } finally {
       store.close();
     }
@@ -794,12 +1251,37 @@ test("backup and restore keep knowledge, including a done idea and its removed r
           created_at: 1,
         });
       }
-      tx.table("knowledge_sources").add({ id: "source", item_id: first, kind: "link", ref: "https://example.com/archives", version: 1, seen_at: 1 });
-      tx.table("knowledge_links").add({ id: "link", from_id: first, to_id: second, relation: "supports" });
+      tx.table("knowledge_sources").add({
+        id: "source",
+        item_id: first,
+        kind: "link",
+        ref: "https://example.com/archives",
+        version: 1,
+        seen_at: 1,
+      });
+      tx.table("knowledge_links").add({
+        id: "link",
+        from_id: first,
+        to_id: second,
+        relation: "supports",
+      });
       const pull = "https://github.com/runvo/runvo/pull/13";
-      tx.table("idea_runs").add({ id: run, run_id: run, item_id: first, published_refs: [pull], change_edits: [[pull, "https://github.com/runvo/runvo/pull/14"]] });
+      tx.table("idea_runs").add({
+        id: run,
+        run_id: run,
+        item_id: first,
+        published_refs: [pull],
+        change_edits: [[pull, "https://github.com/runvo/runvo/pull/14"]],
+      });
       tx.table("idea_merges").add({ id: pull, at: 2 });
-      tx.table("idea_answers").add({ id: "answer", item_id: first, version: 1, verdict: "not_sure", sentence: "Too soon to tell.", at: 3 });
+      tx.table("idea_answers").add({
+        id: "answer",
+        item_id: first,
+        version: 1,
+        verdict: "not_sure",
+        sentence: "Too soon to tell.",
+        at: 3,
+      });
       tx.table("knowledge_uses").add({
         id: "use",
         item_id: first,
@@ -814,12 +1296,26 @@ test("backup and restore keep knowledge, including a done idea and its removed r
       });
     });
     const file = join(base, "knowledge.rvb");
-    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    await createBackup({
+      to: file,
+      snapshot: (to) => src.store.snapshot(to),
+      filesDir: src.filesDir,
+      logsDir: src.logsDir,
+      installation: src.installation,
+    });
     const extracted = join(base, "extracted");
     const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
     if (!verified.ok) throw new Error("Could not read the backup");
     const database = join(extracted, "app", "app.db");
-    expect(prepareRestoredStore({ database, installation: "restored", keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
+    expect(
+      prepareRestoredStore({
+        database,
+        installation: "restored",
+        keysDir: join(base, "new-keys"),
+        manifest: verified.value.manifest,
+        now: 1000,
+      }).ok,
+    ).toBe(true);
     const store = openStore(database, 0, "restored");
     try {
       store.read((tx) => {
@@ -837,10 +1333,14 @@ test("backup and restore keep knowledge, including a done idea and its removed r
         expect(tx.table("idea_runs").get(run)).toMatchObject({
           item_id: first,
           published_refs: ["https://github.com/runvo/runvo/pull/13"],
-          change_edits: [["https://github.com/runvo/runvo/pull/13", "https://github.com/runvo/runvo/pull/14"]],
+          change_edits: [
+            ["https://github.com/runvo/runvo/pull/13", "https://github.com/runvo/runvo/pull/14"],
+          ],
         });
         expect(tx.table("idea_merges").get("https://github.com/runvo/runvo/pull/13")?.at).toBe(2);
-        expect(tx.table("idea_answers").find({ item_id: first })).toMatchObject([{ verdict: "not_sure", sentence: "Too soon to tell.", at: 3 }]);
+        expect(tx.table("idea_answers").find({ item_id: first })).toMatchObject([
+          { verdict: "not_sure", sentence: "Too soon to tell.", at: 3 },
+        ]);
       });
     } finally {
       store.close();
@@ -860,10 +1360,23 @@ test("backup retains run triggers and their history, and restore switches them o
     const target = id<"pipeline">().parse(Bun.randomUUIDv7());
     const source = id<"pipeline">().parse(Bun.randomUUIDv7());
     const follows = id<"run">().parse(Bun.randomUUIDv7());
-    const settings = { source, endings: ["succeeded"], inputs: { pull_request: { from: "steps.pr.output.number" } } };
+    const settings = {
+      source,
+      endings: ["succeeded"],
+      inputs: { pull_request: { from: "steps.pr.output.number" } },
+    };
     const startKey = `run:${trigger}:${follows}`;
     src.store.change((tx) => {
-      tx.table("triggers").add({ id: trigger, project, pipeline: target, kind: "run", on: true, runSource: source, settings, by: { service: "app", id: "test" } });
+      tx.table("triggers").add({
+        id: trigger,
+        project,
+        pipeline: target,
+        kind: "run",
+        on: true,
+        runSource: source,
+        settings,
+        by: { service: "app", id: "test" },
+      });
       tx.table("start_requests").add({
         id: startKey,
         startKey,
@@ -880,17 +1393,40 @@ test("backup retains run triggers and their history, and restore switches them o
       });
     });
     const file = join(base, "run-triggers.rvb");
-    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    await createBackup({
+      to: file,
+      snapshot: (to) => src.store.snapshot(to),
+      filesDir: src.filesDir,
+      logsDir: src.logsDir,
+      installation: src.installation,
+    });
     const extracted = join(base, "extracted");
     const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
     if (!verified.ok) throw new Error("Could not read the backup");
     const database = join(extracted, "app", "app.db");
     const installation = "restored";
-    expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 1000 }).ok).toBe(true);
+    expect(
+      prepareRestoredStore({
+        database,
+        installation,
+        keysDir: join(base, "new-keys"),
+        manifest: verified.value.manifest,
+        now: 1000,
+      }).ok,
+    ).toBe(true);
     const store = openStore(database, 0, installation);
     try {
-      expect(store.read((tx) => tx.table("triggers").get(trigger))).toMatchObject({ on: false, kind: "run", runSource: source, settings });
-      expect(store.read((tx) => tx.table("start_requests").get(startKey))).toMatchObject({ follows, state: "refused", problem: expect.stringContaining("restored") });
+      expect(store.read((tx) => tx.table("triggers").get(trigger))).toMatchObject({
+        on: false,
+        kind: "run",
+        runSource: source,
+        settings,
+      });
+      expect(store.read((tx) => tx.table("start_requests").get(startKey))).toMatchObject({
+        follows,
+        state: "refused",
+        problem: expect.stringContaining("restored"),
+      });
     } finally {
       store.close();
     }
@@ -908,10 +1444,22 @@ test("automatic backups compress data and skip unchanged contents without openin
     const content = Buffer.from("This is a line of agent output.\n".repeat(8192));
     writeFileSync(join(src.filesDir, artifact), content);
     src.store.change((tx) =>
-      tx.table("artifacts").add({ id: artifact, run: "run-1" as RunId, step: "build" as never, execution: "ex" as ExecutionId, name: "out.txt", size: content.length, at: 1000 }),
+      tx.table("artifacts").add({
+        id: artifact,
+        run: "run-1" as RunId,
+        step: "build" as never,
+        execution: "ex" as ExecutionId,
+        name: "out.txt",
+        size: content.length,
+        at: 1000,
+      }),
     );
     const options = { ...src, snapshot: (to: string) => src.store.snapshot(to), now: 1000 };
-    const first = await createBackup({ ...options, to: join(base, "first.rvb"), automatic: { maxBytes: 1_000_000 } });
+    const first = await createBackup({
+      ...options,
+      to: join(base, "first.rvb"),
+      automatic: { maxBytes: 1_000_000 },
+    });
     expect(first?.size).toBeLessThan(content.length / 5);
     expect(first?.fingerprint).toBeDefined();
     const next = await createBackup({
@@ -943,14 +1491,36 @@ test("legacy archives still extract, and an oversized zstd block is refused befo
     };
     const legacy = join(base, "legacy.rvb");
     const entry = { kind: "db", name: "app.db", size: legacyDb.length };
-    const manifest = { kind: "manifest", version: 2, createdAt: 1, originals: [], files: [{ ...entry, sha256: createHash("sha256").update(legacyDb).digest("hex") }], sealed: false };
-    writeFileSync(legacy, Buffer.concat([Buffer.from(BACKUP_MAGIC), header(entry), legacyDb, header(manifest), Buffer.alloc(4), createHash("sha256").update(JSON.stringify(manifest)).digest()]));
+    const manifest = {
+      kind: "manifest",
+      version: 2,
+      createdAt: 1,
+      originals: [],
+      files: [{ ...entry, sha256: createHash("sha256").update(legacyDb).digest("hex") }],
+      sealed: false,
+    };
+    writeFileSync(
+      legacy,
+      Buffer.concat([
+        Buffer.from(BACKUP_MAGIC),
+        header(entry),
+        legacyDb,
+        header(manifest),
+        Buffer.alloc(4),
+        createHash("sha256").update(JSON.stringify(manifest)).digest(),
+      ]),
+    );
     const restored = join(base, "legacy-extract");
     expect(verifyBackup(legacy, { allowUnsealed: true, extractTo: restored }).ok).toBe(true);
     expect(readFileSync(join(restored, "app", "app.db"))).toEqual(legacyDb);
 
     const compressed = join(base, "compressed.rvb");
-    await createBackup({ to: compressed, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir });
+    await createBackup({
+      to: compressed,
+      snapshot: (to) => src.store.snapshot(to),
+      filesDir: src.filesDir,
+      logsDir: src.logsDir,
+    });
     const original = readFileSync(compressed);
     const firstHeader = BACKUP_MAGIC.length;
     const block = firstHeader + 4 + original.readUInt32BE(firstHeader);
@@ -958,8 +1528,16 @@ test("legacy archives still extract, and an oversized zstd block is refused befo
     const packed = Bun.zstdCompressSync(Buffer.alloc(64 * 1024 + 1));
     const length = Buffer.alloc(4);
     length.writeUInt32BE(packed.length);
-    const body = Buffer.concat([original.subarray(0, block), length, packed, original.subarray(block + 4 + oldLength)]);
-    body.writeBigUInt64BE(original.readBigUInt64BE(original.length - 8) + BigInt(packed.length - oldLength), body.length - 8);
+    const body = Buffer.concat([
+      original.subarray(0, block),
+      length,
+      packed,
+      original.subarray(block + 4 + oldLength),
+    ]);
+    body.writeBigUInt64BE(
+      original.readBigUInt64BE(original.length - 8) + BigInt(packed.length - oldLength),
+      body.length - 8,
+    );
     writeFileSync(compressed, body);
     const extracted = join(base, "oversized-extract");
     expect(verifyBackup(compressed, { allowUnsealed: true, extractTo: extracted }).ok).toBe(false);
@@ -975,7 +1553,13 @@ test("failure after verification leaves the old final file intact and cleans the
   const src = setupSource(base, { withRecovery: true });
   try {
     const target = join(base, "safe.rvb");
-    const options = { to: target, snapshot: (to: string) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, keysDir: src.keysDir };
+    const options = {
+      to: target,
+      snapshot: (to: string) => src.store.snapshot(to),
+      filesDir: src.filesDir,
+      logsDir: src.logsDir,
+      keysDir: src.keysDir,
+    };
     await createBackup(options);
     const old = readFileSync(target);
     await expect(
@@ -1025,38 +1609,101 @@ test("a restored chat keeps messages and the main agent choice but needs a new s
     const execution = id<"execution">().parse(Bun.randomUUIDv7());
     const login = id<"login">().parse(Bun.randomUUIDv7());
     src.store.change((tx) => {
-      tx.table("logins").add({ id: login, agent: "claude", main: true, folder: `main/login/${execution}` });
-      tx.table("settings").add({ id: "main_agent", value: { agent: "claude", model: "cli-model" } });
+      tx.table("logins").add({
+        id: login,
+        agent: "claude",
+        main: true,
+        folder: `main/login/${execution}`,
+      });
+      tx.table("settings").add({
+        id: "main_agent",
+        value: { agent: "claude", model: "cli-model" },
+      });
       tx.table("conversations").add({
         id: conversation,
         title: "Chat from backup",
         request: "open",
         at: 5000,
-        box: { id: execution, generation: 1, agent: "claude", folder: `main/login/${execution}`, login, model: "cli-model", cursor: 3, turn: 1, idleAt: 5000, message: "one" },
+        box: {
+          id: execution,
+          generation: 1,
+          agent: "claude",
+          folder: `main/login/${execution}`,
+          login,
+          model: "cli-model",
+          cursor: 3,
+          turn: 1,
+          idleAt: 5000,
+          message: "one",
+        },
         sessions: { claude: execution },
-        resume: { id: "provider-session", agent: "claude", folder: `main/login/${execution}`, model: "cli-model", check: { turns: [] } },
+        resume: {
+          id: "provider-session",
+          agent: "claude",
+          folder: `main/login/${execution}`,
+          model: "cli-model",
+          check: { turns: [] },
+        },
       });
-      tx.table("chat_messages").add({ id: "one", conversation, request: "send-one", at: 5000, text: "First message", via: "app", state: "running", order: "one", answer: "Partial reply" });
-      tx.table("chat_messages").add({ id: "two", conversation, request: "send-two", at: 5001, text: "Second message", via: "app", state: "waiting", order: "two" });
+      tx.table("chat_messages").add({
+        id: "one",
+        conversation,
+        request: "send-one",
+        at: 5000,
+        text: "First message",
+        via: "app",
+        state: "running",
+        order: "one",
+        answer: "Partial reply",
+      });
+      tx.table("chat_messages").add({
+        id: "two",
+        conversation,
+        request: "send-two",
+        at: 5001,
+        text: "Second message",
+        via: "app",
+        state: "waiting",
+        order: "two",
+      });
     });
     const file = join(base, "chat.rvb");
-    await createBackup({ to: file, snapshot: (to) => src.store.snapshot(to), filesDir: src.filesDir, logsDir: src.logsDir, installation: src.installation });
+    await createBackup({
+      to: file,
+      snapshot: (to) => src.store.snapshot(to),
+      filesDir: src.filesDir,
+      logsDir: src.logsDir,
+      installation: src.installation,
+    });
     const extracted = join(base, "extracted");
     const verified = verifyBackup(file, { allowUnsealed: true, extractTo: extracted });
     if (!verified.ok) throw new Error("Could not read the backup.");
     const database = join(extracted, "app", "app.db");
     const installation = "restored-chat";
-    expect(prepareRestoredStore({ database, installation, keysDir: join(base, "new-keys"), manifest: verified.value.manifest, now: 6000 }).ok).toBe(true);
+    expect(
+      prepareRestoredStore({
+        database,
+        installation,
+        keysDir: join(base, "new-keys"),
+        manifest: verified.value.manifest,
+        now: 6000,
+      }).ok,
+    ).toBe(true);
     const store = openStore(database, 0, installation);
     try {
-      expect(store.read((tx) => tx.table("settings").get("main_agent")?.value)).toEqual({ agent: "claude", model: "cli-model" });
+      expect(store.read((tx) => tx.table("settings").get("main_agent")?.value)).toEqual({
+        agent: "claude",
+        model: "cli-model",
+      });
       expect(store.read((tx) => tx.table("logins").get(login))).toBeUndefined();
       const found = store.read((tx) => tx.table("conversations").get(conversation));
       expect(found).toMatchObject({ title: "Chat from backup", restored: true });
       expect(found?.box).toBeUndefined();
       expect(found?.resume).toBeUndefined();
       expect(found?.sessions).toBeUndefined();
-      expect(store.read((tx) => tx.table("chat_messages").find({ conversation }).reverse())).toMatchObject([
+      expect(
+        store.read((tx) => tx.table("chat_messages").find({ conversation }).reverse()),
+      ).toMatchObject([
         { text: "First message", state: "interrupted", answer: "Partial reply" },
         { text: "Second message", state: "not_sent" },
       ]);

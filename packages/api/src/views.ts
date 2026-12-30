@@ -1,4 +1,5 @@
-// A contract: everything a client can ask of the server, and what the server tells by itself. Nothing here is ever a secret's value.
+// A contract: everything a client can ask of the server, and what the server tells by itself.
+// Nothing here is ever a secret's value.
 import type * as c from "@runvo/core";
 import type { About } from "./about";
 import type { SetupSave, SetupState, SetupSuggestion } from "./project-setup";
@@ -13,6 +14,7 @@ export type ProjectView = {
   running: number;
   asks: number;
 };
+
 export type PipelineView = {
   id: c.PipelineId;
   project: c.ProjectId;
@@ -24,6 +26,7 @@ export type PipelineView = {
   savedInputsRevision?: number;
   savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
+
 export type PipelineProposalStatus = {
   id: c.ProposalId;
   project: c.ProjectId;
@@ -35,6 +38,7 @@ export type PipelineProposalStatus = {
   problems: c.Problem[];
   warnings?: { step: c.StepName; text: string }[];
 };
+
 export type PipelineProposal = PipelineProposalStatus & {
   keyName: string;
   why: string;
@@ -43,14 +47,20 @@ export type PipelineProposal = PipelineProposalStatus & {
   basedOn?: number;
   changed: boolean;
 };
+
 export type PipelineCatalog = {
   agents: { login: c.LoginId; agent: c.AgentName; models: Choice[] }[];
   modelLists: c.ModelList[];
   savedAgents: Pick<SavedAgentView, "name" | "archived" | "versions">[];
-  tools: { tool: c.ToolName /** Of the login. A tool without a login has none. */; name?: string; ready: boolean }[];
+  tools: {
+    tool: c.ToolName /** Of the login. A tool without a login has none. */;
+    name?: string;
+    ready: boolean;
+  }[];
   secrets: string[];
   connections: string[];
 };
+
 export type RunLine = {
   id: c.RunId;
   project: c.ProjectId;
@@ -62,11 +72,18 @@ export type RunLine = {
   end?: c.Time;
   trust: c.Trust;
   waitingFor?: { id: c.RunId; name: string };
-  /** What tells this run from the others of its pipeline: the pipeline's own `title`, or else the input `title` or the first text that was given. */
+  /**
+   * What tells this run from the others of its pipeline: the pipeline's own `title`, or else the
+   * input `title` or the first text that was given.
+   */
   title?: string;
   progress: StepLine[];
 };
-/** A step in a list of runs. The times and the open question are only there while the run isn't over. `doing` is what the agent did last, and when. */
+
+/**
+ * A step in a list of runs. The times and the open question are only there while the run isn't
+ * over. `doing` is what the agent did last, and when.
+ */
 export type StepLine = {
   name: c.StepName;
   group?: c.StepName;
@@ -82,6 +99,7 @@ export type StepLine = {
   end?: c.Time;
   ask?: { id: c.AskId; text: string; since: c.Time };
 };
+
 export type StepView = {
   fix?: { fixed: boolean; why: string };
   failureHelp?: string;
@@ -102,13 +120,23 @@ export type StepView = {
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
-  quotaChanges?: { attempt: c.AttemptId; execution?: c.ExecutionId; from: string; to: string; started: boolean; files?: true }[];
+  quotaChanges?: {
+    attempt: c.AttemptId;
+    execution?: c.ExecutionId;
+    from: string;
+    to: string;
+    started: boolean;
+    files?: true;
+  }[];
   calls?: number;
   callLimit?: number;
   quotaUntil?: c.Time;
   quotaExpiresAt?: c.Time;
   waitsFor?: { kind: Ask["kind"]; ask?: c.AskId; until?: c.Time }[];
-  /** After a bad ending: what the agent may or may not have got or done. Resume shows it, and asks about an answer. */
+  /**
+   * After a bad ending: what the agent may or may not have got or done. Resume shows it, and asks
+   * about an answer.
+   */
   inDoubt?: ({ kind: "answer" } | { kind: "permission" | "call"; text: string })[];
   continuedAnyway: boolean;
   when?: { run: boolean; saw: Record<string, unknown> };
@@ -129,9 +157,13 @@ export type StepView = {
     basis?: string;
   };
 };
+
 type DrawingStep = { id: c.StepName; type: c.Step["type"]; continue_on_error?: boolean };
+
 export type RunDrawing = {
-  pipeline: { steps: (DrawingStep | { id: c.StepName; parallel: DrawingStep[]; fail_fast?: boolean })[] };
+  pipeline: {
+    steps: (DrawingStep | { id: c.StepName; parallel: DrawingStep[]; fail_fast?: boolean })[];
+  };
   steps: {
     step: DrawingStep;
     group?: c.StepName;
@@ -140,7 +172,11 @@ export type RunDrawing = {
     fixResult?: c.StepName;
   }[];
 };
-/** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
+
+/**
+ * `basis` names what the page showed. A button sends it back, and the server refuses if the run has
+ * moved on.
+ */
 export type RunView = RunLine & {
   outsideReason?: string;
   review?: string;
@@ -163,6 +199,7 @@ export type RunView = RunLine & {
   buttons: c.Button[];
   basis: string;
 };
+
 export type StepGiven =
   | { type: "script"; image: string; command: string; env: string[]; secrets: string[] }
   | {
@@ -177,9 +214,14 @@ export type StepGiven =
       callLimit: number;
       text:
         | { state: "template" | "skipped"; prompt: string }
-        | { state: "recorded"; prompt: string; messages: (Pick<c.AgentMessage, "id" | "kind" | "text"> & { inDoubt?: true })[] }
+        | {
+            state: "recorded";
+            prompt: string;
+            messages: (Pick<c.AgentMessage, "id" | "kind" | "text"> & { inDoubt?: true })[];
+          }
         | { state: "removed" };
     };
+
 export type Ask = {
   whole?: { message: string; shown: { name: string; value: string }[] };
   closed?: boolean;
@@ -197,8 +239,23 @@ export type Ask = {
   until?: c.Time;
   basis: string;
 };
-export type AgentUsage = { windows: (Omit<c.UsageWindow, "used"> & { used?: number })[]; at?: c.Time; checking: boolean; failed: boolean };
-export type Choice = { id: string; name: string; description?: string; efforts?: string[]; default?: true; defaultEffort?: string };
+
+export type AgentUsage = {
+  windows: (Omit<c.UsageWindow, "used"> & { used?: number })[];
+  at?: c.Time;
+  checking: boolean;
+  failed: boolean;
+};
+
+export type Choice = {
+  id: string;
+  name: string;
+  description?: string;
+  efforts?: string[];
+  default?: true;
+  defaultEffort?: string;
+};
+
 export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
   projects: c.ProjectId[];
   defaults: c.ProjectId[];
@@ -213,8 +270,15 @@ export type SavedAgentView = {
   name: string;
   archived: boolean;
   versions: c.SavedAgentVersion[];
-  pipelines: { id: c.PipelineId; project: c.ProjectId; name: string; version: number; uses: number[] }[];
+  pipelines: {
+    id: c.PipelineId;
+    project: c.ProjectId;
+    name: string;
+    version: number;
+    uses: number[];
+  }[];
 };
+
 export type AgentView = {
   login: c.LoginId;
   agent: c.AgentName;
@@ -224,7 +288,10 @@ export type AgentView = {
   /** `other_account`: the last sign-in was for `newAccount`; the owner says whether to use it. */
   state: "ready" | "signed_out" | "quota" | "checking" | "other_account";
   newAccount?: string;
-  /** The sign-in that `newAccount` came from. `agent.accept` sends it back, so that the answer is for what the page showed. */
+  /**
+   * The sign-in that `newAccount` came from. `agent.accept` sends it back, so that the answer is
+   * for what the page showed.
+   */
   candidate?: c.ExecutionId;
   problem?: string;
   slots: number;
@@ -234,6 +301,7 @@ export type AgentView = {
   workingOn?: { run: c.RunId; name: string; step: c.StepName }[];
   until?: c.Time;
 };
+
 export type WebCall = {
   event?: string;
   id: string;
@@ -245,7 +313,17 @@ export type WebCall = {
   canStart?: boolean;
   textReview?: true;
 };
-export type TextReviewSummary = { id: string; event: string; pipeline: string; reason?: string; checking?: true; checkRound?: number; outside?: true };
+
+export type TextReviewSummary = {
+  id: string;
+  event: string;
+  pipeline: string;
+  reason?: string;
+  checking?: true;
+  checkRound?: number;
+  outside?: true;
+};
+
 export type TextReview = TextReviewSummary & {
   repository: string;
   original?: string;
@@ -259,8 +337,15 @@ export type TextReview = TextReviewSummary & {
   texts: { name: c.EventTextName; value: string; author: string; editor: string | null }[];
   basis?: string;
 };
+
 export type RunStart = Omit<WebCall, "inputs"> & { follows: c.RunId };
-export type ExampleNeed = { kind: "agent" | "connection" | "secret" | "tool" | "repository"; name: string; missing: boolean };
+
+export type ExampleNeed = {
+  kind: "agent" | "connection" | "secret" | "tool" | "repository";
+  name: string;
+  missing: boolean;
+};
+
 export type PipelineExample = {
   name: string;
   about: string;
@@ -269,6 +354,7 @@ export type PipelineExample = {
   needs: ExampleNeed[];
   offer?: "weekly" | "pull_request";
 };
+
 export type TriggerView = {
   project?: c.ProjectId;
   revision?: number;
@@ -291,9 +377,16 @@ export type TriggerView = {
   runStarts?: RunStart[];
   credential?: string;
   nextAt?: c.Time;
-  lastResult?: { at: c.Time; plannedAt?: c.Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: c.RunId };
+  lastResult?: {
+    at: c.Time;
+    plannedAt?: c.Time;
+    outcome: "started" | "skipped" | "failed";
+    reason: string;
+    run?: c.RunId;
+  };
   problem?: string;
 };
+
 export type ConnectionView = {
   id: string;
   kind: "github" | "gitlab" | "gmail" | "telegram" | "slack" | "tool" | "secret";
@@ -305,6 +398,7 @@ export type ConnectionView = {
   account?: string;
   problem?: string;
 };
+
 export type SecretView = {
   id: c.SecretId;
   project?: c.ProjectId;
@@ -316,22 +410,51 @@ export type SecretView = {
   usedBy: { id: c.PipelineId; name: string }[];
   problem?: string;
 };
-/** `held`: so many bytes of its input and result aren't here, since it is large. `chat.activity` gives them, or `run.activity` with `one`. */
+
+/**
+ * `held`: so many bytes of its input and result aren't here, since it is large. `chat.activity`
+ * gives them, or `run.activity` with `one`.
+ */
 export type SentActivity = { activity: c.Activity; held?: number };
+
 export type MessagePart =
   /** `writing`: more of it will come. */
   | { is: "text"; markdown: string; writing?: true }
   | ({ is: "activity" } & SentActivity)
   | { is: "run"; run: c.RunId }
   | { is: "ask"; ask: c.AskId }
-  | { is: "proposal"; id: c.ProposalId; action: c.Action; shown: string; needs: c.Verdict; basis: string };
-export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+  | {
+      is: "proposal";
+      id: c.ProposalId;
+      action: c.Action;
+      shown: string;
+      needs: c.Verdict;
+      basis: string;
+    };
+
+export type ChatMessageState =
+  "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+
 /** A file that the owner attached. `picture` was decided by its first bytes. */
-export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.PictureType /** A restored backup did not have it. */; missing?: true };
+export type ChatFile = {
+  id: c.FileId;
+  name: string;
+  size: number;
+  picture?: c.PictureType /** A restored backup did not have it. */;
+  missing?: true;
+};
+
 /** `name` is what the CLI calls the model. */
 export type ChatModel = c.ModelChoice & { name: string };
-export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId; windows?: AgentUsage["windows"]; defaultModel?: ChatModel };
+
+export type MainAgentLogin = Omit<AgentView, "login"> & {
+  login?: c.LoginId;
+  windows?: AgentUsage["windows"];
+  defaultModel?: ChatModel;
+};
+
 export type ChatPreference = { favorite?: boolean; effort?: string };
+
 export type MainAgent = {
   agents: MainAgentLogin[];
   model?: ChatModel;
@@ -339,6 +462,7 @@ export type MainAgent = {
   choice?: c.ModelChoice /** Why no turn can begin with this choice now. */;
   problem?: string;
 };
+
 export type SecretCard = {
   id: string;
   at?: c.Time;
@@ -350,7 +474,9 @@ export type SecretCard = {
   inbox?: true;
   expiresIn: number;
 };
+
 export type SecretRequestStatus = { id: string; state: SecretCard["state"]; name?: string };
+
 export type ChatCard = {
   id: c.ProposalId;
   message?: string;
@@ -362,7 +488,14 @@ export type ChatCard = {
   result?: string;
   blocked?: string;
 };
-export type ChatRun = { id: c.RunId; name: string; state: c.RunState; steps: Pick<StepLine, "name" | "state">[] };
+
+export type ChatRun = {
+  id: c.RunId;
+  name: string;
+  state: c.RunState;
+  steps: Pick<StepLine, "name" | "state">[];
+};
+
 export type OpenConversation = Conversation & {
   cards?: ChatCard[];
   secretCards?: SecretCard[];
@@ -386,6 +519,7 @@ export type OpenConversation = Conversation & {
   /** The server's clock. */
   now: c.Time;
 };
+
 export type Message = {
   id: string;
   from: "person" | "agent" | "runvo";
@@ -407,12 +541,31 @@ export type Message = {
   /** The agent began a new session here, with the record of the conversation. */
   fresh?: true;
 };
-export type Conversation = { id: c.ConversationId; title: string; at?: c.Time; agent?: string; openCards?: number; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
-/** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
+
+export type Conversation = {
+  id: c.ConversationId;
+  title: string;
+  at?: c.Time;
+  agent?: string;
+  openCards?: number;
+  kind: "normal" | "closed";
+  about?: { run?: c.RunId; pipeline?: c.PipelineId };
+};
+
+/**
+ * A key for the CLI. It can never approve, permit, or read a secret, since a program on the
+ * computer could use it.
+ */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
-export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId; target?: { project: c.ProjectId; pipeline: c.PipelineId } };
+export type StartCheck = {
+  state: "checking" | "refused" | "started";
+  problem?: string;
+  reason?: string;
+  run?: c.RunId;
+  target?: { project: c.ProjectId; pipeline: c.PipelineId };
+};
 
 export type StandbyView = {
   standby: boolean;
@@ -451,14 +604,27 @@ export interface Outputs {
   "pipeline.save_inputs": PipelineView;
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
   "start.get": StartCheck;
-  "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time; event?: string; canStart?: boolean; recoveredAt?: c.Time }>;
+  "start.held": Page<{
+    id: string;
+    trigger: c.TriggerId;
+    about: string;
+    at: c.Time;
+    event?: string;
+    canStart?: boolean;
+    recoveredAt?: c.Time;
+  }>;
   "start.release": null;
   "run.list": Page<RunLine>;
   "run.get": RunView;
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.inspect": {
-    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { basis: string; steps: Pick<StepView, "name" | "state">[] });
+    run:
+      | RunView
+      | (Omit<RunLine, "title" | "progress" | "startedBy"> & {
+          basis: string;
+          steps: Pick<StepView, "name" | "state">[];
+        });
     questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
     needsOwner: boolean;
     hidden?: true;
@@ -466,8 +632,18 @@ export interface Outputs {
   "run.page": { text?: string; next?: string; hidden?: true; missing?: string };
   "run.activity": Page<c.Activity & { held?: number }>;
   "run.given": StepGiven;
-  "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
-  "inbox.list": Page<Ask> & { textReviews?: TextReviewSummary[]; outsideOverflow?: number; openSecretRequests?: number };
+  "run.files": {
+    id: c.FileId;
+    step: c.StepName;
+    name: string;
+    size: number;
+    preview: "text" | "image" | "none";
+  }[];
+  "inbox.list": Page<Ask> & {
+    textReviews?: TextReviewSummary[];
+    outsideOverflow?: number;
+    openSecretRequests?: number;
+  };
   /** An approval with its whole texts, exactly as they were asked. */
   "inbox.get": { message: string; shown: { name: string; value: string }[] };
   "inbox.answer": null;
@@ -536,7 +712,12 @@ export interface Outputs {
   "knowledge.idea_link": null;
   "knowledge.idea_done": null;
   "knowledge.idea_answer": null;
-  "knowledge.idea_compare": { before: c.IdeaNumbers; after: c.IdeaNumbers; enough: boolean; comparedMs: number };
+  "knowledge.idea_compare": {
+    before: c.IdeaNumbers;
+    after: c.IdeaNumbers;
+    enough: boolean;
+    comparedMs: number;
+  };
   "knowledge.save": c.Memory;
   "knowledge.decide": null;
   "knowledge.export": Uint8Array<ArrayBuffer>[];
@@ -565,7 +746,11 @@ export interface Outputs {
   "chat.without_asking": null;
   "chat.answer_owner": null;
   "chat.decide_proposal": null;
-  "notification.webhook_list": { addresses: c.WebhookView[]; pipelines: { id: c.PipelineId; name: string }[]; standby: boolean };
+  "notification.webhook_list": {
+    addresses: c.WebhookView[];
+    pipelines: { id: c.PipelineId; name: string }[];
+    standby: boolean;
+  };
   "notification.webhook_save": { signingSecret?: string };
   "notification.webhook_switch": null;
   "notification.webhook_delete": null;
@@ -575,13 +760,21 @@ export interface Outputs {
   "notification.telegram_switch": null;
   "notification.telegram_remove": null;
   "notification.telegram_unlink": null;
-  "notification.telegram_test": { name: string /** A message went to the linked account. */; sent: boolean };
+  "notification.telegram_test": {
+    name: string /** A message went to the linked account. */;
+    sent: boolean;
+  };
   "notification.status": { enabled: boolean; standby: boolean };
   "notification.prepare": { publicKey: string };
   "notification.enable": null;
   "notification.disable": null;
   "notification.test": null;
-  "person.me": { id: c.UserId; name: string; entry: c.Entry /** Sent back in the header `x-runvo-csrf` with every write. */; csrf: string };
+  "person.me": {
+    id: c.UserId;
+    name: string;
+    entry: c.Entry /** Sent back in the header `x-runvo-csrf` with every write. */;
+    csrf: string;
+  };
   "person.sign_in": null;
   "person.sign_out": null;
   "person.pair": { code: string; until: c.Time };
@@ -624,7 +817,10 @@ export interface Outputs {
   "person.set_up": null;
 }
 
-/** What the server tells open pages by itself. Each has a number, so a client that was away gets what it missed, or `start_over`. */
+/**
+ * What the server tells open pages by itself. Each has a number, so a client that was away gets
+ * what it missed, or `start_over`.
+ */
 export type LiveEvent = { number: number } & (
   | { is: "run"; run: Omit<RunView, "inputs"> }
   | { is: "log"; execution: c.ExecutionId; lines: c.LogLine[] }
@@ -632,12 +828,37 @@ export type LiveEvent = { number: number } & (
   | { is: "asks"; open: number }
   | { is: "message"; conversation: c.ConversationId; message: Message }
   /** Part `index` of the reply to a message is new or has changed. */
-  | { is: "reply"; conversation: c.ConversationId; message: string; index: number; part: MessagePart }
-  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" | "chat" }
+  | {
+      is: "reply";
+      conversation: c.ConversationId;
+      message: string;
+      index: number;
+      part: MessagePart;
+    }
+  | {
+      is: "changed";
+      what:
+        | "projects"
+        | "pipelines"
+        | "agents"
+        | "tools"
+        | "skills"
+        | "triggers"
+        | "connections"
+        | "knowledge"
+        | "system"
+        | "chat";
+    }
   | { is: "start_over" }
 );
 
-export type BackupSettings = { frequency: "off" | "daily" | "weekly"; hour: number; timeZone: string; limitBytes: number };
+export type BackupSettings = {
+  frequency: "off" | "daily" | "weekly";
+  hour: number;
+  timeZone: string;
+  limitBytes: number;
+};
+
 export type BackupFile = {
   name: string;
   at: number;
@@ -646,6 +867,7 @@ export type BackupFile = {
   sealed?: boolean;
   missing?: number;
 };
+
 export type BackupView = {
   settings: BackupSettings;
   files: BackupFile[];

@@ -22,7 +22,15 @@ const names: [string, string?][] = [
   ["services", "checks"],
   ["pull_request"],
 ];
-const steps = (state: (index: number) => Partial<StepLine>): StepLine[] => names.map(([name, group], index) => ({ name, ...(group && { group }), state: "waiting", ...state(index) }));
+
+const steps = (state: (index: number) => Partial<StepLine>): StepLine[] =>
+  names.map(([name, group], index) => ({
+    name,
+    ...(group && { group }),
+    state: "waiting",
+    ...state(index),
+  }));
+
 const line = (n: number, change: Partial<RunLine>): RunLine => ({
   id: runId(n),
   project,
@@ -46,7 +54,12 @@ test("a running run shows its steps and what its agent does, and a failed one wh
       index < 3 || index === 4
         ? { state: "succeeded" }
         : index === 3
-          ? { state: "running", attempt, doing: { title: "Read the diff", kind: "tool_call", at: Date.now() - 200_000 }, begin: Date.now() - 30_000 }
+          ? {
+              state: "running",
+              attempt,
+              doing: { title: "Read the diff", kind: "tool_call", at: Date.now() - 200_000 },
+              begin: Date.now() - 30_000,
+            }
           : index === 5
             ? { state: "running" }
             : {},
@@ -58,10 +71,25 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     title: "release-2026-12",
     state: "waiting",
     progress: steps((index) =>
-      index === 0 ? { state: "succeeded" } : index === 1 ? { state: "waiting_input", begin: Date.now() - 30_000, ask: { id: askId, text: "Publish it?", since: Date.now() - 30_000 } } : {},
+      index === 0
+        ? { state: "succeeded" }
+        : index === 1
+          ? {
+              state: "waiting_input",
+              begin: Date.now() - 30_000,
+              ask: { id: askId, text: "Publish it?", since: Date.now() - 30_000 },
+            }
+          : {},
     ),
   };
-  const queued: RunLine = { ...open, id: runId(5), title: "GitLab's tool", state: "queued", waitingFor: { id: runId(1), name: "GitHub's own tool" }, progress: steps(() => ({})) };
+  const queued: RunLine = {
+    ...open,
+    id: runId(5),
+    title: "GitLab's tool",
+    state: "queued",
+    waitingFor: { id: runId(1), name: "GitHub's own tool" },
+    progress: steps(() => ({})),
+  };
   let runs: RunLine[] = [
     running,
     asking,
@@ -70,14 +98,21 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     line(3, {
       title: "Skills that every agent step knows",
       state: "failed",
-      progress: steps((index) => (index === 0 ? { state: "succeeded" } : index === 1 ? { state: "failed", reason: "exit code 1", words: "main moved." } : {})),
+      progress: steps((index) =>
+        index === 0
+          ? { state: "succeeded" }
+          : index === 1
+            ? { state: "failed", reason: "exit code 1", words: "main moved." }
+            : {},
+      ),
     }),
   ];
   const lines = new Map<ReadableStreamDefaultController<string>, string>();
   let number = 0;
   const tell = (event: object) => {
     number++;
-    for (const line of lines.keys()) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, ...event })}\n\n`);
+    for (const line of lines.keys())
+      line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, ...event })}\n\n`);
   };
   const out = (value: unknown) => Response.json({ ok: true, value });
   const server = Bun.serve({
@@ -96,18 +131,45 @@ test("a running run shows its steps and what its agent does, and a failed one wh
             },
             cancel: () => void lines.delete(own),
           });
-          return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
+          return new Response(stream.pipeThrough(new TextEncoderStream()), {
+            headers: { "content-type": "text/event-stream" },
+          });
         }
         case "/api/system.status":
-          return out({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+          return out({
+            version: "0.1.0",
+            api: 1,
+            needsSetUp: false,
+            signedIn: true,
+            problems: [],
+            recoveryConfirmed: true,
+          });
         case "/api/person.me":
-          return out({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "fixture" });
+          return out({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "app",
+            csrf: "fixture",
+          });
         case "/api/system.settings":
           return out({ onboardingHidden: true });
         case "/api/project.list":
           return out([{ id: project, name: "Site", running: 1, asks: 0, paused: false }]);
         case "/api/pipeline.list":
-          return out({ items: [{ id: pipeline, project, name: "Build a feature", on: true, version: 5, lastRun: runs[0], images: [], savedInputs: [] }] });
+          return out({
+            items: [
+              {
+                id: pipeline,
+                project,
+                name: "Build a feature",
+                on: true,
+                version: 5,
+                lastRun: runs[0],
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
         case "/api/run.list": {
           const { state } = JSON.parse(url.searchParams.get("input") ?? "{}");
           return out({ items: runs.filter((run) => !state || run.state === state) });
@@ -118,7 +180,13 @@ test("a running run shows its steps and what its agent does, and a failed one wh
           return out({ repos: [] });
       }
       if (url.pathname.startsWith("/api/")) return new Response(null, { status: 404 });
-      const file = Bun.file(join(import.meta.dir, "../dist", url.pathname.startsWith("/assets/") ? url.pathname : "index.html"));
+      const file = Bun.file(
+        join(
+          import.meta.dir,
+          "../dist",
+          url.pathname.startsWith("/assets/") ? url.pathname : "index.html",
+        ),
+      );
       return new Response(file, { headers: { "content-type": file.type } });
     },
   });
@@ -140,12 +208,26 @@ test("a running run shows its steps and what its agent does, and a failed one wh
       .getByRole("region", { name: "Waiting for you" })
       .getByRole("button", { name: /^Review: release-2026-12. Publish it/ })
       .waitFor();
-    await page.getByRole("region", { name: "In line" }).getByText("Starts after: GitHub's own tool").waitFor();
+    await page
+      .getByRole("region", { name: "In line" })
+      .getByText("Starts after: GitHub's own tool")
+      .waitFor();
 
     // The agent's next action comes by the live line alone.
     const until = Date.now() + 5000;
-    while (![...lines.values()].some((topics) => topics.includes(attempt)) && Date.now() < until) await Bun.sleep(20);
-    tell({ is: "activity", attempt, activity: { id: "a", kind: "command", status: "running", title: "bun test packages", begin: 0 } });
+    while (![...lines.values()].some((topics) => topics.includes(attempt)) && Date.now() < until)
+      await Bun.sleep(20);
+    tell({
+      is: "activity",
+      attempt,
+      activity: {
+        id: "a",
+        kind: "command",
+        status: "running",
+        title: "bun test packages",
+        begin: 0,
+      },
+    });
     await now.getByText("bun test packages").waitFor();
 
     // A broken run leads to the step that broke it.
@@ -157,14 +239,20 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     const shots = process.env.RUNVO_SHOTS;
     for (const width of [390, 1440, 2560]) {
       await page.setViewportSize({ width, height: 900 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
       if (shots) await page.screenshot({ path: join(shots, `runs-${width}.png`) });
       // Only a phone has too little room for the names of the steps.
       const more = now.getByRole("button", { name: "Show steps" });
       expect(await more.isVisible()).toBe(width === 390);
       if (width !== 390) continue;
       await more.click();
-      await now.getByRole("listitem").filter({ hasText: "pull_request" }).getByText("Not yet").waitFor();
+      await now
+        .getByRole("listitem")
+        .filter({ hasText: "pull_request" })
+        .getByText("Not yet")
+        .waitFor();
       await now.getByRole("button", { name: "Hide steps" }).click();
     }
 

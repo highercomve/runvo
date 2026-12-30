@@ -29,11 +29,17 @@ export function entry<T>(list: T[], index: number): T {
   return value;
 }
 
-export function fixture(retry = 0, count = 2, configure: (step: ScriptStep, index: number) => ScriptStep = (step) => step) {
+export function fixture(
+  retry = 0,
+  count = 2,
+  configure: (step: ScriptStep, index: number) => ScriptStep = (step) => step,
+) {
   const clock = fakeClock();
   const given: Given = { now: clock.now(), newId: clock.newId };
   const names = ["first", "second", "third", "fourth", "fifth"].slice(0, count);
-  const steps: ScriptStep[] = names.map((id, i) => configure({ id, type: "script", run: "true", image: "test", retry: i === 0 ? retry : 0 }, i));
+  const steps: ScriptStep[] = names.map((id, i) =>
+    configure({ id, type: "script", run: "true", image: "test", retry: i === 0 ? retry : 0 }, i),
+  );
   const compiled: Compiled = {
     pipeline: { name: "Replay", version: 1, steps },
     steps: steps.map((step, i) => ({ step, after: names.slice(0, i) })),
@@ -80,7 +86,11 @@ export const latest = (facts: RunFacts, step: string): Attempt => {
   return attempt;
 };
 
-export function driver(start: RunFacts, given: Given, check?: (before: RunFacts, after: RunFacts, event: RunEvent, jobs: RunJob[], now: number) => void) {
+export function driver(
+  start: RunFacts,
+  given: Given,
+  check?: (before: RunFacts, after: RunFacts, event: RunEvent, jobs: RunJob[], now: number) => void,
+) {
   let facts = start;
   const jobs: RunJob[] = [];
   const event = (event: RunEvent, now = given.now) => {
@@ -90,10 +100,23 @@ export function driver(start: RunFacts, given: Given, check?: (before: RunFacts,
     facts = next.value.facts;
     jobs.push(...next.value.jobs);
   };
-  const tap = (button: ButtonName, step?: string) => event({ is: "tap", button, step, by: owner, basis: facts.basis });
+  const tap = (button: ButtonName, step?: string) =>
+    event({ is: "tap", button, step, by: owner, basis: facts.basis });
   const time = () => event({ is: "time" });
-  const ended = (attempt: Attempt, outcome: "ok" | "bad" | "unknown" | "stopped", powerCut = false) =>
-    event({ is: "ended", attempt: attempt.id, powerCut, ending: outcome === "unknown" ? { known: false } : { known: true, success: outcome === "ok", endedBeforeSignal: outcome !== "stopped" } });
+  const ended = (
+    attempt: Attempt,
+    outcome: "ok" | "bad" | "unknown" | "stopped",
+    powerCut = false,
+  ) =>
+    event({
+      is: "ended",
+      attempt: attempt.id,
+      powerCut,
+      ending:
+        outcome === "unknown"
+          ? { known: false }
+          : { known: true, success: outcome === "ok", endedBeforeSignal: outcome !== "stopped" },
+    });
   const publish = (step: string) => event({ is: "publishing", attempt: latest(facts, step).id });
   const save = (step: string) => {
     const attempt = latest(facts, step);
@@ -128,16 +151,35 @@ export function modelDriver(before: RunFacts, given: Given, steps: string[], all
     const current = steps.map((step) => latest(next, step));
     const start = next.restarting ? steps.indexOf(next.restarting) : -1;
     const restart = steps.indexOf(next.restart?.step ?? "");
-    const canRestart = restart >= 0 && current.slice(restart).every((a) => a.state !== "collecting");
-    const canFinishFence = start >= 0 && current.slice(start).every((a) => a.epochConfirmed !== false && !next.attempts.some((b) => b.step === a.step && b.epoch < a.epoch && !b.quiet));
+    const canRestart =
+      restart >= 0 && current.slice(restart).every((a) => a.state !== "collecting");
+    const canFinishFence =
+      start >= 0 &&
+      current
+        .slice(start)
+        .every(
+          (a) =>
+            a.epochConfirmed !== false &&
+            !next.attempts.some((b) => b.step === a.step && b.epoch < a.epoch && !b.quiet),
+        );
     const canLaunch =
       !next.wantStop &&
       !next.restart &&
       start < 0 &&
-      current.some((a, index) => a.state === "pending" && !a.held && (a.nextTryAt ?? now) <= now && current.slice(0, index).every((b) => !b.held && (b.state === "succeeded" || b.toleratedBy)));
+      current.some(
+        (a, index) =>
+          a.state === "pending" &&
+          !a.held &&
+          (a.nextTryAt ?? now) <= now &&
+          current
+            .slice(0, index)
+            .every((b) => !b.held && (b.state === "succeeded" || b.toleratedBy)),
+      );
     deepStrictEqual(
       jobs.filter((job) => job.do === "look_again" && (!allowDelayed || job.at === now)),
-      old !== next && (canRestart || canFinishFence || canLaunch) ? [{ do: "look_again", at: now }] : [],
+      old !== next && (canRestart || canFinishFence || canLaunch)
+        ? [{ do: "look_again", at: now }]
+        : [],
     );
   });
 }

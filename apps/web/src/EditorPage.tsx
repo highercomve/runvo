@@ -5,7 +5,13 @@ import { type Device, openEditor, showHiddenChars } from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
-import { type DragSource, EditorCanvas, makeApprovalStep, makeScriptStep, uniqueStepId } from "./EditorCanvas";
+import {
+  type DragSource,
+  EditorCanvas,
+  makeApprovalStep,
+  makeScriptStep,
+  uniqueStepId,
+} from "./EditorCanvas";
 import { EditorFields } from "./EditorFields";
 import { HiddenYamlChars, ProposalDifference } from "./PipelineProposals";
 import { AgentDefinition } from "./SavedAgentsPage";
@@ -24,7 +30,10 @@ function readPipelineNameFromYaml(yaml: string): string | undefined {
   return match[1].trim().replace(/^["']|["']$/g, "");
 }
 
-function findEarlierSteps(drawing: { rows: { steps: { name: c.StepName }[] }[] }, picked?: c.StepName): c.StepName[] {
+function findEarlierSteps(
+  drawing: { rows: { steps: { name: c.StepName }[] }[] },
+  picked?: c.StepName,
+): c.StepName[] {
   if (!picked) return [];
   const rowIndex = drawing.rows.findIndex((r) => r.steps.some((s) => s.name === picked));
   if (rowIndex <= 0) return [];
@@ -70,7 +79,17 @@ export function EditorPage({
         ...(example && { example: example.name, yaml: example.yaml }),
         ...(proposal && { proposal: true, proposalId: proposal.id, yaml: proposal.yaml }),
       }),
-    [client, device, projectId, pipelineId, copyId, proposal?.id, proposal?.yaml, example?.name, example?.yaml],
+    [
+      client,
+      device,
+      projectId,
+      pipelineId,
+      copyId,
+      proposal?.id,
+      proposal?.yaml,
+      example?.name,
+      example?.yaml,
+    ],
   );
   const liveState = useWatched(client.live.state);
   const offline = liveState !== "connected";
@@ -89,16 +108,31 @@ export function EditorPage({
   const justDraggedRef = useRef(false);
   useEffect(() => {
     let active = true;
-    void Promise.all([client.call("secret.list", {}), client.call("connection.list", {}), client.call("tool.list", {}), client.call("agent.list", {}), client.call("tool.definitions", {})]).then(
-      ([secrets, connections, tools, agents, definitions]) => {
-        if (!active) return;
-        if (agents.ok) setAgentChoices(agents.value.filter((row) => row.state === "ready").map((row) => ({ id: row.agent, name: row.name })));
-        if (secrets.ok) setSecretChoices(secrets.value.filter((row) => row.on && (!row.project || row.project === projectId)).map((row) => row.name));
-        if (definitions.ok) setDefinitions(definitions.value);
-        if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
-        if (connections.ok) setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
-      },
-    );
+    void Promise.all([
+      client.call("secret.list", {}),
+      client.call("connection.list", {}),
+      client.call("tool.list", {}),
+      client.call("agent.list", {}),
+      client.call("tool.definitions", {}),
+    ]).then(([secrets, connections, tools, agents, definitions]) => {
+      if (!active) return;
+      if (agents.ok)
+        setAgentChoices(
+          agents.value
+            .filter((row) => row.state === "ready")
+            .map((row) => ({ id: row.agent, name: row.name })),
+        );
+      if (secrets.ok)
+        setSecretChoices(
+          secrets.value
+            .filter((row) => row.on && (!row.project || row.project === projectId))
+            .map((row) => row.name),
+        );
+      if (definitions.ok) setDefinitions(definitions.value);
+      if (tools.ok) setToolChoices(tools.value.filter((row) => row.projects.includes(projectId)));
+      if (connections.ok)
+        setConnectionChoices(connections.value.filter((row) => row.on).map((row) => row.name));
+    });
     return () => {
       active = false;
     };
@@ -164,7 +198,11 @@ export function EditorPage({
         breadcrumbs={
           <>
             <span>/</span>
-            <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
+            <button
+              type="button"
+              onClick={() => confirmLeave(onBackToProject)}
+              className="cursor-pointer hover:underline"
+            >
               <ProjectName client={client} id={projectId} />
             </button>
           </>
@@ -176,23 +214,44 @@ export function EditorPage({
         }
       >
         <div className="space-y-4" role="status" aria-busy="true" aria-label="Loading editor">
-          <div className="h-10 w-64 rounded-md animate-pulse" style={{ backgroundColor: "var(--surface-alt)" }} />
-          <div className="h-[420px] w-full rounded-xl animate-pulse" style={{ backgroundColor: "var(--surface-alt)" }} />
+          <div
+            className="h-10 w-64 rounded-md animate-pulse"
+            style={{ backgroundColor: "var(--surface-alt)" }}
+          />
+          <div
+            className="h-[420px] w-full rounded-xl animate-pulse"
+            style={{ backgroundColor: "var(--surface-alt)" }}
+          />
         </div>
       </PageShell>
     );
   }
 
   const nameField = !state.picked ? state.fields.find((f) => f.name === "name")?.value : undefined;
-  const pipelineName = typeof nameField === "string" && nameField.trim() ? nameField : readPipelineNameFromYaml(state.yaml) || "New pipeline";
-  const pickedRow = state.picked ? state.drawing.rows.find((r) => r.group === state.picked || r.steps.some((s) => s.name === state.picked)) : undefined;
-  const pickedStep = state.picked ? pickedRow?.steps.find((s) => s.name === state.picked) : undefined;
+  const pipelineName =
+    typeof nameField === "string" && nameField.trim()
+      ? nameField
+      : readPipelineNameFromYaml(state.yaml) || "New pipeline";
+  const pickedRow = state.picked
+    ? state.drawing.rows.find(
+        (r) => r.group === state.picked || r.steps.some((s) => s.name === state.picked),
+      )
+    : undefined;
+  const pickedStep = state.picked
+    ? pickedRow?.steps.find((s) => s.name === state.picked)
+    : undefined;
   const isGroupPicked = Boolean(state.picked && pickedRow?.group === state.picked);
   const savedVersion = state.savedAgentVersion;
   const earlierSteps = findEarlierSteps(state.drawing, state.picked);
-  const panelTitle = isGroupPicked ? "At the same time" : pickedStep ? pickedStep.title : "Pipeline";
+  const panelTitle = isGroupPicked
+    ? "At the same time"
+    : pickedStep
+      ? pickedStep.title
+      : "Pipeline";
   const panelSubtitle = isGroupPicked ? "Group" : pickedStep ? pickedStep.type : undefined;
-  const stepProblems = state.picked ? state.problems.filter((p) => p.at?.step === state.picked) : [];
+  const stepProblems = state.picked
+    ? state.problems.filter((p) => p.at?.step === state.picked)
+    : [];
 
   const saveReason = state.saving
     ? "Saving…"
@@ -243,7 +302,8 @@ export function EditorPage({
     setSaveError(undefined);
     if (proposal) {
       const reviewed = await screen.reviewNewerVersion();
-      if (!reviewed.ok) setSaveError(reviewed.problems[0]?.text ?? "Could not load the newer version.");
+      if (!reviewed.ok)
+        setSaveError(reviewed.problems[0]?.text ?? "Could not load the newer version.");
       return;
     }
     const sentYaml = screen.now().yaml;
@@ -269,7 +329,11 @@ export function EditorPage({
       breadcrumbs={
         <>
           <span>/</span>
-          <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
+          <button
+            type="button"
+            onClick={() => confirmLeave(onBackToProject)}
+            className="cursor-pointer hover:underline"
+          >
             <ProjectName client={client} id={projectId} />
           </button>
           <span>/</span>
@@ -321,14 +385,28 @@ export function EditorPage({
         {state.commentsAtRisk.length > 0 ? (
           <div role="alert" className="ed-banner ed-banner-asks">
             <div className="min-w-0">
-              <p className="font-semibold">This change would remove {state.commentsAtRisk.length === 1 ? "a comment" : `${state.commentsAtRisk.length} comments`} from the YAML.</p>
+              <p className="font-semibold">
+                This change would remove{" "}
+                {state.commentsAtRisk.length === 1
+                  ? "a comment"
+                  : `${state.commentsAtRisk.length} comments`}{" "}
+                from the YAML.
+              </p>
               <p className="text-xs font-mono mt-1 truncate">{state.commentsAtRisk.join(" · ")}</p>
             </div>
             <div className="flex gap-2 shrink-0">
-              <button type="button" className="btn ed-btn-sm btn-danger" onClick={() => screen.confirmCommentLoss(true)}>
+              <button
+                type="button"
+                className="btn ed-btn-sm btn-danger"
+                onClick={() => screen.confirmCommentLoss(true)}
+              >
                 Remove comments
               </button>
-              <button type="button" className="btn ed-btn-sm" onClick={() => screen.confirmCommentLoss(false)}>
+              <button
+                type="button"
+                className="btn ed-btn-sm"
+                onClick={() => screen.confirmCommentLoss(false)}
+              >
                 Keep them
               </button>
             </div>
@@ -337,12 +415,22 @@ export function EditorPage({
 
         {state.changedMeanwhile ? (
           <div role="alert" className="ed-banner ed-banner-asks">
-            <span className="font-semibold">Someone else saved a newer version of this pipeline.</span>
+            <span className="font-semibold">
+              Someone else saved a newer version of this pipeline.
+            </span>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn ed-btn-sm" onClick={() => void handleTakeNewer()}>
+              <button
+                type="button"
+                className="btn ed-btn-sm"
+                onClick={() => void handleTakeNewer()}
+              >
                 Take the newer version
               </button>
-              <button type="button" className="btn ed-btn-sm btn-primary" onClick={() => void handleSaveAnyway()}>
+              <button
+                type="button"
+                className="btn ed-btn-sm btn-primary"
+                onClick={() => void handleSaveAnyway()}
+              >
                 {proposal ? "Review the newer version" : "Save mine anyway"}
               </button>
             </div>
@@ -362,11 +450,15 @@ export function EditorPage({
         ) : null}
         {state.reviewBase ? (
           <section className="space-y-2" aria-label="Proposal review">
-            <h2 className="text-sm font-semibold">Pipeline version {state.reviewBase.version} and your proposed YAML</h2>
+            <h2 className="text-sm font-semibold">
+              Pipeline version {state.reviewBase.version} and your proposed YAML
+            </h2>
             <ProposalDifference before={state.reviewBase.yaml} after={state.yaml} />
           </section>
         ) : null}
-        {!state.changedMeanwhile && state.problems.length > 0 && view === "drawing" ? <ProblemsList problems={state.problems} title="Problems" /> : null}
+        {!state.changedMeanwhile && state.problems.length > 0 && view === "drawing" ? (
+          <ProblemsList problems={state.problems} title="Problems" />
+        ) : null}
 
         <div className="ed">
           <div className="ed-bar">
@@ -382,7 +474,9 @@ export function EditorPage({
                   setRemovedNotice(undefined);
                   const step = makeScriptStep(state.drawing);
                   screen.edit({ do: "add", step, at: "last" });
-                  if (screen.now().drawing.rows.some((r) => r.steps.some((s) => s.name === step.id))) {
+                  if (
+                    screen.now().drawing.rows.some((r) => r.steps.some((s) => s.name === step.id))
+                  ) {
                     screen.pick(step.id);
                     setLiveMessage(`Added ${step.id} last.`);
                   } else {
@@ -396,18 +490,31 @@ export function EditorPage({
                 className="ed-pal ed-agent max-w-full"
                 aria-label="Add agent step"
                 value=""
-                disabled={Boolean(state.yamlBroken) || agentChoices.length + state.savedAgentChoices.length === 0}
-                title={agentChoices.length + state.savedAgentChoices.length === 0 ? "Sign in to an agent first" : undefined}
+                disabled={
+                  Boolean(state.yamlBroken) ||
+                  agentChoices.length + state.savedAgentChoices.length === 0
+                }
+                title={
+                  agentChoices.length + state.savedAgentChoices.length === 0
+                    ? "Sign in to an agent first"
+                    : undefined
+                }
                 onChange={(event) => {
                   const [kind, picked = ""] = event.target.value.split("/");
                   const step = {
                     id: uniqueStepId(state.drawing, "agent"),
                     type: "agent" as const,
-                    ...(kind === "use" ? { use: picked } : { agent: picked, prompt: "Say what this agent should do." }),
+                    ...(kind === "use"
+                      ? { use: picked }
+                      : { agent: picked, prompt: "Say what this agent should do." }),
                   };
                   setRemovedNotice(undefined);
                   screen.edit({ do: "add", step, at: "last" });
-                  if (screen.now().drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))) {
+                  if (
+                    screen
+                      .now()
+                      .drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))
+                  ) {
                     screen.pick(step.id);
                     setLiveMessage(`Added ${step.id} last.`);
                   } else setLiveMessage(screen.now().problems[0]?.text ?? "Could not add step.");
@@ -440,7 +547,11 @@ export function EditorPage({
                   setRemovedNotice(undefined);
                   const step = makeApprovalStep(state.drawing);
                   screen.edit({ do: "add", step, at: "last" });
-                  if (screen.now().drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))) {
+                  if (
+                    screen
+                      .now()
+                      .drawing.rows.some((row) => row.steps.some((item) => item.name === step.id))
+                  ) {
                     screen.pick(step.id);
                     setLiveMessage(`Added ${step.id} last.`);
                   } else setLiveMessage(screen.now().problems[0]?.text ?? "Could not add step.");
@@ -482,14 +593,29 @@ export function EditorPage({
                 Redo
               </button>
               <fieldset className="ed-seg p-0" aria-label="Editor view">
-                <button type="button" aria-pressed={view === "drawing"} onClick={() => setView("drawing")}>
+                <button
+                  type="button"
+                  aria-pressed={view === "drawing"}
+                  onClick={() => setView("drawing")}
+                >
                   Drawing
                 </button>
-                <button type="button" data-testid="editor-yaml-tab" aria-pressed={view === "yaml"} onClick={() => setView("yaml")}>
+                <button
+                  type="button"
+                  data-testid="editor-yaml-tab"
+                  aria-pressed={view === "yaml"}
+                  onClick={() => setView("yaml")}
+                >
                   YAML
                 </button>
               </fieldset>
-              <button type="button" className="btn btn-primary ed-btn-sm" disabled={!state.canSave || proposalClosed} title={saveReason} onClick={() => void handleSave()}>
+              <button
+                type="button"
+                className="btn btn-primary ed-btn-sm"
+                disabled={!state.canSave || proposalClosed}
+                title={saveReason}
+                onClick={() => void handleSave()}
+              >
                 {state.saving ? "Saving…" : "Save"}
               </button>
               {!state.canSave && saveReason ? (
@@ -547,7 +673,9 @@ export function EditorPage({
                   {state.yamlBroken ? (
                     <div role="alert" className="ed-banner ed-banner-bad text-xs">
                       <span>
-                        {state.yamlBroken.at?.line !== undefined ? `Line ${state.yamlBroken.at.line}: ` : ""}
+                        {state.yamlBroken.at?.line !== undefined
+                          ? `Line ${state.yamlBroken.at.line}: `
+                          : ""}
                         {showHiddenChars(state.yamlBroken.text)}
                       </span>
                     </div>
@@ -576,8 +704,12 @@ export function EditorPage({
                 >
                   {savedVersion ? (
                     <details className="ed-details p-2" open>
-                      <summary className="cursor-pointer font-semibold">Saved definition · Version {savedVersion.version}</summary>
-                      {state.savedAgentNotice ? <p className="ed-help">{state.savedAgentNotice}</p> : null}
+                      <summary className="cursor-pointer font-semibold">
+                        Saved definition · Version {savedVersion.version}
+                      </summary>
+                      {state.savedAgentNotice ? (
+                        <p className="ed-help">{state.savedAgentNotice}</p>
+                      ) : null}
                       <AgentDefinition version={savedVersion} />
                     </details>
                   ) : null}

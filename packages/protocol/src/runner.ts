@@ -29,33 +29,60 @@ const file = id<"file">();
 const login = id<"login">();
 const secret = id<"secret">();
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
+
 export const sharedSkill = z.strictObject({
   name: z.string().regex(SKILL_NAME),
   files: z
-    .array(skillFile.extend({ path: z.string().max(MAX_SKILL_PATH_BYTES), text: z.string().max(MAX_SKILL_FILE_BYTES) }))
+    .array(
+      skillFile.extend({
+        path: z.string().max(MAX_SKILL_PATH_BYTES),
+        text: z.string().max(MAX_SKILL_FILE_BYTES),
+      }),
+    )
     .min(1)
     .max(MAX_SKILL_FILES),
 });
+
 const sharedSkills = z.strictObject({ hash, items: z.array(sharedSkill).min(1).max(MAX_SKILLS) });
 export type SharedSkills = z.infer<typeof sharedSkills>;
+
 const sharedMemories = z.strictObject({
   hash,
   files: z
-    .array(z.strictObject({ path: z.string().max(100).regex(MEMORY_FILE_PATH), text: z.string().max(4500) }))
+    .array(
+      z.strictObject({
+        path: z.string().max(100).regex(MEMORY_FILE_PATH),
+        text: z.string().max(4500),
+      }),
+    )
     .min(1)
     .max(2 * MEMORY_LIMIT),
 });
+
 export type SharedMemories = z.infer<typeof sharedMemories>;
 export const SKILL_LAUNCH_TYPE = "application/x-ndjson";
 /** `owner` is what the epoch counts for, for a step `<run id>/<step>`. */
 export const epoch = z.strictObject({ owner: z.string().min(1), epoch: z.int().min(0) });
 export type Epoch = z.infer<typeof epoch>;
 const toolHost = z.string().refine((host) => gitLabHost(host) === host);
+
 const toolMount = z
-  .strictObject({ tool: toolName, id: login.optional(), folder: z.string().optional(), host: toolHost.optional(), definition: savedTool.optional() })
+  .strictObject({
+    tool: toolName,
+    id: login.optional(),
+    folder: z.string().optional(),
+    host: toolHost.optional(),
+    definition: savedTool.optional(),
+  })
   .refine(({ tool, id, folder, host, definition }) =>
-    definition ? definition.id === tool && definition.enabled && host === undefined && (definition.login ? !!id && !!folder : !id && !folder) : builtInTool.safeParse(tool).success && !!id && !!folder,
+    definition
+      ? definition.id === tool &&
+        definition.enabled &&
+        host === undefined &&
+        (definition.login ? !!id && !!folder : !id && !folder)
+      : builtInTool.safeParse(tool).success && !!id && !!folder,
   );
+
 export const isolatedHelper = (kind: string) => kind === "explainer" || kind === "learner";
 
 /** The attachments of one message to the main agent, for its private folder. */
@@ -77,13 +104,21 @@ export const attachments = z.strictObject({
     .max(CHAT_FILES.count)
     .refine((files) => new Set(files.map(({ name }) => name.toLowerCase())).size === files.length),
 });
+
 export type Attachments = z.infer<typeof attachments>;
 /** Base64, since every request is JSON. */
 export const ATTACHMENT_PIECE = 2_000_000;
-const attachmentPiece = z.strictObject({ file: z.int().min(0), from: z.int().min(0), data: z.base64().max(3_000_000) });
+
+const attachmentPiece = z.strictObject({
+  file: z.int().min(0),
+  from: z.int().min(0),
+  data: z.base64().max(3_000_000),
+});
+
 export type AttachmentPiece = z.infer<typeof attachmentPiece>;
 
 const toolImageCheck = toolDefinition.shape.commands;
+
 export const launchSpec = z
   .strictObject({
     ...epoch.shape,
@@ -94,15 +129,37 @@ export const launchSpec = z
     run: id<"run">().optional(),
     attempt: id<"attempt">().optional(),
     generation: z.int().min(1),
-    kind: z.enum(["agent", "script", "main_agent", "checkout", "source_check", "ask_cli", "account_check", "explainer", "learner"]),
-    /** An approved digest, never a name. Or one of the runner's own images: `"helper"` for `checkout` and `source_check`, `"agent"` for the CLI named in `agent` or `ask`. */
-    image: z.union([z.string().regex(/@sha256:[0-9a-f]{64}$/), z.literal("helper"), z.literal("agent")]),
+    kind: z.enum([
+      "agent",
+      "script",
+      "main_agent",
+      "checkout",
+      "source_check",
+      "ask_cli",
+      "account_check",
+      "explainer",
+      "learner",
+    ]),
+    /**
+     * An approved digest, never a name. Or one of the runner's own images: `"helper"` for
+     * `checkout` and `source_check`, `"agent"` for the CLI named in `agent` or `ask`.
+     */
+    image: z.union([
+      z.string().regex(/@sha256:[0-9a-f]{64}$/),
+      z.literal("helper"),
+      z.literal("agent"),
+    ]),
     /** For a script the text of `run`. */
     script: z.string().max(100_000).optional(),
     /** For an agent: how the shim starts its CLI. */
     agent: shimStart.omit({ execution: true, seconds: true, env: true }).optional(),
-    /** For `ask_cli` and `account_check`: one short command of the CLI, without the shim. Its answer is the log. */
-    ask: z.strictObject({ agent: z.string().min(1), command: z.array(z.string()).min(1) }).optional(),
+    /**
+     * For `ask_cli` and `account_check`: one short command of the CLI, without the shim. Its answer
+     * is the log.
+     */
+    ask: z
+      .strictObject({ agent: z.string().min(1), command: z.array(z.string()).min(1) })
+      .optional(),
     skills: sharedSkills.optional(),
     memories: sharedMemories.optional(),
     env: z.record(z.string(), z.string()),
@@ -115,7 +172,9 @@ export const launchSpec = z
         candidates: z.record(hash, file),
       })
       .optional(),
-    secrets: z.array(z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() })),
+    secrets: z.array(
+      z.strictObject({ id: secret, version: z.int(), as: z.string(), value: z.string() }),
+    ),
     login: z.strictObject({ id: login, folder: z.string() }).optional(),
     tools: z
       .array(toolMount)
@@ -141,24 +200,63 @@ export const launchSpec = z
       siblings: z.record(z.string(), file),
     }),
     hosts: z.union([z.array(z.string()), z.literal("any_public")]),
-    limits: z.strictObject({ seconds: z.number().positive(), cpu: z.number().positive(), memoryMb: z.int().positive(), diskMb: z.int().positive(), logMb: z.int().positive() }),
+    limits: z.strictObject({
+      seconds: z.number().positive(),
+      cpu: z.number().positive(),
+      memoryMb: z.int().positive(),
+      diskMb: z.int().positive(),
+      logMb: z.int().positive(),
+    }),
   })
   .refine((spec) =>
-    spec.toolCheck ? spec.kind === "account_check" && spec.image === "helper" && spec.tools.length === 1 && !spec.login : !spec.tools.length || spec.kind === "agent" || spec.kind === "script",
+    spec.toolCheck
+      ? spec.kind === "account_check" &&
+        spec.image === "helper" &&
+        spec.tools.length === 1 &&
+        !spec.login
+      : !spec.tools.length || spec.kind === "agent" || spec.kind === "script",
   )
   .refine((spec) => !spec.toolCheckAfter || spec.toolCheck === "current")
-  .refine((spec) => !spec.footer || (!spec.toolCheck && spec.tools.length > 0 && (spec.kind === "agent" || spec.kind === "script")), { message: "A project footer needs a step with tools." })
-  .refine((spec) => !spec.reuse || (spec.kind === "script" && !spec.secrets.length && !spec.tools.length && !spec.files.readOnly && !spec.files.goOnWith && spec.files.from !== "none"), {
-    message: "Reuse needs a writable script step without secrets or tool logins.",
-  })
-  .refine((spec) => !spec.skills || spec.kind === "agent", { message: "Only agent steps can have shared skills." })
-  .refine((spec) => spec.image !== "helper" || spec.kind === "checkout" || spec.kind === "source_check" || (spec.kind === "account_check" && spec.toolCheck !== undefined), {
-    message: 'Image "helper" is only allowed for checkout and source_check.',
+  .refine(
+    (spec) =>
+      !spec.footer ||
+      (!spec.toolCheck &&
+        spec.tools.length > 0 &&
+        (spec.kind === "agent" || spec.kind === "script")),
+    { message: "A project footer needs a step with tools." },
+  )
+  .refine(
+    (spec) =>
+      !spec.reuse ||
+      (spec.kind === "script" &&
+        !spec.secrets.length &&
+        !spec.tools.length &&
+        !spec.files.readOnly &&
+        !spec.files.goOnWith &&
+        spec.files.from !== "none"),
+    {
+      message: "Reuse needs a writable script step without secrets or tool logins.",
+    },
+  )
+  .refine((spec) => !spec.skills || spec.kind === "agent", {
+    message: "Only agent steps can have shared skills.",
   })
   .refine(
     (spec) =>
-      (spec.kind === "agent" || spec.kind === "main_agent" || isolatedHelper(spec.kind)) === (spec.agent !== undefined) &&
-      (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) === (spec.ask !== undefined),
+      spec.image !== "helper" ||
+      spec.kind === "checkout" ||
+      spec.kind === "source_check" ||
+      (spec.kind === "account_check" && spec.toolCheck !== undefined),
+    {
+      message: 'Image "helper" is only allowed for checkout and source_check.',
+    },
+  )
+  .refine(
+    (spec) =>
+      (spec.kind === "agent" || spec.kind === "main_agent" || isolatedHelper(spec.kind)) ===
+        (spec.agent !== undefined) &&
+      (spec.kind === "ask_cli" || (spec.kind === "account_check" && !spec.toolCheck)) ===
+        (spec.ask !== undefined),
     {
       message: "`agent` belongs to an agent step, `ask` to a question to a CLI.",
     },
@@ -168,7 +266,9 @@ export const launchSpec = z
       isolatedHelper(spec.kind)
         ? !!spec.agent &&
           spec.agent.explainer === true &&
-          (spec.kind === "learner" ? spec.agent.learner === true && spec.files.from === "none" : !spec.agent.learner) &&
+          (spec.kind === "learner"
+            ? spec.agent.learner === true && spec.files.from === "none"
+            : !spec.agent.learner) &&
           !spec.agent.toolPath &&
           !!explainerHosts(spec.agent.agent) &&
           Array.isArray(spec.hosts) &&
@@ -195,12 +295,23 @@ export const launchSpec = z
   )
   .refine(
     (spec) => {
-      if (spec.kind !== "main_agent") return !spec.conversation && !spec.agent?.main && (!spec.login?.folder.startsWith("main/") || spec.kind === "ask_cli" || spec.kind === "account_check");
+      if (spec.kind !== "main_agent")
+        return (
+          !spec.conversation &&
+          !spec.agent?.main &&
+          (!spec.login?.folder.startsWith("main/") ||
+            spec.kind === "ask_cli" ||
+            spec.kind === "account_check")
+        );
       return (
         !!spec.conversation &&
         spec.owner === `main/${spec.conversation}` &&
         !!spec.agent?.main &&
-        (spec.agent.agent === "claude" || spec.agent.agent === "codex" || (spec.agent.agent === "agy" && spec.hosts === "any_public" && !spec.agent.noProviderWebSearch)) &&
+        (spec.agent.agent === "claude" ||
+          spec.agent.agent === "codex" ||
+          (spec.agent.agent === "agy" &&
+            spec.hosts === "any_public" &&
+            !spec.agent.noProviderWebSearch)) &&
         spec.agent.permissions === "allow" &&
         !spec.agent.knowledge &&
         !spec.agent.knowledgeNotes &&
@@ -225,8 +336,15 @@ export const launchSpec = z
     },
     { message: "The main agent needs its own private workspace and login." },
   )
-  .refine((spec) => (spec.agent === undefined && spec.ask === undefined) || (spec.login !== undefined && spec.image !== "helper"), { message: "A CLI needs its login and its image." });
+  .refine(
+    (spec) =>
+      (spec.agent === undefined && spec.ask === undefined) ||
+      (spec.login !== undefined && spec.image !== "helper"),
+    { message: "A CLI needs its login and its image." },
+  );
+
 export type LaunchSpec = z.infer<typeof launchSpec>;
+
 /** The only facts the engine uses. Container ids, folders and exit codes stay with the backend. */
 export type ExecutionFacts = {
   execution: c.ExecutionId;
@@ -243,20 +361,47 @@ export type ExecutionFacts = {
   checkoutMissing?: true;
   /** True when the step's files couldn't be synced safely to disk. */
   filesUnsafe?: true;
-  /** Why lines of the log may be missing, in words for a person. The lines that are left can still be read. */
+  /**
+   * Why lines of the log may be missing, in words for a person. The lines that are left can still
+   * be read.
+   */
   logGap?: string;
 };
 
-/** A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after 15 minutes. */
+/**
+ * A CLI with a terminal and its sign-in hosts, in a new empty login folder. It ends by itself after
+ * 15 minutes.
+ */
 export const signInSpec = z.union([
-  z.strictObject({ login, agent: z.string().min(1), command: z.array(z.string()).min(1), hosts: z.array(z.string()), main: z.literal(true).optional() }),
+  z.strictObject({
+    login,
+    agent: z.string().min(1),
+    command: z.array(z.string()).min(1),
+    hosts: z.array(z.string()),
+    main: z.literal(true).optional(),
+  }),
   z
-    .strictObject({ login, tool: toolName, host: toolHost.optional(), method: z.enum(["device", "token"]), definition: savedTool.optional() })
-    .refine(({ tool, host, definition }) => (definition ? definition.id === tool && definition.enabled && !!definition.login && !host : builtInTool.safeParse(tool).success)),
+    .strictObject({
+      login,
+      tool: toolName,
+      host: toolHost.optional(),
+      method: z.enum(["device", "token"]),
+      definition: savedTool.optional(),
+    })
+    .refine(({ tool, host, definition }) =>
+      definition
+        ? definition.id === tool && definition.enabled && !!definition.login && !host
+        : builtInTool.safeParse(tool).success,
+    ),
 ]);
+
 export type SignInSpec = z.infer<typeof signInSpec>;
 
-export type PublishedWorkspace = { hash: string; lower?: c.FileId; reuse?: { key: string; bytes: number } | { from: c.FileId; installed?: true } };
+export type PublishedWorkspace = {
+  hash: string;
+  lower?: c.FileId;
+  reuse?: { key: string; bytes: number } | { from: c.FileId; installed?: true };
+};
 
 /** What runs beside the server. Images are asked for the label that their build checked. */
 export type RunnerVersions = {
@@ -268,7 +413,9 @@ export type RunnerVersions = {
   tailscale: c.Told;
 };
 
-/** Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch. */
+/**
+ * Requests to the runner. Each can be repeated safely; at most one start is ever made for a launch.
+ */
 export interface RunnerRequests {
   launch(spec: LaunchSpec): Promise<
     | { admitted: true /** Set when this launch was asked for before. */; facts?: ExecutionFacts }
@@ -295,7 +442,12 @@ export interface RunnerRequests {
   /** A fence: confirmed means that it can never start any more. */
   stop(execution: c.ExecutionId, reason: string): Promise<{ confirmed: true }>;
   raise_epoch(to: Epoch): Promise<{ confirmed: true }>;
-  block(what: { login?: c.LoginId; secret?: c.SecretId; folder?: string; version: number }): Promise<{ confirmed: true }>;
+  block(what: {
+    login?: c.LoginId;
+    secret?: c.SecretId;
+    folder?: string;
+    version: number;
+  }): Promise<{ confirmed: true }>;
   lock(reason: string): Promise<{ confirmed: true }>;
   update_mode(on: boolean): Promise<{ quiet: boolean }>;
   inspect(execution: c.ExecutionId): Promise<ExecutionFacts | null>;
@@ -303,30 +455,77 @@ export interface RunnerRequests {
   list_installations(): Promise<{ id: string; roles: string[] }[]>;
   claim_live(firstOriginal: string, originals: string[]): Promise<c.Result<{ container: string }>>;
   release_live(firstOriginal: string): Promise<null>;
-  usage(): Promise<{ diskFreeMb: number; disk?: "low" | "emergency"; memoryFreeMb: number; protocolVersion: number; gitlabTools?: true; toolFooters?: true; locked?: string }>;
-  /** Asks everything anew, for at most two seconds. A runner from before this request answers 404. */
+  usage(): Promise<{
+    diskFreeMb: number;
+    disk?: "low" | "emergency";
+    memoryFreeMb: number;
+    protocolVersion: number;
+    gitlabTools?: true;
+    toolFooters?: true;
+    locked?: string;
+  }>;
+  /**
+   * Asks everything anew, for at most two seconds. A runner from before this request answers 404.
+   */
   versions(): Promise<RunnerVersions>;
-  collect(execution: c.ExecutionId): Promise<c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>>;
+  collect(
+    execution: c.ExecutionId,
+  ): Promise<
+    c.Result<{ output: string; artifacts: { id: c.FileId; name: string; size: number }[] }>
+  >;
   /** Files are safely on disk before this answers. */
-  publish(from: c.ExecutionId, as: c.FileId, epoch: Epoch, reuse?: Record<string, c.FileId>): Promise<c.Result<PublishedWorkspace>>;
+  publish(
+    from: c.ExecutionId,
+    as: c.FileId,
+    epoch: Epoch,
+    reuse?: Record<string, c.FileId>,
+  ): Promise<c.Result<PublishedWorkspace>>;
   /** Undoes `publish` when the result could not be saved. */
   take_back(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   copy(from: c.FileId, to: c.ExecutionId): Promise<c.Result<null>>;
   delete_files(files: c.FileId[]): Promise<null>;
-  /** Puts them into the conversation's private folder, piece by piece. The answer says which piece it wants next; without `wants` all are whole, checked and safely there. The agent sees none before that. */
-  attach(what: Attachments, piece?: AttachmentPiece): Promise<c.Result<{ wants?: { file: number; from: number } }>>;
+  /**
+   * Puts them into the conversation's private folder, piece by piece. The answer says which piece
+   * it wants next; without `wants` all are whole, checked and safely there. The agent sees none
+   * before that.
+   */
+  attach(
+    what: Attachments,
+    piece?: AttachmentPiece,
+  ): Promise<c.Result<{ wants?: { file: number; from: number } }>>;
   /** Deletes the attachments of these messages from the conversation's folder. */
   tidy_attachments(conversation: c.ConversationId, messages: string[]): Promise<null>;
-  /** Container and network go at once. `keep`: the step's own files stay for Resume; asked again with "nothing" they go too. */
-  cleanup(execution: c.ExecutionId, disposition: "saved" | "dropped", keep: "files" | "nothing"): Promise<null>;
-  prepare_image(name: string, kind?: "tool" | string[], execution?: c.ExecutionId): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
-  set_allowed_images(digests: string[], version: number, tools?: { name: string; digest: string; enabled: boolean }[]): Promise<null>;
+  /**
+   * Container and network go at once. `keep`: the step's own files stay for Resume; asked again
+   * with "nothing" they go too.
+   */
+  cleanup(
+    execution: c.ExecutionId,
+    disposition: "saved" | "dropped",
+    keep: "files" | "nothing",
+  ): Promise<null>;
+  prepare_image(
+    name: string,
+    kind?: "tool" | string[],
+    execution?: c.ExecutionId,
+  ): Promise<c.Result<{ digest: string; user: string; volumes: string[] }>>;
+  set_allowed_images(
+    digests: string[],
+    version: number,
+    tools?: { name: string; digest: string; enabled: boolean }[],
+  ): Promise<null>;
   /** Keep these sets for unfinished steps, as well as those that containers still use. */
   tidy_skills(keep: string[]): Promise<null>;
-  /** The execution ends like any other: `inspect` tells, `stop` and `cleanup` work. The terminal goes on when nobody looks. */
+  /**
+   * The execution ends like any other: `inspect` tells, `stop` and `cleanup` work. The terminal
+   * goes on when nobody looks.
+   */
   auth_session(spec: SignInSpec): Promise<c.Result<{ execution: c.ExecutionId; folder: string }>>;
   clean_login(login: c.LoginId, folder: string): Promise<null>;
-  /** From now on only this folder may be launched with this login. The folder before goes when its last execution is quiet. */
+  /**
+   * From now on only this folder may be launched with this login. The folder before goes when its
+   * last execution is quiet.
+   */
   use_login(login: c.LoginId, folder: string): Promise<null>;
   read_log(execution: c.ExecutionId, from: number): AsyncIterable<c.LogLine>;
   /** Base64 pieces, one JSON string per line. */
@@ -336,6 +535,7 @@ export interface RunnerRequests {
   connect_shim(execution: c.ExecutionId): Promise<ShimLine>;
   open_terminal(execution: c.ExecutionId): Promise<Terminal>;
 }
+
 export interface Terminal {
   write(keys: Uint8Array): void;
   resize(columns: number, rows: number): void;
@@ -343,12 +543,21 @@ export interface Terminal {
   close(): void;
 }
 
-/** The parameters of every request, in order. The runner checks each one; Docker words don't appear. */
+/**
+ * The parameters of every request, in order. The runner checks each one; Docker words don't appear.
+ */
 export const runnerInputs = {
   launch: z.tuple([launchSpec]),
   stop: z.tuple([execution, z.string()]),
   raise_epoch: z.tuple([epoch]),
-  block: z.tuple([z.strictObject({ login: login.optional(), secret: secret.optional(), folder: z.string().optional(), version: z.int() })]),
+  block: z.tuple([
+    z.strictObject({
+      login: login.optional(),
+      secret: secret.optional(),
+      folder: z.string().optional(),
+      version: z.int(),
+    }),
+  ]),
   lock: z.tuple([z.string()]),
   update_mode: z.tuple([z.boolean()]),
   inspect: z.tuple([execution]),
@@ -366,8 +575,18 @@ export const runnerInputs = {
   attach: z.tuple([attachments, attachmentPiece.optional()]),
   tidy_attachments: z.tuple([id<"conversation">(), z.array(z.string())]),
   cleanup: z.tuple([execution, z.enum(["saved", "dropped"]), z.enum(["files", "nothing"])]),
-  prepare_image: z.tuple([z.string(), z.union([z.literal("tool"), toolImageCheck]).optional(), execution.optional()]),
-  set_allowed_images: z.tuple([z.array(z.string()), z.int().min(0), z.array(z.strictObject({ name: toolName, digest: z.string(), enabled: z.boolean() })).optional()]),
+  prepare_image: z.tuple([
+    z.string(),
+    z.union([z.literal("tool"), toolImageCheck]).optional(),
+    execution.optional(),
+  ]),
+  set_allowed_images: z.tuple([
+    z.array(z.string()),
+    z.int().min(0),
+    z
+      .array(z.strictObject({ name: toolName, digest: z.string(), enabled: z.boolean() }))
+      .optional(),
+  ]),
   tidy_skills: z.tuple([z.array(hash)]),
   auth_session: z.tuple([signInSpec]),
   clean_login: z.tuple([login, z.string()]),
@@ -385,4 +604,10 @@ export const runnerInputs = {
 export const RUNNER_SOCKET = "/run/runvo/runner.sock";
 export const RUNNER_PROTOCOL_VERSION = 5;
 export const RUNNER_PROTOCOL_HEADER = "x-runvo-protocol";
-export const STREAMS: readonly (keyof RunnerRequests)[] = ["read_log", "read_artifact", "read_workspace", "read_spool"];
+
+export const STREAMS: readonly (keyof RunnerRequests)[] = [
+  "read_log",
+  "read_artifact",
+  "read_workspace",
+  "read_spool",
+];

@@ -2,7 +2,15 @@ import type { ActivityKind, AskId, Time } from "@runvo/core";
 import type { ShimEvent } from "@runvo/protocol";
 
 /** Our own tool `ask_human` isn't a call that counts. */
-const CALLS: ActivityKind[] = ["tool_call", "mcp_call", "command", "file_edit", "search", "subagent", "plan"];
+const CALLS: ActivityKind[] = [
+  "tool_call",
+  "mcp_call",
+  "command",
+  "file_edit",
+  "search",
+  "subagent",
+  "plan",
+];
 
 /** What the events in the spool say about now. The same after a restart as before. */
 export function newProgress() {
@@ -84,9 +92,16 @@ export function newProgress() {
       }
       if (event.is === "settled") now.permissions.delete(event.ask);
       if (event.is === "log_limit") now.full = true;
-      if (event.is === "finished" || event.is === "checkpointed" || event.is === "checkpoint_failed") now.over = true;
+      if (
+        event.is === "finished" ||
+        event.is === "checkpointed" ||
+        event.is === "checkpoint_failed"
+      )
+        now.over = true;
     },
   };
   return now;
 }
-export const questionKey = (question: string, choices?: string[]): string => JSON.stringify([question, choices ?? []]);
+
+export const questionKey = (question: string, choices?: string[]): string =>
+  JSON.stringify([question, choices ?? []]);

@@ -1,4 +1,13 @@
-import { type AuthorAnswer, type EventText, exactJson, isCommitSha, isValidGitRef, type LastEditors, providerId, type WebhookEvent } from "@runvo/core";
+import {
+  type AuthorAnswer,
+  type EventText,
+  exactJson,
+  isCommitSha,
+  isValidGitRef,
+  type LastEditors,
+  providerId,
+  type WebhookEvent,
+} from "@runvo/core";
 
 import { responseObject } from "@runvo/ports";
 import type { RepositoryDelivery, RepositoryEvent, RepositoryFacts } from "../interfaces";
@@ -15,12 +24,20 @@ function date(value: unknown) {
   return Number.isFinite(at) ? at : undefined;
 }
 
-export function githubEvent(headers: Record<string, unknown>, body: Record<string, unknown> | undefined, event: WebhookEvent | undefined, repository: unknown): RepositoryEvent {
+export function githubEvent(
+  headers: Record<string, unknown>,
+  body: Record<string, unknown> | undefined,
+  event: WebhookEvent | undefined,
+  repository: unknown,
+): RepositoryEvent {
   const name = record(body?.repository).full_name;
   return {
     deliveryId: headers["x-github-delivery"],
     repository: typeof name === "string" ? name.toLowerCase() : undefined,
-    test: headers["x-github-event"] === "ping" && typeof name === "string" && name.toLowerCase() === repository,
+    test:
+      headers["x-github-event"] === "ping" &&
+      typeof name === "string" &&
+      name.toLowerCase() === repository,
     edit: event?.kind === "pr" && body?.action === "edited",
     details: {
       subjectNode: nodeOf(body?.pull_request ?? body?.issue),
@@ -38,7 +55,10 @@ export function githubApi(address: string) {
 export async function githubRepository(address: string, path: string, token?: string) {
   try {
     const response = await fetch(`${githubApi(address)}/repos${path}`, {
-      headers: { Accept: "application/vnd.github+json", ...(token && { Authorization: `Bearer ${token}` }) },
+      headers: {
+        Accept: "application/vnd.github+json",
+        ...(token && { Authorization: `Bearer ${token}` }),
+      },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
@@ -55,9 +75,11 @@ export async function githubRepositoryId(address: string, path: string, token?: 
 
 const loginFields = "login __typename ... on User { databaseId } ... on Bot { databaseId }";
 const edits = `body lastEditedAt editor { ${loginFields} } author { ${loginFields} }`;
+
 const parent = `${edits} title timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {
   nodes { ... on RenamedTitleEvent { currentTitle createdAt actor { ${loginFields} } } }
 }`;
+
 const contentQuery = `query($subject: ID!, $comment: ID!) {
   subject: node(id: $subject) { ... on Issue { ${parent} } ... on PullRequest { ${parent} } }
   comment: node(id: $comment) {
@@ -67,7 +89,11 @@ const contentQuery = `query($subject: ID!, $comment: ID!) {
   }
 }`;
 
-function editorOf(node: Record<string, unknown>, item: EventText, version: number | undefined): { valid: boolean; actor?: unknown; edit?: number | null } {
+function editorOf(
+  node: Record<string, unknown>,
+  item: EventText,
+  version: number | undefined,
+): { valid: boolean; actor?: unknown; edit?: number | null } {
   const inVersion = (at: unknown) => {
     const editedAt = date(at);
     return editedAt !== undefined && (version === undefined || editedAt <= version);
@@ -77,13 +103,28 @@ function editorOf(node: Record<string, unknown>, item: EventText, version: numbe
     if (!Array.isArray(nodes)) return { valid: false };
     if (!nodes.length) return { valid: true, edit: null };
     const rename = record(nodes[0]);
-    return { valid: rename.currentTitle === item.value && inVersion(rename.createdAt) && !!rename.actor, actor: rename.actor, edit: date(rename.createdAt) };
+    return {
+      valid: rename.currentTitle === item.value && inVersion(rename.createdAt) && !!rename.actor,
+      actor: rename.actor,
+      edit: date(rename.createdAt),
+    };
   }
   if (node.lastEditedAt === null && node.editor === null) return { valid: true, edit: null };
-  return { valid: inVersion(node.lastEditedAt) && !!node.editor, actor: node.editor, edit: date(node.lastEditedAt) };
+  return {
+    valid: inVersion(node.lastEditedAt) && !!node.editor,
+    actor: node.editor,
+    edit: date(node.lastEditedAt),
+  };
 }
 
-export async function githubFacts(address: string, token: string, repository: string, delivery: RepositoryDelivery, unavailable: () => void, fresh = false): Promise<RepositoryFacts | undefined> {
+export async function githubFacts(
+  address: string,
+  token: string,
+  repository: string,
+  delivery: RepositoryDelivery,
+  unavailable: () => void,
+  fresh = false,
+): Promise<RepositoryFacts | undefined> {
   const prefix = githubApi(address);
   const graphql = address === "https://github.com" ? `${prefix}/graphql` : `${address}/api/graphql`;
   const repoPath = `${prefix}/repos/${repository}`;
@@ -91,7 +132,11 @@ export async function githubFacts(address: string, token: string, repository: st
   async function ask(url: string, body?: object) {
     try {
       const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", ...(body && { "Content-Type": "application/json" }) },
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          ...(body && { "Content-Type": "application/json" }),
+        },
         redirect: "error",
         signal,
         ...(body && { method: "POST", body: JSON.stringify(body) }),
@@ -108,7 +153,12 @@ export async function githubFacts(address: string, token: string, repository: st
   const [repo, pull, graph, login] = await Promise.all([
     ask(repoPath),
     pr ? ask(`${repoPath}/pulls/${pr}`) : {},
-    subjectNode && event.texts.length ? ask(graphql, { query: contentQuery, variables: { subject: subjectNode, comment: commentNode ?? subjectNode } }) : {},
+    subjectNode && event.texts.length
+      ? ask(graphql, {
+          query: contentQuery,
+          variables: { subject: subjectNode, comment: commentNode ?? subjectNode },
+        })
+      : {},
     ask(`${prefix}/user`),
   ]);
   if (repo.id !== event.repository.id) return undefined;
@@ -117,18 +167,29 @@ export async function githubFacts(address: string, token: string, repository: st
   const source = record(head.repo).id;
   const sourceRepositoryId = providerId(source) ? source : undefined;
   const branch = typeof head.ref === "string" && isValidGitRef(head.ref) ? head.ref : undefined;
-  const resolvedCommit = typeof head.sha === "string" && isCommitSha(head.sha) ? head.sha : undefined;
+  const resolvedCommit =
+    typeof head.sha === "string" && isCommitSha(head.sha) ? head.sha : undefined;
   const graphAnswer = record(graph);
   const nodes = graphAnswer.errors ? {} : record(graphAnswer.data);
-  if (fresh && event.texts.length > 0 && (!nodes.subject || (event.kind === "review" && (!commentNode || !nodes.comment)))) return undefined;
+  if (
+    fresh &&
+    event.texts.length > 0 &&
+    (!nodes.subject || (event.kind === "review" && (!commentNode || !nodes.comment)))
+  )
+    return undefined;
   const lastEditors: LastEditors = {};
   const textRevisions: RepositoryFacts["textRevisions"] = {};
   const accounts = new Map<number, string>([[event.sender.id, event.sender.login]]);
   const texts: EventText[] = [];
   const bots = new Set(event.sender.bot ? [event.sender.id] : []);
   const expected: (Pick<EventText, "name"> & Partial<EventText>)[] = [...event.texts];
-  if (event.subject && !expected.some((text) => text.name === "body")) expected.push({ name: "body", authorId: event.texts.find((text) => text.name === "title")?.authorId });
-  if (event.kind === "review" && commentNode && !expected.some((text) => text.name === "comment")) expected.push({ name: "comment" });
+  if (event.subject && !expected.some((text) => text.name === "body"))
+    expected.push({
+      name: "body",
+      authorId: event.texts.find((text) => text.name === "title")?.authorId,
+    });
+  if (event.kind === "review" && commentNode && !expected.some((text) => text.name === "comment"))
+    expected.push({ name: "comment" });
   for (const saved of expected) {
     const node = record(saved.name === "comment" ? nodes.comment : nodes.subject);
     const value = saved.name === "title" ? node.title : node.body;
@@ -145,11 +206,23 @@ export async function githubFacts(address: string, token: string, repository: st
       if (fresh) return undefined;
       continue;
     }
-    const item: EventText = { ...(fresh ? {} : saved), name: saved.name, authorId: author.databaseId, value };
+    const item: EventText = {
+      ...(fresh ? {} : saved),
+      name: saved.name,
+      authorId: author.databaseId,
+      value,
+    };
     texts.push(item);
     accounts.set(item.authorId, author.login);
     if (author.__typename === "Bot") bots.add(item.authorId);
-    const editor = editorOf(node, item, fresh ? undefined : ((saved.name === "comment" ? delivery.commentVersion : delivery.subjectVersion) ?? -Infinity));
+    const editor = editorOf(
+      node,
+      item,
+      fresh
+        ? undefined
+        : ((saved.name === "comment" ? delivery.commentVersion : delivery.subjectVersion) ??
+            -Infinity),
+    );
     if (!editor.valid || (saved.edited && editor.edit === null)) continue;
     textRevisions[item.name] = editor.edit;
     const actor = record(editor.actor);
@@ -169,7 +242,13 @@ export async function githubFacts(address: string, token: string, repository: st
       if (user.id !== id) return { id, permission: "unknown" };
       if (user.type !== "User") return { id, permission: "bot" };
       const permission = answer.permission;
-      return { id, permission: typeof permission === "string" && ["admin", "maintain", "write"].includes(permission) ? "write" : "read" };
+      return {
+        id,
+        permission:
+          typeof permission === "string" && ["admin", "maintain", "write"].includes(permission)
+            ? "write"
+            : "read",
+      };
     }),
   );
   return {

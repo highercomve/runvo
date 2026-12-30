@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { shareUnchanged } from "./share";
@@ -8,7 +19,10 @@ let root: string;
 const input = (name = "") => join(root, "input", name);
 const after = (name = "") => join(root, "after", name);
 const share = () => shareUnchanged(after(), input(), join(root, "sharing"));
-const isShared = async (name: string, other = name) => (await stat(after(name))).ino === (await stat(input(other))).ino;
+
+const isShared = async (name: string, other = name) =>
+  (await stat(after(name))).ino === (await stat(input(other))).ino;
+
 /** As a step begins: a copy with the same times. */
 const begin = () => expect(Bun.spawnSync(["cp", "-a", input(), after()]).exitCode).toBe(0);
 
@@ -20,7 +34,8 @@ afterEach(() => rm(root, { recursive: true, force: true }));
 
 test("only files that are the same in every byte, mode and time are shared", async () => {
   const names = ["same", "deep/er/same", "big", "edited", "forged", "touched", "mode", "removed"];
-  for (const name of names) await writeFile(input(name), name === "big" ? Buffer.alloc(3_000_000, "b") : `text of ${name}`);
+  for (const name of names)
+    await writeFile(input(name), name === "big" ? Buffer.alloc(3_000_000, "b") : `text of ${name}`);
   begin();
   await writeFile(after("edited"), "something else, longer");
   // Same length, and the old time put back.
@@ -34,7 +49,8 @@ test("only files that are the same in every byte, mode and time are shared", asy
   await writeFile(after("added"), "new");
   await share();
   for (const name of names.slice(0, 3)) expect([name, await isShared(name)]).toEqual([name, true]);
-  for (const name of ["edited", "forged", "touched", "mode"]) expect([name, await isShared(name)]).toEqual([name, false]);
+  for (const name of ["edited", "forged", "touched", "mode"])
+    expect([name, await isShared(name)]).toEqual([name, false]);
   expect(await readFile(after("forged"), "utf8")).toBe("TEXT of forged");
   expect(await readFile(after("added"), "utf8")).toBe("new");
   expect((await readFile(after("big"))).equals(Buffer.alloc(3_000_000, "b"))).toBe(true);

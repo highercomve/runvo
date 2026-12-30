@@ -12,7 +12,10 @@ export class DownloadRefused extends Error {
   }
 }
 
-/** The name under which a key is kept. A platform without cookies reads it for its streams and sockets. */
+/**
+ * The name under which a key is kept. A platform without cookies reads it for its streams and
+ * sockets.
+ */
 export const KEY = "key";
 const updateNeeded = () => refuse("unavailable", "This app doesn't fit the server. Update needed.");
 
@@ -44,7 +47,8 @@ export const makeClient: MakeClient = (address, platform) => {
       }
       if (!status?.ok) checked = undefined;
       else if (status.value.api !== API) state.set("update_needed");
-      else if (asked === changes) state.set((signedIn ?? status.value.signedIn) ? "signed_in" : "signed_out");
+      else if (asked === changes)
+        state.set((signedIn ?? status.value.signedIn) ? "signed_in" : "signed_out");
     });
     return checked;
   };
@@ -53,9 +57,16 @@ export const makeClient: MakeClient = (address, platform) => {
     void check();
   };
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
+  const call: Calls["call"] = async <A extends Action>(
+    action: A,
+    input: Operations[A]["in"],
+    request?: string,
+    operation?: { confirm?: string; prepare?: object },
+  ) => {
     await check();
-    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input, request, operation);
+    return state.now() === "update_needed"
+      ? updateNeeded()
+      : calls.call(action, input, request, operation);
   };
 
   const live = makeLiveLine(server, platform, {
@@ -142,11 +153,19 @@ export const makeClient: MakeClient = (address, platform) => {
     },
     async downloadKnowledge(input) {
       await ready;
-      return platform.download(`${server}${pathOf("knowledge.export")}?input=${encodeURIComponent(JSON.stringify(input))}`, headersOf(proof));
+      return platform.download(
+        `${server}${pathOf("knowledge.export")}?input=${encodeURIComponent(JSON.stringify(input))}`,
+        headersOf(proof),
+      );
     },
     async terminal(id) {
       const socket = await platform.socket(`${server}${terminalPath(id)}`);
-      return { type: (keys) => socket.send(keys), resize: (columns, rows) => socket.send(JSON.stringify({ columns, rows })), shown: socket.received, close: () => socket.close() };
+      return {
+        type: (keys) => socket.send(keys),
+        resize: (columns, rows) => socket.send(JSON.stringify({ columns, rows })),
+        shown: socket.received,
+        close: () => socket.close(),
+      };
     },
   };
 

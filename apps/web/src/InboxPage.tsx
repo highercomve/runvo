@@ -35,17 +35,26 @@ export function InboxPage({
   event?: string;
   proposal?: PipelineProposal["id"];
 }) {
-  const { state } = useScreen(() => openInbox(client, device, undefined, focus, group), [client, device, focus, group]);
+  const { state } = useScreen(
+    () => openInbox(client, device, undefined, focus, group),
+    [client, device, focus, group],
+  );
   const secrets = useWatch(() => client.watch("chat.secret_inbox", {}), [client]);
   const secretCards = secrets.is === "ready" && Array.isArray(secrets.value) ? secrets.value : [];
   const [resolved, setResolved] = useState<string | undefined>();
-  const { screen: messages, state: recovery } = useScreen(() => openRecoveredMessages(client), [client]);
+  const { screen: messages, state: recovery } = useScreen(
+    () => openRecoveredMessages(client),
+    [client],
+  );
   const held = recovery?.page;
   const recovered = held?.is === "ready" ? held.value.items : [];
 
   const [pending, setPending] = useState<number>();
   const countProposals = useCallback((count: number | undefined) => setPending(count), []);
-  const suggested = useWatch(() => client.watch("knowledge.search", { state: "suggested" }), [client]);
+  const suggested = useWatch(
+    () => client.watch("knowledge.search", { state: "suggested" }),
+    [client],
+  );
   const memories = suggested.is === "ready" ? suggested.value : undefined;
 
   const reviews = useWatch(() => client.watch("inbox.list", {}), [client]);
@@ -90,8 +99,15 @@ export function InboxPage({
           </div>
           {asks?.is === "ready" && pending !== undefined ? (
             <span className="text-sm font-semibold" style={{ color: "var(--muted)" }}>
-              {asks.value.length + pending + (memories?.items.length ?? 0) + recovered.length + events.length}
-              {memories?.next || recovery?.cursor || (held?.is === "ready" && held.value.next) ? "+" : ""} open
+              {asks.value.length +
+                pending +
+                (memories?.items.length ?? 0) +
+                recovered.length +
+                events.length}
+              {memories?.next || recovery?.cursor || (held?.is === "ready" && held.value.next)
+                ? "+"
+                : ""}{" "}
+              open
             </span>
           ) : null}
         </div>
@@ -99,7 +115,9 @@ export function InboxPage({
         <Notifications client={client} device={device} />
         <PipelineProposals client={client} focus={proposal} openCount={countProposals} />
         <MemorySuggestions client={client} onRun={onOpenRun} />
-        {held?.is === "failed" ? <ProblemsList problems={held.problems} title="Could not load recovered messages" /> : null}
+        {held?.is === "failed" ? (
+          <ProblemsList problems={held.problems} title="Could not load recovered messages" />
+        ) : null}
         {held?.is === "ready" && (recovered.length > 0 || recovery?.cursor) ? (
           <section className="card p-5 space-y-3" aria-label="Recovered messages">
             <h2 className="font-semibold">Recovered messages</h2>
@@ -107,17 +125,31 @@ export function InboxPage({
             <ul className="space-y-3">
               {recovered.map((item) => (
                 <li key={item.id} className="space-y-2">
-                  {item.event && <h3 className="text-sm font-semibold">{showHiddenChars(item.event)}</h3>}
+                  {item.event && (
+                    <h3 className="text-sm font-semibold">{showHiddenChars(item.event)}</h3>
+                  )}
                   <p className="text-sm">
-                    {item.recoveredAt === undefined ? showHiddenChars(item.about) : `This is from ${new Date(item.recoveredAt).toLocaleString()}, while Runvo was away. Start it?`}
+                    {item.recoveredAt === undefined
+                      ? showHiddenChars(item.about)
+                      : `This is from ${new Date(item.recoveredAt).toLocaleString()}, while Runvo was away. Start it?`}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {item.canStart && (
-                      <button className="btn btn-primary min-h-[44px]" type="button" disabled={recovery?.busy} onClick={() => void messages?.release(item.id, true)}>
+                      <button
+                        className="btn btn-primary min-h-[44px]"
+                        type="button"
+                        disabled={recovery?.busy}
+                        onClick={() => void messages?.release(item.id, true)}
+                      >
                         Start it
                       </button>
                     )}
-                    <button className="btn min-h-[44px]" type="button" disabled={recovery?.busy} onClick={() => void messages?.release(item.id, false)}>
+                    <button
+                      className="btn min-h-[44px]"
+                      type="button"
+                      disabled={recovery?.busy}
+                      onClick={() => void messages?.release(item.id, false)}
+                    >
                       Discard
                     </button>
                   </div>
@@ -146,7 +178,13 @@ export function InboxPage({
         ) : null}
 
         {events.map((item) => (
-          <TextReviewCard key={item.id} client={client} item={item} focused={item.id === event} onResolved={setResolved} />
+          <TextReviewCard
+            key={item.id}
+            client={client}
+            item={item}
+            focused={item.id === event}
+            onResolved={setResolved}
+          />
         ))}
 
         {resolved ? (
@@ -159,12 +197,22 @@ export function InboxPage({
           <SecretCard key={card.id} client={client} card={card} />
         ))}
         {state?.notice ? (
-          <div role="status" className="rounded-lg border px-4 py-3 text-sm font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <div
+            role="status"
+            className="rounded-lg border px-4 py-3 text-sm font-medium"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             {showHiddenChars(state.notice)}
           </div>
         ) : null}
 
-        {state?.problems && state.problems.length > 0 ? <ProblemsList problems={state.problems} /> : null}
+        {state?.problems && state.problems.length > 0 ? (
+          <ProblemsList problems={state.problems} />
+        ) : null}
 
         {!asks || asks.is === "loading" ? (
           <p className="text-sm" style={{ color: "var(--muted)" }}>
@@ -172,8 +220,13 @@ export function InboxPage({
           </p>
         ) : asks.is === "failed" ? (
           <ProblemsList problems={asks.problems} title="Could not load inbox" />
-        ) : asks.value.length === 0 && (events.length || overflow || memories?.items.length || pending !== 0 || recovered.length > 0 || secretCards.some(({ state }) => state === "open")) ? null : asks
-            .value.length === 0 ? (
+        ) : asks.value.length === 0 &&
+          (events.length ||
+            overflow ||
+            memories?.items.length ||
+            pending !== 0 ||
+            recovered.length > 0 ||
+            secretCards.some(({ state }) => state === "open")) ? null : asks.value.length === 0 ? (
           <div data-testid="inbox-empty" className="card p-6 text-center space-y-1">
             <p className="font-semibold">All clear</p>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
@@ -193,7 +246,10 @@ export function InboxPage({
                 onOpenTools={onOpenTools}
                 onResolved={(summary) => {
                   setResolved(summary);
-                  void client.call("inbox.list", { ...(focus && { focus }), ...(group && { group }) });
+                  void client.call("inbox.list", {
+                    ...(focus && { focus }),
+                    ...(group && { group }),
+                  });
                 }}
               />
             ))}

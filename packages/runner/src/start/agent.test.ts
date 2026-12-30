@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { type ExecutionFacts, explainerHosts, launchSpec, SHIM_ATTACHMENTS, SHIM_FILES } from "@runvo/protocol";
+import {
+  type ExecutionFacts,
+  explainerHosts,
+  launchSpec,
+  SHIM_ATTACHMENTS,
+  SHIM_FILES,
+} from "@runvo/protocol";
 import type { RunnerSettings } from "../interfaces";
 import { agentFiles } from "./agent-files";
 import { makeContainers, nameOf } from "./containers";
@@ -15,8 +21,17 @@ import { createJournal, makeJournal } from "./journal";
 import { makeRunner } from "./runner";
 
 async function docker(args: string[], allowFailure = false) {
-  const cmd = Bun.spawn(["docker", ...args], { signal: AbortSignal.timeout(12_000), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [code, output, error] = await Promise.all([cmd.exited, new Response(cmd.stdout).text(), new Response(cmd.stderr).text()]);
+  const cmd = Bun.spawn(["docker", ...args], {
+    signal: AbortSignal.timeout(12_000),
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [code, output, error] = await Promise.all([
+    cmd.exited,
+    new Response(cmd.stdout).text(),
+    new Response(cmd.stderr).text(),
+  ]);
   if (code && !allowFailure) throw new Error(error);
   return output.trim();
 }
@@ -26,6 +41,7 @@ const layouts = [
   { cli: "codex", config: "$CODEX_HOME", privateFolder: "sessions" },
   { cli: "agy", config: "/home/agent/.gemini", privateFolder: "antigravity-cli/conversations" },
 ];
+
 for (const { cli, config, privateFolder } of layouts) {
   test.skipIf(process.env.RUNVO_DOCKER !== "1")(
     `sign-in reattaches, runs a CLI command and resumes the ${cli} agent image`,
@@ -48,11 +64,25 @@ for (const { cli, config, privateFolder } of layouts) {
         proxyContainer: "",
         labels,
         graceSeconds: 0,
-        agent: { homes: { [cli]: { image: tag, homeFolder: home } }, runFolder: run, serverGroup: process.getgid?.() ?? 2000 },
+        agent: {
+          homes: { [cli]: { image: tag, homeFolder: home } },
+          runFolder: run,
+          serverGroup: process.getgid?.() ?? 2000,
+        },
       };
       const containers = makeContainers(settings);
       try {
-        const base = await docker(["create", "--network", "none", "--label", label, "--memory", "2g", "runvo-helper-test", "true"]);
+        const base = await docker([
+          "create",
+          "--network",
+          "none",
+          "--label",
+          label,
+          "--memory",
+          "2g",
+          "runvo-helper-test",
+          "true",
+        ]);
         try {
           const entrypoint = [
             "/usr/bin/setpriv",
@@ -71,7 +101,15 @@ for (const { cli, config, privateFolder } of layouts) {
           fi
           printf '{"number":1,"at":1,"is":"finished","output":"%s"}\n' "$output" > /run/runvo-shim/spool.ndjson`,
           ];
-          await docker(["commit", "--change", `LABEL ${label}`, "--change", `ENTRYPOINT ${JSON.stringify(entrypoint)}`, base, tag]);
+          await docker([
+            "commit",
+            "--change",
+            `LABEL ${label}`,
+            "--change",
+            `ENTRYPOINT ${JSON.stringify(entrypoint)}`,
+            base,
+            tag,
+          ]);
         } finally {
           await docker(["rm", base]);
         }
@@ -82,7 +120,19 @@ for (const { cli, config, privateFolder } of layouts) {
           if (!suffix || !path) throw new Error("Test volume is missing.");
           await mkdir(path);
           const name = `${installation}-${suffix}`;
-          await docker(["volume", "create", "--label", label, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${path}`, name]);
+          await docker([
+            "volume",
+            "create",
+            "--label",
+            label,
+            "--opt",
+            "type=none",
+            "--opt",
+            "o=bind",
+            "--opt",
+            `device=${path}`,
+            name,
+          ]);
           volumes.push(name);
         }
         createJournal(settings.database, installation, 1);
@@ -100,7 +150,10 @@ for (const { cli, config, privateFolder } of layouts) {
           agents: agentFiles(settings),
         });
         const login = id<"login">().parse(Bun.randomUUIDv7());
-        const checkEmpty = cli === "agy" ? `test -z "$(ls -A "${config}/config")" && ! touch "${config}/config/unexpected" 2>/dev/null || exit 9; ` : "";
+        const checkEmpty =
+          cli === "agy"
+            ? `test -z "$(ls -A "${config}/config")" && ! touch "${config}/config/unexpected" 2>/dev/null || exit 9; `
+            : "";
         // Only Codex may renew its login while it answers a question.
         const mayWrite = `${cli === "codex" ? "" : "! "}touch "${config}/renewed" 2>/dev/null || exit 8; `;
         const loginSpec = {
@@ -156,15 +209,31 @@ for (const { cli, config, privateFolder } of layouts) {
           ...spec,
           execution: Bun.randomUUIDv7(),
           kind: "ask_cli",
-          ask: { agent: cli, command: ["/bin/sh", "-c", `${checkEmpty}${mayWrite}cat "${config}/account"; echo`] },
+          ask: {
+            agent: cli,
+            command: ["/bin/sh", "-c", `${checkEmpty}${mayWrite}cat "${config}/account"; echo`],
+          },
         });
         expect(await runner.launch(question)).toEqual({ admitted: true });
-        expect(await quiet(question.execution)).toMatchObject({ ending: { known: true, success: true } });
-        expect((await Array.fromAsync(runner.read_log(question.execution, 0))).map((line) => line.text)).toEqual(["account"]);
-        const account = launchSpec.parse({ ...question, execution: Bun.randomUUIDv7(), generation: 2, kind: "account_check" });
+        expect(await quiet(question.execution)).toMatchObject({
+          ending: { known: true, success: true },
+        });
+        expect(
+          (await Array.fromAsync(runner.read_log(question.execution, 0))).map((line) => line.text),
+        ).toEqual(["account"]);
+        const account = launchSpec.parse({
+          ...question,
+          execution: Bun.randomUUIDv7(),
+          generation: 2,
+          kind: "account_check",
+        });
         expect(await runner.launch(account)).toEqual({ admitted: true });
-        expect(await quiet(account.execution)).toMatchObject({ ending: { known: true, success: true } });
-        expect((await Array.fromAsync(runner.read_log(account.execution, 0))).map((line) => line.text)).toEqual(["account"]);
+        expect(await quiet(account.execution)).toMatchObject({
+          ending: { known: true, success: true },
+        });
+        expect(
+          (await Array.fromAsync(runner.read_log(account.execution, 0))).map((line) => line.text),
+        ).toEqual(["account"]);
         const fixture = Bun.randomUUIDv7();
         const step = launchSpec.parse({
           ...spec,
@@ -173,15 +242,33 @@ for (const { cli, config, privateFolder } of layouts) {
           kind: "agent",
           agent: { agent: cli, permissions: "ask", callLimit: 1 },
           env: { LD_PRELOAD: "/example/test.so" },
-          secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "A3_SECRET_FIXTURE", value: fixture }],
+          secrets: [
+            { id: Bun.randomUUIDv7(), version: 1, as: "A3_SECRET_FIXTURE", value: fixture },
+          ],
         });
         expect(await runner.launch(step)).toEqual({ admitted: true });
-        expect(await quiet(step.execution)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
-        expect(await Array.fromAsync(runner.read_spool(step.execution, 0))).toEqual([{ number: 1, at: 1, is: "finished", output: "done" }]);
+        expect(await quiet(step.execution)).toMatchObject({
+          ending: { known: true, success: true },
+          spool: "complete",
+        });
+        expect(await Array.fromAsync(runner.read_spool(step.execution, 0))).toEqual([
+          { number: 1, at: 1, is: "finished", output: "done" },
+        ]);
         const start = join(run, "steps", step.execution, SHIM_FILES.start);
         const startup = JSON.parse(await readFile(start, "utf8"));
-        const startupEnv = await docker(["inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", nameOf(step.execution)]);
-        expect(startupEnv.split("\n").some((item) => /^(LD_PRELOAD|A3_SECRET_FIXTURE|RUNVO_OUTPUT|RUNVO_ARTIFACTS)=/.test(item))).toBe(false);
+        const startupEnv = await docker([
+          "inspect",
+          "--format",
+          "{{range .Config.Env}}{{println .}}{{end}}",
+          nameOf(step.execution),
+        ]);
+        expect(
+          startupEnv
+            .split("\n")
+            .some((item) =>
+              /^(LD_PRELOAD|A3_SECRET_FIXTURE|RUNVO_OUTPUT|RUNVO_ARTIFACTS)=/.test(item),
+            ),
+        ).toBe(false);
         expect((await stat(start)).mode & 0o137).toBe(0);
         expect(startup.env?.LD_PRELOAD === "/example/test.so").toBe(true);
         expect(startup.env?.A3_SECRET_FIXTURE === fixture).toBe(true);
@@ -189,10 +276,20 @@ for (const { cli, config, privateFolder } of layouts) {
         expect(startup.env?.RUNVO_ARTIFACTS).toBe("/runvo/artifacts");
         await runner.cleanup(step.execution, "saved", "files");
         expect(await Array.fromAsync(runner.read_spool(step.execution, 0))).toEqual([]);
-        const resumed = launchSpec.parse({ ...step, generation: 4, execution: Bun.randomUUIDv7(), files: { ...step.files, goOnWith: step.execution } });
+        const resumed = launchSpec.parse({
+          ...step,
+          generation: 4,
+          execution: Bun.randomUUIDv7(),
+          files: { ...step.files, goOnWith: step.execution },
+        });
         expect(await runner.launch(resumed)).toEqual({ admitted: true });
-        expect(await quiet(resumed.execution)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
-        expect(await Array.fromAsync(runner.read_spool(resumed.execution, 0))).toEqual([{ number: 1, at: 1, is: "finished", output: "resumed" }]);
+        expect(await quiet(resumed.execution)).toMatchObject({
+          ending: { known: true, success: true },
+          spool: "complete",
+        });
+        expect(await Array.fromAsync(runner.read_spool(resumed.execution, 0))).toEqual([
+          { number: 1, at: 1, is: "finished", output: "resumed" },
+        ]);
         await runner.cleanup(step.execution, "saved", "nothing");
         await runner.cleanup(resumed.execution, "saved", "nothing");
         {
@@ -218,12 +315,28 @@ for (const { cli, config, privateFolder } of layouts) {
             hosts: "any_public",
           });
           expect(await runner.launch(chat)).toEqual({ admitted: true });
-          expect(await quiet(chat.execution)).toMatchObject({ ending: { known: true, success: true } });
-          const inspected = JSON.parse(await docker(["inspect", "--format", "{{json .HostConfig.Mounts}}", nameOf(chat.execution)]));
+          expect(await quiet(chat.execution)).toMatchObject({
+            ending: { known: true, success: true },
+          });
+          const inspected = JSON.parse(
+            await docker([
+              "inspect",
+              "--format",
+              "{{json .HostConfig.Mounts}}",
+              nameOf(chat.execution),
+            ]),
+          );
           expect(inspected).toEqual(
             expect.arrayContaining([
-              expect.objectContaining({ Target: "/workspace", VolumeOptions: expect.objectContaining({ Subpath: `main/private/${conversation}/workspace` }) }),
-              expect.objectContaining({ VolumeOptions: expect.objectContaining({ Subpath: own.value.folder }) }),
+              expect.objectContaining({
+                Target: "/workspace",
+                VolumeOptions: expect.objectContaining({
+                  Subpath: `main/private/${conversation}/workspace`,
+                }),
+              }),
+              expect.objectContaining({
+                VolumeOptions: expect.objectContaining({ Subpath: own.value.folder }),
+              }),
             ]),
           );
           expect(JSON.stringify(inspected)).not.toContain(loginFolder);
@@ -231,13 +344,28 @@ for (const { cli, config, privateFolder } of layouts) {
           // As the shim: root without the right to enter what belongs to the agent.
           const bytes = Buffer.from("a picture");
           const message = Bun.randomUUIDv7();
-          const files = [{ name: "a.png", size: bytes.length, hash: createHash("sha256").update(bytes).digest("hex") }];
+          const files = [
+            {
+              name: "a.png",
+              size: bytes.length,
+              hash: createHash("sha256").update(bytes).digest("hex"),
+            },
+          ];
           await runner.attach({ conversation, message, files });
-          expect(await runner.attach({ conversation, message, files }, { file: 0, from: 0, data: bytes.toString("base64") })).toEqual({ ok: true, value: {} });
-          const mounts: { Source: string; Target: string; VolumeOptions?: { Subpath?: string } }[] = inspected;
+          expect(
+            await runner.attach(
+              { conversation, message, files },
+              { file: 0, from: 0, data: bytes.toString("base64") },
+            ),
+          ).toEqual({ ok: true, value: {} });
+          const mounts: { Source: string; Target: string; VolumeOptions?: { Subpath?: string } }[] =
+            inspected;
           const seen = mounts
             .filter(({ VolumeOptions }) => VolumeOptions?.Subpath?.startsWith("main/private/"))
-            .flatMap(({ Source, Target, VolumeOptions }) => ["--mount", `type=volume,src=${Source},dst=${Target},volume-subpath=${VolumeOptions?.Subpath},readonly`]);
+            .flatMap(({ Source, Target, VolumeOptions }) => [
+              "--mount",
+              `type=volume,src=${Source},dst=${Target},volume-subpath=${VolumeOptions?.Subpath},readonly`,
+            ]);
           const asShim = [
             "run",
             "--rm",
@@ -256,14 +384,33 @@ for (const { cli, config, privateFolder } of layouts) {
             "--cap-add",
             "KILL",
           ];
-          expect(await docker([...asShim, ...seen, "--entrypoint", "cat", tag, `${SHIM_ATTACHMENTS}/${message}/a.png`])).toBe("a picture");
+          expect(
+            await docker([
+              ...asShim,
+              ...seen,
+              "--entrypoint",
+              "cat",
+              tag,
+              `${SHIM_ATTACHMENTS}/${message}/a.png`,
+            ]),
+          ).toBe("a picture");
           await runner.cleanup(chat.execution, "saved", "files");
-          const next = { ...chat, generation: 2, execution: id<"execution">().parse(Bun.randomUUIDv7()) };
+          const next = {
+            ...chat,
+            generation: 2,
+            execution: id<"execution">().parse(Bun.randomUUIDv7()),
+          };
           expect(await runner.launch(next)).toEqual({ admitted: true });
-          expect(await quiet(next.execution)).toMatchObject({ ending: { known: true, success: true } });
-          expect(await Array.fromAsync(runner.read_spool(next.execution, 0))).toMatchObject([{ is: "finished", output: "resumed" }]);
+          expect(await quiet(next.execution)).toMatchObject({
+            ending: { known: true, success: true },
+          });
+          expect(await Array.fromAsync(runner.read_spool(next.execution, 0))).toMatchObject([
+            { is: "finished", output: "resumed" },
+          ]);
           await runner.cleanup(next.execution, "saved", "nothing");
-          await expect(stat(join(home, "main", "private", conversation))).rejects.toMatchObject({ code: "ENOENT" });
+          await expect(stat(join(home, "main", "private", conversation))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
         }
         if (cli === "claude") {
           const auth = join(home, loginFolder, ".credentials.json");
@@ -279,8 +426,13 @@ for (const { cli, config, privateFolder } of layouts) {
             files: { from: "empty", siblings: {} },
           });
           expect(await runner.launch(helper)).toEqual({ admitted: true });
-          expect(await quiet(helper.execution)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
-          expect(await Array.fromAsync(runner.read_spool(helper.execution, 0))).toMatchObject([{ is: "finished", output: "explained" }]);
+          expect(await quiet(helper.execution)).toMatchObject({
+            ending: { known: true, success: true },
+            spool: "complete",
+          });
+          expect(await Array.fromAsync(runner.read_spool(helper.execution, 0))).toMatchObject([
+            { is: "finished", output: "explained" },
+          ]);
           await runner.cleanup(helper.execution, "saved", "nothing");
           expect(await readFile(auth, "utf8")).toBe('{"fixture":"renewed"}');
         }
@@ -288,13 +440,24 @@ for (const { cli, config, privateFolder } of layouts) {
           const parent = join(home, loginFolder, "antigravity-cli");
           await rm(parent, { recursive: true, force: true });
           await symlink(join(home, loginFolder, "missing"), parent);
-          const unsafe = launchSpec.parse({ ...step, generation: 5, execution: Bun.randomUUIDv7() });
+          const unsafe = launchSpec.parse({
+            ...step,
+            generation: 5,
+            execution: Bun.randomUUIDv7(),
+          });
           expect(await runner.launch(unsafe)).toEqual({ admitted: true });
-          expect(await quiet(unsafe.execution)).toMatchObject({ state: "never_started", final: true, why: "A mount folder in this login is invalid." });
+          expect(await quiet(unsafe.execution)).toMatchObject({
+            state: "never_started",
+            final: true,
+            why: "A mount folder in this login is invalid.",
+          });
         }
       } finally {
         // Docker may still be removing one. Then a second try finds it gone.
-        for (const { id, execution } of await containers.list()) await containers.remove(id, execution).catch(() => Bun.sleep(3000).then(() => containers.remove(id, execution)));
+        for (const { id, execution } of await containers.list())
+          await containers
+            .remove(id, execution)
+            .catch(() => Bun.sleep(3000).then(() => containers.remove(id, execution)));
         for (const volume of volumes.reverse()) await docker(["volume", "rm", volume]);
         await docker(["image", "rm", tag], true);
         await rm(folder, { recursive: true, force: true });

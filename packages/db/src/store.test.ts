@@ -10,11 +10,13 @@ import { createStore, migrateApp, openStore, unusedKnowledgePage } from "./store
 const small = 1024 * 1024;
 
 const folders: string[] = [];
+
 const fresh = () => {
   const folder = mkdtempSync(join(tmpdir(), "runvo-store-"));
   folders.push(folder);
   return join(folder, "app.db");
 };
+
 function oldSchema(file: string, newest: string): Database {
   const db = new Database(file);
   const dir = join(import.meta.dir, "migrations");
@@ -49,7 +51,9 @@ test("only setup creates the database and keeps its reserved space", () => {
 test("webhook recovery needs no table beyond the schema through migration 036", () => {
   const file = fresh();
   using database = oldSchema(file, "036.sql");
-  const tables = database.query("SELECT count(*) AS count FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'");
+  const tables = database.query(
+    "SELECT count(*) AS count FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'",
+  );
   expect(tables.get()).toEqual({ count: 68 });
 });
 
@@ -74,11 +78,20 @@ test("a snapshot contains committed data and stays independent of later writes",
 });
 
 const runChild = (body: string, ...args: string[]) =>
-  Bun.spawn([process.execPath, "-e", `import { openStore } from ${JSON.stringify(join(import.meta.dir, "store.ts"))};\n${body}`, "--", ...args], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "inherit",
-  });
+  Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `import { openStore } from ${JSON.stringify(join(import.meta.dir, "store.ts"))};\n${body}`,
+      "--",
+      ...args,
+    ],
+    {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
+    },
+  );
 
 test("a second process cannot open the database until the owner closes", async () => {
   const file = fresh();
@@ -149,7 +162,9 @@ async function killWriters(rounds: number): Promise<number> {
         } else {
           committed++;
           expect(event).toEqual([{ number: committed, at: 1, about: {}, is: key, data: null }]);
-          expect(rows.map((row) => row.id).sort()).toEqual(Array.from({ length: 48 }, (_, i) => `${key}/${i}`).sort());
+          expect(rows.map((row) => row.id).sort()).toEqual(
+            Array.from({ length: 48 }, (_, i) => `${key}/${i}`).sort(),
+          );
           if (!job) throw new Error("A committed transaction lost its job.");
           expect(job.key).toBe(key);
           expect(tx.jobs.done(job.id, job.lease)).toBe(true);
@@ -173,7 +188,9 @@ test("a caught SQLite rollback cannot save more work", () => {
   const file = fresh();
   createStore(file, undefined, small);
   const raw = new Database(file);
-  raw.run("CREATE TRIGGER stop BEFORE INSERT ON settings WHEN NEW.id = 'stop' BEGIN SELECT RAISE(ROLLBACK, 'rolled back'); END");
+  raw.run(
+    "CREATE TRIGGER stop BEFORE INSERT ON settings WHEN NEW.id = 'stop' BEGIN SELECT RAISE(ROLLBACK, 'rolled back'); END",
+  );
   raw.close(true);
   const store = openStore(file, small);
   try {
@@ -209,38 +226,46 @@ test("a snapshot refuses an existing destination or SQLite sidecar", async () =>
   }
 });
 
-test.each(["PRAGMA wal_checkpoint(PASSIVE)", "DELETE FROM reserve"])("a reserve failure at %s leaves no padding and the write still fits", (fault) => {
-  const file = fresh();
-  createStore(file, undefined, small);
-  const store = openStore(file, small);
-  try {
-    store.change((tx) => tx.table("settings").add({ id: "consume", value: "x".repeat(2 * small) }));
-    const run = Database.prototype.run;
-    let interrupted = false;
-    const spy = spyOn(Database.prototype, "run").mockImplementation(function (this: Database, ...args: Parameters<Database["run"]>) {
-      if (!interrupted && args[0] === fault) {
-        interrupted = true;
-        throw new Error("refill ran out of space");
-      }
-      return run.apply(this, args);
-    });
+test.each(["PRAGMA wal_checkpoint(PASSIVE)", "DELETE FROM reserve"])(
+  "a reserve failure at %s leaves no padding and the write still fits",
+  (fault) => {
+    const file = fresh();
+    createStore(file, undefined, small);
+    const store = openStore(file, small);
     try {
-      store.change((tx) => tx.table("settings").add({ id: "fits", value: true }));
+      store.change((tx) =>
+        tx.table("settings").add({ id: "consume", value: "x".repeat(2 * small) }),
+      );
+      const run = Database.prototype.run;
+      let interrupted = false;
+      const spy = spyOn(Database.prototype, "run").mockImplementation(function (
+        this: Database,
+        ...args: Parameters<Database["run"]>
+      ) {
+        if (!interrupted && args[0] === fault) {
+          interrupted = true;
+          throw new Error("refill ran out of space");
+        }
+        return run.apply(this, args);
+      });
+      try {
+        store.change((tx) => tx.table("settings").add({ id: "fits", value: true }));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(interrupted).toBe(true);
+      expect(store.read((tx) => tx.table("settings").get("fits")?.value)).toBe(true);
     } finally {
-      spy.mockRestore();
+      store.close();
     }
-    expect(interrupted).toBe(true);
-    expect(store.read((tx) => tx.table("settings").get("fits")?.value)).toBe(true);
-  } finally {
-    store.close();
-  }
-  const raw = new Database(file);
-  try {
-    expect(raw.query("SELECT count(*) AS total FROM reserve").get()).toEqual({ total: 0 });
-  } finally {
-    raw.close(true);
-  }
-});
+    const raw = new Database(file);
+    try {
+      expect(raw.query("SELECT count(*) AS total FROM reserve").get()).toEqual({ total: 0 });
+    } finally {
+      raw.close(true);
+    }
+  },
+);
 
 test("opening releases padding left by a process killed after the padding commit", async () => {
   const file = fresh();
@@ -296,7 +321,10 @@ test("executions by attempt and open logs are found with an index", () => {
   const store = openStore(file, small);
   const asked: string[] = [];
   const prepare = Database.prototype.prepare;
-  const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (this: Database, ...args: Parameters<Database["prepare"]>) {
+  const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (
+    this: Database,
+    ...args: Parameters<Database["prepare"]>
+  ) {
     asked.push(args[0]);
     return prepare.apply(this, args);
   } as typeof prepare);
@@ -309,8 +337,17 @@ test("executions by attempt and open logs are found with an index", () => {
   }
   const raw = new Database(file);
   try {
-    const plans = asked.filter((sql) => sql.includes("FROM executions")).map((sql) => raw.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql.replaceAll("?", "1")}`).get()?.detail);
-    expect(plans).toEqual([expect.stringContaining("USING INDEX executions_attempt"), expect.stringContaining("USING INDEX executions_open_log")]);
+    const plans = asked
+      .filter((sql) => sql.includes("FROM executions"))
+      .map(
+        (sql) =>
+          raw.query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${sql.replaceAll("?", "1")}`).get()
+            ?.detail,
+      );
+    expect(plans).toEqual([
+      expect.stringContaining("USING INDEX executions_attempt"),
+      expect.stringContaining("USING INDEX executions_open_log"),
+    ]);
   } finally {
     raw.close(true);
   }
@@ -335,7 +372,10 @@ test("the previous app database migrates with its saved data and opens with brow
       .sort();
     for (const migration of previous) old.run(readFileSync(join(dir, migration), "utf8"));
     old.run(`PRAGMA user_version = ${previous.length}`);
-    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", ["owner_set_up", '{"id":"owner_set_up","value":true}']);
+    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", [
+      "owner_set_up",
+      '{"id":"owner_set_up","value":true}',
+    ]);
   } finally {
     old.close(true);
   }
@@ -360,7 +400,10 @@ test("an app database from before shared skills migrates and reopens with the ow
       .sort();
     for (const migration of previous) old.run(readFileSync(join(dir, migration), "utf8"));
     old.run(`PRAGMA user_version = ${previous.length}`);
-    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", ["owner_set_up", '{"id":"owner_set_up","value":true}']);
+    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", [
+      "owner_set_up",
+      '{"id":"owner_set_up","value":true}',
+    ]);
   } finally {
     old.close(true);
   }
@@ -386,7 +429,10 @@ test("a database with shared skills migrates to memories and keeps them in snaps
       .sort();
     for (const migration of previous) old.run(readFileSync(join(dir, migration), "utf8"));
     old.run(`PRAGMA user_version = ${previous.length}`);
-    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", ["owner_set_up", '{"id":"owner_set_up","value":true}']);
+    old.run("INSERT INTO settings (id, body) VALUES (?, ?)", [
+      "owner_set_up",
+      '{"id":"owner_set_up","value":true}',
+    ]);
   } finally {
     old.close(true);
   }
@@ -394,19 +440,46 @@ test("a database with shared skills migrates to memories and keeps them in snaps
   const store = openStore(file, small);
   const memory = id<"knowledge">().parse(Bun.randomUUIDv7());
   const actor = { service: "app", id: "app" } as const;
-  const version = { id: `${memory}/1`, item_id: memory, version: 1, title: "DB changes", applies_when: "When running tests.", body: "Use a temporary file.", actor, created_at: 1 };
+  const version = {
+    id: `${memory}/1`,
+    item_id: memory,
+    version: 1,
+    title: "DB changes",
+    applies_when: "When running tests.",
+    body: "Use a temporary file.",
+    actor,
+    created_at: 1,
+  };
   const backup = `${file}.backup`;
   try {
     expect(store.read((tx) => tx.table("settings").get("owner_set_up")?.value)).toBe(true);
     store.change((tx) => {
       const items = tx.table("knowledge_items");
-      const item = { id: memory, project_id: null, kind: "lesson", state: "suggested", version: 1, created_at: 1 } as const;
+      const item = {
+        id: memory,
+        project_id: null,
+        kind: "lesson",
+        state: "suggested",
+        version: 1,
+        created_at: 1,
+      } as const;
       items.add(item);
       tx.table("knowledge_versions").add(version);
       expect(items.replace(item, { ...item, state: "in_use" })).toBe(true);
-      tx.table("knowledge_decisions").add({ id: "decision", item_id: memory, version: 1, decision: "approve", actor, at: 2 });
+      tx.table("knowledge_decisions").add({
+        id: "decision",
+        item_id: memory,
+        version: 1,
+        decision: "approve",
+        actor,
+        at: 2,
+      });
     });
-    expect(() => store.change((tx) => tx.table("knowledge_versions").replace(version, { ...version, body: "Changed" }))).toThrow("versions never change");
+    expect(() =>
+      store.change((tx) =>
+        tx.table("knowledge_versions").replace(version, { ...version, body: "Changed" }),
+      ),
+    ).toThrow("versions never change");
     await store.snapshot(backup);
   } finally {
     store.close();
@@ -414,8 +487,14 @@ test("a database with shared skills migrates to memories and keeps them in snaps
   const restored = openStore(backup, small);
   try {
     expect(restored.read((tx) => tx.table("knowledge_versions").get(version.id))).toEqual(version);
-    expect(restored.read((tx) => tx.table("knowledge_items").find({ project_id: null, state: "in_use" })).map(({ id }) => id)).toEqual([memory]);
-    expect(restored.read((tx) => tx.table("knowledge_decisions").find({ item_id: memory })[0]?.decision)).toBe("approve");
+    expect(
+      restored
+        .read((tx) => tx.table("knowledge_items").find({ project_id: null, state: "in_use" }))
+        .map(({ id }) => id),
+    ).toEqual([memory]);
+    expect(
+      restored.read((tx) => tx.table("knowledge_decisions").find({ item_id: memory })[0]?.decision),
+    ).toBe("approve");
   } finally {
     restored.close();
   }
@@ -424,17 +503,40 @@ test("a database with shared skills migrates to memories and keeps them in snaps
 test("the tool login and saved agent migrations open the older database and preserve existing settings", () => {
   const file = fresh();
   const db = oldSchema(file, "014.sql");
-  db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run("tool-migration-test", JSON.stringify({ id: "tool-migration-test", value: "kept" }));
+  db.query("INSERT INTO settings (id, body) VALUES (?, ?)").run(
+    "tool-migration-test",
+    JSON.stringify({ id: "tool-migration-test", value: "kept" }),
+  );
   db.close(true);
   migrateApp(file);
   const store = openStore(file, small);
   try {
     const login = id<"login">().parse(Bun.randomUUIDv7());
-    store.change((tx) => tx.table("tool_logins").add({ id: login, tool: "gh", name: "work", projects: [], defaults: [], enabled: false, revision: 0 }));
+    store.change((tx) =>
+      tx.table("tool_logins").add({
+        id: login,
+        tool: "gh",
+        name: "work",
+        projects: [],
+        defaults: [],
+        enabled: false,
+        revision: 0,
+      }),
+    );
     expect(store.read((tx) => tx.table("tool_logins").get(login)?.name)).toBe("work");
-    const saved = { id: "reviewer@1", name: "reviewer", version: 1, purpose: "Review changes", definition: { cli: "claude" } };
+    const saved = {
+      id: "reviewer@1",
+      name: "reviewer",
+      version: 1,
+      purpose: "Review changes",
+      definition: { cli: "claude" },
+    };
     store.change((tx) => tx.table("saved_agent_versions").add(saved));
-    expect(() => store.change((tx) => tx.table("saved_agent_versions").replace(saved, { ...saved, purpose: "Changed" }))).toThrow("versions never change");
+    expect(() =>
+      store.change((tx) =>
+        tx.table("saved_agent_versions").replace(saved, { ...saved, purpose: "Changed" }),
+      ),
+    ).toThrow("versions never change");
     expect(store.read((tx) => tx.table("saved_agent_versions").get(saved.id))).toEqual(saved);
     expect(store.read((tx) => tx.table("settings").get("tool-migration-test")?.value)).toBe("kept");
   } finally {
@@ -449,11 +551,30 @@ test("the GitLab migration keeps GitHub login folders and an in-flight account c
   const execution = id<"execution">().parse(Bun.randomUUIDv7());
   const check = id<"execution">().parse(Bun.randomUUIDv7());
   const project = id<"project">().parse(Bun.randomUUIDv7());
-  const selection = { tool: "gh", id: login, name: "work", account: "github-bot", accountId: "42", folder: "saved-folder" } as const;
-  const loginRow = { ...selection, enabled: true, projects: [project], defaults: [project], revision: 3 };
+  const selection = {
+    tool: "gh",
+    id: login,
+    name: "work",
+    account: "github-bot",
+    accountId: "42",
+    folder: "saved-folder",
+  } as const;
+  const loginRow = {
+    ...selection,
+    enabled: true,
+    projects: [project],
+    defaults: [project],
+    revision: 3,
+  };
   db.query("INSERT INTO tool_logins (id, body) VALUES (?, ?)").run(login, JSON.stringify(loginRow));
-  db.query("INSERT INTO tool_accounts (id, body) VALUES (?, ?)").run("gh/42", JSON.stringify({ id: "gh/42", account: "github-bot" }));
-  db.query("INSERT INTO executions (id, body) VALUES (?, ?)").run(execution, JSON.stringify({ id: execution, tool: { ...selection, check }, notStarted: "Checking" }));
+  db.query("INSERT INTO tool_accounts (id, body) VALUES (?, ?)").run(
+    "gh/42",
+    JSON.stringify({ id: "gh/42", account: "github-bot" }),
+  );
+  db.query("INSERT INTO executions (id, body) VALUES (?, ?)").run(
+    execution,
+    JSON.stringify({ id: execution, tool: { ...selection, check }, notStarted: "Checking" }),
+  );
   db.close(true);
 
   migrateApp(file);
@@ -461,7 +582,11 @@ test("the GitLab migration keeps GitHub login folders and an in-flight account c
   try {
     expect(store.read((tx) => tx.table("tool_logins").get(login))).toEqual(loginRow);
     expect(store.read((tx) => tx.table("tool_accounts").get("gh/42"))?.account).toBe("github-bot");
-    expect(store.read((tx) => tx.table("executions").get(execution))).toMatchObject({ id: execution, tools: [{ ...selection, check }], notStarted: "Checking" });
+    expect(store.read((tx) => tx.table("executions").get(execution))).toMatchObject({
+      id: execution,
+      tools: [{ ...selection, check }],
+      notStarted: "Checking",
+    });
   } finally {
     store.close();
   }
@@ -474,14 +599,26 @@ test("019 indexes existing approved lessons and keeps the index transactional an
   const project = id<"project">().parse(Bun.randomUUIDv7());
   const foreign = id<"project">().parse(Bun.randomUUIDv7());
   const actor = { service: "app", id: "migration" } as const;
-  old.run("INSERT INTO projects VALUES (?, ?)", [project, JSON.stringify({ id: project, name: "Cache", createdAt: 1, createdBy: actor })]);
-  old.run("INSERT INTO knowledge_items (id, project_id, kind, state, version, created_at) VALUES (?, ?, 'lesson', 'in_use', 1, 1)", [memory, project]);
-  old.run("INSERT INTO knowledge_versions (item_id,version,title,applies_when,body,actor,created_at) VALUES (?,1,'Caching','During builds','Start Redis',?,1)", [memory, JSON.stringify(actor)]);
+  old.run("INSERT INTO projects VALUES (?, ?)", [
+    project,
+    JSON.stringify({ id: project, name: "Cache", createdAt: 1, createdBy: actor }),
+  ]);
+  old.run(
+    "INSERT INTO knowledge_items (id, project_id, kind, state, version, created_at) VALUES (?, ?, 'lesson', 'in_use', 1, 1)",
+    [memory, project],
+  );
+  old.run(
+    "INSERT INTO knowledge_versions (item_id,version,title,applies_when,body,actor,created_at) VALUES (?,1,'Caching','During builds','Start Redis',?,1)",
+    [memory, JSON.stringify(actor)],
+  );
   old.close(true);
   migrateApp(file);
   const store = openStore(file, small);
   try {
-    const search = (words: string, scope = project) => store.read((tx) => tx.searchKnowledge?.({ project: scope, words, limit: 10 }).map(({ id }) => id));
+    const search = (words: string, scope = project) =>
+      store.read((tx) =>
+        tx.searchKnowledge?.({ project: scope, words, limit: 10 }).map(({ id }) => id),
+      );
     expect(search("cache")).toEqual([memory]);
     expect(search("Redis", foreign)).toEqual([]);
     store.change((tx) => {
@@ -491,7 +628,13 @@ test("019 indexes existing approved lessons and keeps the index transactional an
       expect(item).toMatchObject({ kind: "lesson", topic: "", from_internet: 0, always_given: 1 });
       const version = tx.table("knowledge_versions").get(`${memory}/1`);
       if (!version) throw new Error("Missing migrated version");
-      tx.table("knowledge_versions").add({ ...version, id: `${memory}/2`, version: 2, title: "Database", body: "Start PostgreSQL" });
+      tx.table("knowledge_versions").add({
+        ...version,
+        id: `${memory}/2`,
+        version: 2,
+        title: "Database",
+        body: "Start PostgreSQL",
+      });
       expect(table.replace(item, { ...item, version: 2, topic: "Development" })).toBe(true);
     });
     expect(search("Redis")).toEqual([]);
@@ -511,9 +654,26 @@ test("019 indexes existing approved lessons and keeps the index transactional an
       const item = tx.table("knowledge_items").get(memory);
       const version = tx.table("knowledge_versions").get(`${memory}/2`);
       if (!item || !version) throw new Error("Missing version");
-      tx.table("knowledge_items").add({ ...item, id: proposal, project_id: foreign, state: "suggested", version: 1 });
-      tx.table("knowledge_versions").add({ ...version, id: `${proposal}/1`, item_id: proposal, version: 1 });
-      tx.table("knowledge_proposals").add({ id: proposal, target_id: memory, target_version: 2, action: "wrong", reason: "Old advice" });
+      tx.table("knowledge_items").add({
+        ...item,
+        id: proposal,
+        project_id: foreign,
+        state: "suggested",
+        version: 1,
+      });
+      tx.table("knowledge_versions").add({
+        ...version,
+        id: `${proposal}/1`,
+        item_id: proposal,
+        version: 1,
+      });
+      tx.table("knowledge_proposals").add({
+        id: proposal,
+        target_id: memory,
+        target_version: 2,
+        action: "wrong",
+        reason: "Old advice",
+      });
       tx.table("knowledge_items").remove(memory);
       expect(tx.table("knowledge_items").get(proposal)).toBeUndefined();
       expect(tx.table("knowledge_versions").get(`${proposal}/1`)).toBeUndefined();
@@ -541,7 +701,15 @@ test("search ranks 5,000 entries in under 100 ms", () => {
     store.change((tx) => {
       for (let i = 0; i < 5000; i++) {
         const item = id<"knowledge">().parse(Bun.randomUUIDv7());
-        tx.table("knowledge_items").add({ id: item, project_id: project, kind: "finding", state: "in_use", version: 1, created_at: 1, topic: i % 2 ? "Build" : "Tests" });
+        tx.table("knowledge_items").add({
+          id: item,
+          project_id: project,
+          kind: "finding",
+          state: "in_use",
+          version: 1,
+          created_at: 1,
+          topic: i % 2 ? "Build" : "Tests",
+        });
         tx.table("knowledge_versions").add({
           id: `${item}/1`,
           item_id: item,
@@ -555,7 +723,15 @@ test("search ranks 5,000 entries in under 100 ms", () => {
       }
     });
     const begin = performance.now();
-    const found = store.read((tx) => tx.searchKnowledge?.({ project, words: "Build cache", kind: "finding", topic: "Build", limit: 10 }));
+    const found = store.read((tx) =>
+      tx.searchKnowledge?.({
+        project,
+        words: "Build cache",
+        kind: "finding",
+        topic: "Build",
+        limit: 10,
+      }),
+    );
     expect(performance.now() - begin).toBeLessThan(100);
     expect(found).toHaveLength(10);
     expect(found?.every(({ topic }) => topic === "Build")).toBe(true);
@@ -592,18 +768,31 @@ test("every conversation and each message that waits keeps the main agent's choi
   for (const choice of [{ agent: "claude", model: "opus", effort: "high" }, undefined]) {
     const file = fresh();
     const old = oldSchema(file, "038.sql");
-    const add = (table: string, row: { id: string }) => old.query(`INSERT INTO ${table} (id, body) VALUES (?, ?)`).run(row.id, JSON.stringify(row));
+    const add = (table: string, row: { id: string }) =>
+      old.query(`INSERT INTO ${table} (id, body) VALUES (?, ?)`).run(row.id, JSON.stringify(row));
     add("conversations", { id: "c" });
     if (choice) add("settings", { id: "main_agent", value: choice } as { id: string });
-    const login = { id: "l", agent: "claude", main: true, models: [{ id: "opus", name: "Opus 5.6" }] };
+    const login = {
+      id: "l",
+      agent: "claude",
+      main: true,
+      models: [{ id: "opus", name: "Opus 5.6" }],
+    };
     add("logins", login);
-    for (const state of ["waiting", "answered"]) add("chat_messages", { id: state, conversation: "c", request: state, state } as { id: string });
+    for (const state of ["waiting", "answered"])
+      add("chat_messages", { id: state, conversation: "c", request: state, state } as {
+        id: string;
+      });
     old.close(true);
     migrateApp(file);
     const store = openStore(file, small);
     try {
-      expect(store.read((tx) => tx.table("conversations").get("c" as ConversationId)?.choice)).toEqual(choice as never);
-      const choices = store.read((tx) => ["waiting", "answered"].map((id) => tx.table("chat_messages").get(id)?.choice));
+      expect(
+        store.read((tx) => tx.table("conversations").get("c" as ConversationId)?.choice),
+      ).toEqual(choice as never);
+      const choices = store.read((tx) =>
+        ["waiting", "answered"].map((id) => tx.table("chat_messages").get(id)?.choice),
+      );
       expect(choices).toEqual([choice && { ...choice, name: "Opus 5.6" }, undefined]);
       expect(store.read((tx) => tx.table("chat_files").find())).toEqual([]);
     } finally {
@@ -616,20 +805,37 @@ test("owner Knowledge text search combines the existing word rules with filters 
   const file = fresh();
   const old = oldSchema(file, "022.sql");
   const existing = id<"knowledge">().parse(Bun.randomUUIDv7());
-  old.run("INSERT INTO knowledge_items (id, kind, state, topic, version, created_at) VALUES (?, 'finding', 'retired', 'Cache', 1, 1)", [existing]);
-  old.run("INSERT INTO knowledge_versions (item_id, version, title, applies_when, body, actor, created_at) VALUES (?, 1, 'Café', 'While building', 'Start the service.', ?, 1)", [
-    existing,
-    JSON.stringify({ service: "app", id: "fixture" }),
-  ]);
+  old.run(
+    "INSERT INTO knowledge_items (id, kind, state, topic, version, created_at) VALUES (?, 'finding', 'retired', 'Cache', 1, 1)",
+    [existing],
+  );
+  old.run(
+    "INSERT INTO knowledge_versions (item_id, version, title, applies_when, body, actor, created_at) VALUES (?, 1, 'Café', 'While building', 'Start the service.', ?, 1)",
+    [existing, JSON.stringify({ service: "app", id: "fixture" })],
+  );
   old.close(true);
   migrateApp(file);
   const store = openStore(file, small);
   try {
     const project = id<"project">().parse(Bun.randomUUIDv7());
-    const add = (state: "in_use" | "still_true" | "rejected" | "retired", kind: "finding" | "lesson", topic: string, title: string, project_id: typeof project | null = null) =>
+    const add = (
+      state: "in_use" | "still_true" | "rejected" | "retired",
+      kind: "finding" | "lesson",
+      topic: string,
+      title: string,
+      project_id: typeof project | null = null,
+    ) =>
       store.change((tx) => {
         const item = id<"knowledge">().parse(Bun.randomUUIDv7());
-        tx.table("knowledge_items").add({ id: item, project_id, state, kind, topic, version: 1, created_at: 1 });
+        tx.table("knowledge_items").add({
+          id: item,
+          project_id,
+          state,
+          kind,
+          topic,
+          version: 1,
+          created_at: 1,
+        });
         tx.table("knowledge_versions").add({
           id: `${item}/1`,
           item_id: item,
@@ -644,7 +850,10 @@ test("owner Knowledge text search combines the existing word rules with filters 
       });
     add("in_use", "finding", "Cache", "Redis");
     add("in_use", "finding", "Cache", "MySQL");
-    const rank = () => store.read((tx) => tx.searchKnowledge?.({ project, words: "redis mysql", limit: 10 })?.map(({ id }) => id));
+    const rank = () =>
+      store.read((tx) =>
+        tx.searchKnowledge?.({ project, words: "redis mysql", limit: 10 })?.map(({ id }) => id),
+      );
     const before = rank();
     expect(before).toHaveLength(2);
     for (let i = 0; i < 5; i++) add("retired", "finding", "Cache", "MySQL");
@@ -659,8 +868,22 @@ test("owner Knowledge text search combines the existing word rules with filters 
     const retired = add("retired", "finding", "Cache", "Café");
     const rejected = add("rejected", "finding", "Cache", "Café");
     const checkAgain = add("still_true", "finding", "Cache", "Café");
-    const search = (state: "in_use" | "retired" | "rejected" | "still_true", next?: string, words = 'CAFÉ-"unrelated"') =>
-      store.read((tx) => tx.searchKnowledge?.({ words, owner: { project: null, state, next }, kind: "finding", topic: "Cache", limit: 1 })?.map(({ id }) => id));
+    const search = (
+      state: "in_use" | "retired" | "rejected" | "still_true",
+      next?: string,
+      words = 'CAFÉ-"unrelated"',
+    ) =>
+      store.read((tx) =>
+        tx
+          .searchKnowledge?.({
+            words,
+            owner: { project: null, state, next },
+            kind: "finding",
+            topic: "Cache",
+            limit: 1,
+          })
+          ?.map(({ id }) => id),
+      );
     expect(search("in_use")).toEqual([last]);
     expect(search("in_use", last)).toEqual([first]);
     expect(search("retired")).toEqual([retired]);
@@ -668,7 +891,11 @@ test("owner Knowledge text search combines the existing word rules with filters 
     expect(search("rejected")).toEqual([rejected]);
     expect(search("still_true")).toEqual([checkAgain]);
     expect(search("in_use", undefined, "!!!")).toEqual([]);
-    expect(store.read((tx) => tx.searchKnowledge?.({ words: "cafe", project, limit: 20 })?.map(({ id }) => id))).not.toContain(retired);
+    expect(
+      store.read((tx) =>
+        tx.searchKnowledge?.({ words: "cafe", project, limit: 20 })?.map(({ id }) => id),
+      ),
+    ).not.toContain(retired);
   } finally {
     store.close();
   }
@@ -678,7 +905,8 @@ test("an earlier migration can still run after 028 has been applied", () => {
   const file = fresh();
   const early = oldSchema(file, "021.sql");
   early.run(readFileSync(join(import.meta.dir, "migrations", "028.sql"), "utf8"));
-  const version = early.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+  const version =
+    early.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
   early.run(`PRAGMA user_version = ${version + 1}`);
   early.run("INSERT INTO pipeline_proposals VALUES ('existing', '{}')");
   early.close(true);
@@ -687,7 +915,9 @@ test("an earlier migration can still run after 028 has been applied", () => {
   const db = new Database(file, { readonly: true });
   try {
     expect(db.query("SELECT id FROM pipeline_proposals").all()).toEqual([{ id: "existing" }]);
-    expect(db.query("SELECT name FROM sqlite_schema WHERE name = 'starts_run_trigger'").get()).toEqual({ name: "starts_run_trigger" });
+    expect(
+      db.query("SELECT name FROM sqlite_schema WHERE name = 'starts_run_trigger'").get(),
+    ).toEqual({ name: "starts_run_trigger" });
   } finally {
     db.close(true);
   }
@@ -716,7 +946,9 @@ test("migration 028 adds durable pipeline proposals to the previous database", (
   }
   const again = openStore(file, small);
   try {
-    expect(again.read((tx) => tx.table("pipeline_proposals").find({ key: proposal.key, state: "open" }))).toEqual([proposal]);
+    expect(
+      again.read((tx) => tx.table("pipeline_proposals").find({ key: proposal.key, state: "open" })),
+    ).toEqual([proposal]);
   } finally {
     again.close();
   }
@@ -734,7 +966,9 @@ test("the comparison reads one pipeline and two indexed time windows out of 50,0
       INSERT INTO runs(id, body) SELECT 'history-' || n, json_object('pipeline', 'chosen', 'begin', ?1, 'end', ?1 + n, 'state', 'succeeded') FROM numbers`,
       [date - week - 1],
     );
-    seed.run("INSERT INTO asks(id, body) SELECT id, json_object('run', id, 'kind', 'approval') FROM runs");
+    seed.run(
+      "INSERT INTO asks(id, body) SELECT id, json_object('run', id, 'kind', 'approval') FROM runs",
+    );
     const record = seed.prepare("INSERT INTO runs(id, body) VALUES (?, ?)");
     for (const [side, first, count] of [
       ["before", date - week, 5],
@@ -743,25 +977,53 @@ test("the comparison reads one pipeline and two indexed time windows out of 50,0
       for (let i = 0; i < count; i++) {
         const run = `${side}-${i}`;
         const begin = first + i;
-        record.run(run, JSON.stringify({ pipeline: "chosen", begin, end: begin + 1000 * (i + 1), state: i % 2 ? "failed" : "succeeded" }));
+        record.run(
+          run,
+          JSON.stringify({
+            pipeline: "chosen",
+            begin,
+            end: begin + 1000 * (i + 1),
+            state: i % 2 ? "failed" : "succeeded",
+          }),
+        );
         if (i === 0) {
-          for (const kind of ["approval", "permission"]) seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [`${run}/${kind}`, JSON.stringify({ run, kind })]);
+          for (const kind of ["approval", "permission"])
+            seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [
+              `${run}/${kind}`,
+              JSON.stringify({ run, kind }),
+            ]);
         }
-        if (i === 1) seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [`${run}/knowledge`, JSON.stringify({ run, kind: "knowledge" })]);
+        if (i === 1)
+          seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [
+            `${run}/knowledge`,
+            JSON.stringify({ run, kind: "knowledge" }),
+          ]);
       }
     }
-    record.run("outside", JSON.stringify({ pipeline: "chosen", begin: date + week, state: "succeeded" }));
+    record.run(
+      "outside",
+      JSON.stringify({ pipeline: "chosen", begin: date + week, state: "succeeded" }),
+    );
     record.run("other", JSON.stringify({ pipeline: "other", begin: date, state: "succeeded" }));
     record.run("active", JSON.stringify({ pipeline: "chosen", begin: date, state: "running" }));
-    seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", ["busy", JSON.stringify({ run: "after-2", kind: "tool_busy", state: "closed" })]);
-    seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", ["usage", JSON.stringify({ run: "after-3", kind: "model_pick", until: date + 1000, state: "answered" })]);
+    seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [
+      "busy",
+      JSON.stringify({ run: "after-2", kind: "tool_busy", state: "closed" }),
+    ]);
+    seed.run("INSERT INTO asks(id, body) VALUES (?, ?)", [
+      "usage",
+      JSON.stringify({ run: "after-3", kind: "model_pick", until: date + 1000, state: "answered" }),
+    ]);
   } finally {
     seed.close();
   }
   const store = openStore(file, small);
   const asked: string[] = [];
   const prepare = Database.prototype.prepare;
-  const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (this: Database, ...args: Parameters<Database["prepare"]>) {
+  const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (
+    this: Database,
+    ...args: Parameters<Database["prepare"]>
+  ) {
     asked.push(args[0]);
     return prepare.apply(this, args);
   } as typeof prepare);
@@ -777,9 +1039,21 @@ test("the comparison reads one pipeline and two indexed time windows out of 50,0
     expect(plan).toContainEqual(expect.stringContaining("USING INDEX runs_pipeline_begin"));
     expect(plan).toContainEqual(expect.stringContaining("USING INDEX asks_run"));
     expect.soft(after).toEqual({ runs: 6, succeeded: 3, medianMs: 3500, neededPerson: 1 });
-    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date - week - 1, date - week))).toEqual({ runs: 50_000, succeeded: 50_000, medianMs: 25_000.5, neededPerson: 50_000 });
-    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date - week, date))).toEqual({ runs: 5, succeeded: 3, medianMs: 3000, neededPerson: 1 });
-    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date + week + 1, date + 2 * week))).toEqual({ runs: 0, succeeded: 0, medianMs: null, neededPerson: 0 });
+    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date - week - 1, date - week))).toEqual({
+      runs: 50_000,
+      succeeded: 50_000,
+      medianMs: 25_000.5,
+      neededPerson: 50_000,
+    });
+    expect(store.read((tx) => tx.ideaNumbers?.("chosen", date - week, date))).toEqual({
+      runs: 5,
+      succeeded: 3,
+      medianMs: 3000,
+      neededPerson: 1,
+    });
+    expect(
+      store.read((tx) => tx.ideaNumbers?.("chosen", date + week + 1, date + 2 * week)),
+    ).toEqual({ runs: 0, succeeded: 0, medianMs: null, neededPerson: 0 });
   } finally {
     spy.mockRestore();
     raw.close();
@@ -794,7 +1068,8 @@ test("the 90-day page uses the scope and last-use indexes with 50,000 entries", 
   const day = 24 * 60 * 60 * 1000;
   const cutoff = 90 * day;
   const project = id<"project">().parse("01890000-0000-7000-8000-000000000071");
-  const key = (i: number) => id<"knowledge">().parse(`01900000-0000-7000-8000-${String(i).padStart(12, "0")}`);
+  const key = (i: number) =>
+    id<"knowledge">().parse(`01900000-0000-7000-8000-${String(i).padStart(12, "0")}`);
   try {
     db.run(
       `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 50000)
@@ -815,11 +1090,22 @@ test("the 90-day page uses the scope and last-use indexes with 50,000 entries", 
       [cutoff - 1, key(2), key(3)],
     );
     const plan = db
-      .query<{ detail: string }, [string, string, null, null, null, null, number, number, number, number]>(`EXPLAIN QUERY PLAN ${unusedKnowledgePage(true, false, true)}`)
+      .query<
+        { detail: string },
+        [string, string, null, null, null, null, number, number, number, number]
+      >(`EXPLAIN QUERY PLAN ${unusedKnowledgePage(true, false, true)}`)
       .all(project, key(40000), null, null, null, null, cutoff, cutoff, cutoff, 51)
       .map(({ detail }) => detail);
-    expect(plan.some((line) => line.includes("SEARCH i USING INDEX knowledge_unused_by_scope") && line.includes("unused_since<?"))).toBe(true);
-    expect(plan.some((line) => line.includes("SEARCH u USING COVERING INDEX knowledge_last_use"))).toBe(true);
+    expect(
+      plan.some(
+        (line) =>
+          line.includes("SEARCH i USING INDEX knowledge_unused_by_scope") &&
+          line.includes("unused_since<?"),
+      ),
+    ).toBe(true);
+    expect(
+      plan.some((line) => line.includes("SEARCH u USING COVERING INDEX knowledge_last_use")),
+    ).toBe(true);
     expect(plan.some((line) => /SCAN [iu]\b/.test(line))).toBe(false);
   } finally {
     db.close();
@@ -828,7 +1114,9 @@ test("the 90-day page uses the scope and last-use indexes with 50,000 entries", 
   try {
     const page = (unusedBefore: number, words = "", next?: string, limit = 51) =>
       store.read((tx) => ({
-        entries: tx.searchKnowledge?.({ words, owner: { project, unusedBefore, next }, limit })?.map(({ id, last_used }) => [id, last_used]),
+        entries: tx
+          .searchKnowledge?.({ words, owner: { project, unusedBefore, next }, limit })
+          ?.map(({ id, last_used }) => [id, last_used]),
         topics: tx.knowledgeTopics?.(project),
       }));
     const topics = [{ topic: "Build", count: 45_000 }];
@@ -840,12 +1128,22 @@ test("the 90-day page uses the scope and last-use indexes with 50,000 entries", 
       ],
       topics,
     });
-    expect(page(cutoff, "cache", undefined, 1)).toEqual({ entries: [[key(2), cutoff - 1]], topics });
+    expect(page(cutoff, "cache", undefined, 1)).toEqual({
+      entries: [[key(2), cutoff - 1]],
+      topics,
+    });
     expect(page(cutoff, "", key(2), 1)).toEqual({ entries: [[key(1), null]], topics });
     store.change((tx) => {
       for (const item of [key(1), key(2)]) {
         for (const at of [0, cutoff + 1]) {
-          tx.table("knowledge_decisions").add({ id: `${item}/${at}`, item_id: item, version: 1, decision: "approve", actor: { service: "app", id: "test" }, at });
+          tx.table("knowledge_decisions").add({
+            id: `${item}/${at}`,
+            item_id: item,
+            version: 1,
+            decision: "approve",
+            actor: { service: "app", id: "test" },
+            at,
+          });
         }
       }
     });
@@ -861,8 +1159,14 @@ test("migration preserves a pending wrong-feedback review and its two reports", 
   const review = id<"knowledge">().parse("01900000-0000-7000-8000-000000000011");
   const old = oldSchema(file, "033.sql");
   try {
-    old.run("INSERT INTO knowledge_items(id, kind, state, version, created_at) VALUES (?, 'lesson', 'still_true', 1, 0), (?, 'lesson', 'suggested', 1, 1)", [memory, review]);
-    old.run("INSERT INTO knowledge_versions(item_id, version, title, applies_when, body, actor, created_at) VALUES (?, 1, 'Cache', 'Build', 'Use a cache.', '{}', 0)", [memory]);
+    old.run(
+      "INSERT INTO knowledge_items(id, kind, state, version, created_at) VALUES (?, 'lesson', 'still_true', 1, 0), (?, 'lesson', 'suggested', 1, 1)",
+      [memory, review],
+    );
+    old.run(
+      "INSERT INTO knowledge_versions(item_id, version, title, applies_when, body, actor, created_at) VALUES (?, 1, 'Cache', 'Build', 'Use a cache.', '{}', 0)",
+      [memory],
+    );
     old.run(`INSERT INTO runs VALUES ('r1', '{"trust":"trusted"}'), ('r2', '{"trust":"trusted"}')`);
     old.run(
       `INSERT INTO knowledge_uses(id, item_id, version, run_id, step_id, attempt_id, how, verdict, sentence, at)
@@ -899,8 +1203,14 @@ test("migration leaves one new wrong report after an earlier owner confirmation"
   const memory = "01900000-0000-7000-8000-000000000010";
   const old = oldSchema(file, "033.sql");
   try {
-    old.run("INSERT INTO knowledge_items(id, kind, state, version, created_at, confirmed_at) VALUES (?, 'lesson', 'in_use', 1, 0, 20)", [memory]);
-    old.run(`INSERT INTO knowledge_decisions (id, item_id, version, decision, actor, at) VALUES ('confirm', ?, 1, 'still_true', '{}', 20)`, [memory]);
+    old.run(
+      "INSERT INTO knowledge_items(id, kind, state, version, created_at, confirmed_at) VALUES (?, 'lesson', 'in_use', 1, 0, 20)",
+      [memory],
+    );
+    old.run(
+      `INSERT INTO knowledge_decisions (id, item_id, version, decision, actor, at) VALUES ('confirm', ?, 1, 'still_true', '{}', 20)`,
+      [memory],
+    );
     old.run(
       `INSERT INTO knowledge_uses(id, item_id, version, run_id, step_id, attempt_id, how, verdict, sentence, at, feedback_at)
       VALUES ('answered', ?, 1, 'r1', 'test', 'a1', 'given', 'wrong', 'Already answered.', 1, 10),
@@ -937,15 +1247,46 @@ test("migration 036 persists learning sessions and identifies their Inbox sugges
     const execution = id<"execution">().parse(Bun.randomUUIDv7());
     const lesson = id<"knowledge">().parse(Bun.randomUUIDv7());
     const settings = { on: true, time: "09:00", zone: "UTC", choice: { kind: "default" as const } };
-    const result = { id: execution, state: "done" as const, at: 1, runs: 2, suggestions: [{ id: lesson, title: "Use the cache" }] };
+    const result = {
+      id: execution,
+      state: "done" as const,
+      at: 1,
+      runs: 2,
+      suggestions: [{ id: lesson, title: "Use the cache" }],
+    };
     store.change((tx) => {
       tx.table("learners").add({ id: project, settings, since: 1, last: result });
-      tx.table("learning_sessions").add({ id: execution, execution, project, active: false, at: 1, settings, result, log: [] });
-      tx.table("knowledge_items").add({ id: lesson, project_id: project, state: "suggested", kind: "lesson", version: 1, created_at: 1, learning_id: execution });
+      tx.table("learning_sessions").add({
+        id: execution,
+        execution,
+        project,
+        active: false,
+        at: 1,
+        settings,
+        result,
+        log: [],
+      });
+      tx.table("knowledge_items").add({
+        id: lesson,
+        project_id: project,
+        state: "suggested",
+        kind: "lesson",
+        version: 1,
+        created_at: 1,
+        learning_id: execution,
+      });
     });
-    expect(store.read((tx) => tx.table("learners").get(project))).toMatchObject({ settings, last: result });
-    expect(store.read((tx) => tx.table("learning_sessions").find({ project, active: false }))).toMatchObject([{ id: execution, result }]);
-    expect(store.read((tx) => tx.table("knowledge_items").get(lesson))).toMatchObject({ learning_id: execution, state: "suggested" });
+    expect(store.read((tx) => tx.table("learners").get(project))).toMatchObject({
+      settings,
+      last: result,
+    });
+    expect(
+      store.read((tx) => tx.table("learning_sessions").find({ project, active: false })),
+    ).toMatchObject([{ id: execution, result }]);
+    expect(store.read((tx) => tx.table("knowledge_items").get(lesson))).toMatchObject({
+      learning_id: execution,
+      state: "suggested",
+    });
   } finally {
     store.close();
   }
@@ -966,9 +1307,24 @@ test("learning finds new runs and late reviews without reading older project his
       ["unsafe", project, 4, "untrusted"],
       ["other", other, 4, "trusted"],
     ] as const) {
-      raw.run("INSERT INTO runs(id, body) VALUES (?, ?)", [run, JSON.stringify({ id: run, project: scope, pipeline, end, trust })]);
-      raw.run("INSERT INTO asks(id, body) VALUES (?, ?)", [run, JSON.stringify({ id: run, run, project: scope, state: "answered", at: run === "unsafe" ? 1 : 5 })]);
-      raw.run("INSERT INTO executions(id, body) VALUES (?, ?)", [run, JSON.stringify({ id: run, run, explanation: { acceptedAt: run === "unsafe" ? 1 : 5 } })]);
+      raw.run("INSERT INTO runs(id, body) VALUES (?, ?)", [
+        run,
+        JSON.stringify({ id: run, project: scope, pipeline, end, trust }),
+      ]);
+      raw.run("INSERT INTO asks(id, body) VALUES (?, ?)", [
+        run,
+        JSON.stringify({
+          id: run,
+          run,
+          project: scope,
+          state: "answered",
+          at: run === "unsafe" ? 1 : 5,
+        }),
+      ]);
+      raw.run("INSERT INTO executions(id, body) VALUES (?, ?)", [
+        run,
+        JSON.stringify({ id: run, run, explanation: { acceptedAt: run === "unsafe" ? 1 : 5 } }),
+      ]);
     }
   } finally {
     raw.close(true);
@@ -977,13 +1333,39 @@ test("learning finds new runs and late reviews without reading older project his
   try {
     const actor = { service: "app" as const, id: "fixture" };
     store.change((tx) => {
-      tx.table("knowledge_items").add({ id: memory, project_id: project, state: "rejected", kind: "lesson", version: 1, created_at: 1 });
-      tx.table("knowledge_versions").add({ id: `${memory}/1`, item_id: memory, version: 1, title: "Old lesson", body: "Old advice.", applies_when: "During builds", actor, created_at: 1 });
-      tx.table("knowledge_decisions").add({ id: "late", item_id: memory, version: 1, decision: "reject", at: 5, actor });
+      tx.table("knowledge_items").add({
+        id: memory,
+        project_id: project,
+        state: "rejected",
+        kind: "lesson",
+        version: 1,
+        created_at: 1,
+      });
+      tx.table("knowledge_versions").add({
+        id: `${memory}/1`,
+        item_id: memory,
+        version: 1,
+        title: "Old lesson",
+        body: "Old advice.",
+        applies_when: "During builds",
+        actor,
+        created_at: 1,
+      });
+      tx.table("knowledge_decisions").add({
+        id: "late",
+        item_id: memory,
+        version: 1,
+        decision: "reject",
+        at: 5,
+        actor,
+      });
     });
     const asked: string[] = [];
     const prepare = Database.prototype.prepare;
-    const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (this: Database, ...args: Parameters<Database["prepare"]>) {
+    const spy = spyOn(Database.prototype, "prepare").mockImplementation(function (
+      this: Database,
+      ...args: Parameters<Database["prepare"]>
+    ) {
       asked.push(args[0]);
       return prepare.apply(this, args);
     } as typeof prepare);
@@ -995,7 +1377,9 @@ test("learning finds new runs and late reviews without reading older project his
             .map(({ id }) => String(id))
             .sort(),
         ).toEqual(["new", "unsafe"]);
-        expect(tx.learningRuns(project, -Infinity, 2, pipeline).map(({ id }) => String(id))).toEqual(["old"]);
+        expect(
+          tx.learningRuns(project, -Infinity, 2, pipeline).map(({ id }) => String(id)),
+        ).toEqual(["old"]);
         const { asks, explanations, decisions } = tx.learningReviews(project, 2, 5);
         expect(asks.map(({ id }) => String(id)).sort()).toEqual(["new", "old"]);
         expect(explanations.map(({ id }) => String(id)).sort()).toEqual(["new", "old"]);
@@ -1016,7 +1400,14 @@ test("learning finds new runs and late reviews without reading older project his
             .join("\n"),
         )
         .join("\n");
-      for (const index of ["learning_runs_end", "learning_pipeline_end", "learning_answers_at", "learning_explanations_at", "learning_decisions_at"]) expect(plans).toContain(index);
+      for (const index of [
+        "learning_runs_end",
+        "learning_pipeline_end",
+        "learning_answers_at",
+        "learning_explanations_at",
+        "learning_decisions_at",
+      ])
+        expect(plans).toContain(index);
     } finally {
       inspection.close(true);
     }
@@ -1029,14 +1420,26 @@ test("migration 044 keeps a conversation's existing CLI session when switching b
   const file = fresh();
   const db = oldSchema(file, "042.sql");
   const conversation = id<"conversation">().parse(Bun.randomUUIDv7());
-  const resume = { id: "native-session", check: { turns: [{ message: "first", ended: true }] }, agent: "codex", folder: "main/login/original", model: "offered" };
+  const resume = {
+    id: "native-session",
+    check: { turns: [{ message: "first", ended: true }] },
+    agent: "codex",
+    folder: "main/login/original",
+    model: "offered",
+  };
   const row = { id: conversation, title: "Migration fixture", request: "fixture", at: 1, resume };
-  db.query("INSERT INTO conversations (id, body) VALUES (?, ?)").run(conversation, JSON.stringify(row));
+  db.query("INSERT INTO conversations (id, body) VALUES (?, ?)").run(
+    conversation,
+    JSON.stringify(row),
+  );
   db.close(true);
   migrateApp(file);
   const store = openStore(file, small);
   try {
-    expect(store.read((tx) => tx.table("conversations").get(conversation))).toEqual({ ...row, resumes: { codex: resume } });
+    expect(store.read((tx) => tx.table("conversations").get(conversation))).toEqual({
+      ...row,
+      resumes: { codex: resume },
+    });
   } finally {
     store.close();
   }

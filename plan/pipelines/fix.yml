@@ -1,22 +1,40 @@
-# Takes what the last validation of a pull request found, fixes what is right, and updates the pull request. The push starts the validation again.
-# Started by itself when "Validate a pull request" fails (a trigger "After another pipeline"), or by hand with the number.
-# An agent may find that a point isn't a fault. Then the owner is asked, and only with a yes that decision becomes part of the definition: otherwise an agent could make its work pass by asking for less.
-# Goes on by itself while each validation leaves fewer points. Two rounds without progress, or more than six: the owner is asked, never just given up.
+# Takes what the last validation of a pull request found, fixes what is right, and updates the
+# pull request. The push starts the validation again.
+# Started by itself when "Validate a pull request" fails (a trigger "After another pipeline"), or
+# by hand with the number.
+# An agent may find that a point isn't a fault. Then the owner is asked, and only with a yes that
+# decision becomes part of the definition: otherwise an agent could make its work pass by asking
+# for less.
+# Goes on by itself while each validation leaves fewer points. Two rounds without progress, or
+# more than six: the owner is asked, never just given up.
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
+
 version: 1
 name: Fix a pull request
 title: "#${{ inputs.pull_request }} ${{ steps.fetch.output.title }}"
+
 inputs:
-  pull_request: { type: number, required: true }
-  # The commit that was validated. A validation that stopped before it had one starts nothing here.
-  commit: { type: string, default: "" }
-concurrency: { key: "fix-${{ inputs.pull_request }}", on_conflict: skip }
+  pull_request:
+    type: number
+    required: true
+
+  # The commit that was validated. A validation that stopped before it had one starts nothing
+  # here.
+  commit:
+    type: string
+    default: ""
+concurrency:
+  key: "fix-${{ inputs.pull_request }}"
+  on_conflict: skip
+
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
   ref: main
+
 steps:
-  # Reserve a round before starting any repair. The concurrency key serializes these reservations.
+  # Reserve a round before starting any repair. The concurrency key serializes these
+  # reservations.
   - id: fetch
     type: script
     image: "node:24"
@@ -85,13 +103,19 @@ steps:
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
+
   - id: go_on
     type: approval
-    when: { steps.fetch.output.question: true }
+    when:
+      steps.fetch.output.question: true
     message: "Pull request ${{ inputs.pull_request }}: the last fixes brought no progress, or there were six rounds already. Try round ${{ steps.fetch.output.round }}?"
     show: [steps.fetch.output.why]
-    interaction: { timeout: 24h, notify: [telegram] }
-  # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its own change.
+    interaction:
+      timeout: 24h
+      notify: [telegram]
+
+  # Leaves the pull request joined with today's main, and the tags pr-base and pr-head for its
+  # own change.
   - id: checkout
     type: script
     image: "node:24"
@@ -113,15 +137,23 @@ steps:
       fi
       git tag --force joined > /dev/null
       printf '%s' "$main" > "$RUNVO_OUTPUT"
+
   # The same words as in feature.yml, so that both share one saved layer.
   - id: install
     type: script
     image: "node:24"
-    reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
+    reuse:
+      files:
+        - bun.lock
+        - package.json
+        - "packages/*/package.json"
+        - "apps/*/package.json"
+        - tests/fakes/package.json
     run: |
       set -eu
       npm install --loglevel error --prefix /tmp/bun bun@1.5.0
       /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
+
   - id: repair
     type: agent
     pick_from: building
@@ -152,20 +184,40 @@ steps:
       required: [fixed, disputed, open, unresolved]
       additionalProperties: false
       properties:
-        fixed: { type: string, description: "One line for each point that you fixed: its number, what was wrong, which test shows it. Empty if none." }
-        disputed: { type: boolean, description: "true if there is a point that you think is no fault" }
-        open: { type: string, description: "One line for each such point: its number, and why it is no fault, in plain words for the owner. Empty if none." }
-        unresolved: { type: string, description: "One line for each real fault or failed check left unresolved, with its number or name and why. Empty if none." }
+        fixed:
+          type: string
+          description: >-
+            One line for each point that you fixed: its number, what was wrong, which
+            test shows it. Empty if none.
+        disputed:
+          type: boolean
+          description: "true if there is a point that you think is no fault"
+        open:
+          type: string
+          description: >-
+            One line for each such point: its number, and why it is no fault, in plain
+            words for the owner. Empty if none.
+        unresolved:
+          type: string
+          description: >-
+            One line for each real fault or failed check left unresolved, with its
+            number or name and why. Empty if none.
+
   - id: agree
     type: approval
-    when: { steps.repair.output.disputed: true }
+    when:
+      steps.repair.output.disputed: true
     message: "Pull request ${{ inputs.pull_request }}: the agent says that these points of the validation are no faults. Do you agree?"
     show: [steps.repair.output.open]
     on_reject: continue
-    interaction: { timeout: 24h, notify: [telegram] }
+    interaction:
+      timeout: 24h
+      notify: [telegram]
+
   - id: decision
     type: script
-    when: { steps.agree.output.answer: approved }
+    when:
+      steps.agree.output.answer: approved
     workspace: none
     image: "node:24"
     secrets: [GITHUB_TOKEN]
@@ -197,8 +249,16 @@ steps:
           await ask("PATCH", { body: at < 0 ? `${text}\n\n${note}` : text.slice(0, at) + note + text.slice(at) });
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
+
   - id: checks
-    fix: { pick_from: building, rounds: 2, prompt: "In why, identify the failed check and describe the repair for the pull request comment. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something." }
+    fix:
+      pick_from: building
+      rounds: 2
+      prompt: >-
+        In why, identify the failed check and describe the repair for the pull request
+        comment. Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model.
+        Don't commit. Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the
+        disk, also not to measure something.
     parallel:
       - id: types
         type: script
@@ -206,37 +266,46 @@ steps:
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun run check
+
       - id: rules
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens tests/models
+
       - id: services
         type: script
         image: "node:24"
         continue_on_error: true
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: |
           set -e
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
           export PATH="/tmp/bun/node_modules/.bin:$PATH"
           TMPDIR=/dev/shm bun test --timeout 120000 packages/services plan/pipelines
+
       - id: programs
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
-        resources: { memory: 4g }
+        resources:
+          memory: 4g
         run: |
           set -e
           TMPDIR=/dev/shm bun test --timeout 120000 packages/agents apps/setup apps/cli apps/server apps/shim
           bun test tests/setup/update.test.ts
-  # The change leaves the agents' folder as a patch. The step with the token never runs git in a folder that an agent could change.
+
+  # The change leaves the agents' folder as a patch. The step with the token never runs git in a
+  # folder that an agent could change.
   - id: patch
     type: script
     image: "node:24"
@@ -250,6 +319,7 @@ steps:
       git diff --cached --binary --no-ext-diff --no-textconv joined > /tmp/change.patch
       find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       mv /tmp/change.patch change.patch
+
   - id: update
     type: script
     workspace: read_only

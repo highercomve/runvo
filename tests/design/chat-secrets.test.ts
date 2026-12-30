@@ -5,9 +5,23 @@ import { join } from "node:path";
 import { expect as browser, chromium } from "@playwright/test";
 import { id, type Result } from "@runvo/core";
 import { serve } from "../../apps/server/src/web";
-import { createBackup, createStore, openLogs, openStore, openVault, verifyBackup } from "../../packages/db/src";
+import {
+  createBackup,
+  createStore,
+  openLogs,
+  openStore,
+  openVault,
+  verifyBackup,
+} from "../../packages/db/src";
 import { sessionId } from "../../packages/services/src/people";
-import { addOwner, makeWorldOnStore, pipeline, request, script, who } from "../../packages/services/src/runs/world.test";
+import {
+  addOwner,
+  makeWorldOnStore,
+  pipeline,
+  request,
+  script,
+  who,
+} from "../../packages/services/src/runs/world.test";
 import { fakeChatAgents } from "../fakes/src";
 
 function value<T>(answer: Result<T>) {
@@ -51,16 +65,31 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
   const { services } = w.live();
   await services.runs.reconcile();
   const engine = services.runs.work();
-  const reservePort = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+  const reservePort = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(null),
+  });
   const port = reservePort.port;
   if (!port) throw new Error("No browser port.");
   await reservePort.stop(true);
   const address = `http://127.0.0.1:${port}`;
   const server = await serve(
-    { services, store, files: w.files, pages: join(import.meta.dir, "../../apps/web/dist"), clock: w.clock, backend: w.runner },
+    {
+      services,
+      store,
+      files: w.files,
+      pages: join(import.meta.dir, "../../apps/web/dist"),
+      clock: w.clock,
+      backend: w.runner,
+    },
     { listener: "local", address, hostname: "127.0.0.1", port },
   );
-  const fixture = [`ghp_${crypto.randomUUID().replaceAll("-", "")}`, `vault+" ${crypto.randomUUID()}`, `new+" ${crypto.randomUUID()}`];
+  const fixture = [
+    `ghp_${crypto.randomUUID().replaceAll("-", "")}`,
+    `vault+" ${crypto.randomUUID()}`,
+    `new+" ${crypto.randomUUID()}`,
+  ];
   const forms = fixture.flatMap((value) => [
     value,
     encodeURIComponent(value),
@@ -72,17 +101,46 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
   let stopped = false;
   let jobs: Promise<void> | undefined;
   try {
-    const login = value(await services.agents["agent.sign_in"](who, { agent: "claude", main: true }, request("login")));
+    const login = value(
+      await services.agents["agent.sign_in"](
+        who,
+        { agent: "claude", main: true },
+        request("login"),
+      ),
+    );
     w.logins.models.set("claude", JSON.stringify([{ id: "test", name: "Test", efforts: [] }]));
     w.logins.signIn(id<"execution">().parse(login.terminal), "Chat owner");
-    expect(await w.pass(140, () => store.read((tx) => tx.table("logins").find({ main: true })[0]?.models?.[0]?.id === "test"))).toBe(true);
-    value(await services.chat["chat.configure"](who, { agent: "claude", model: "test" }, request("model")));
-    const project = value(await services.projects["project.save"](who, { name: "Credentials" }, request("project"))).id;
-    const conversation = value(await services.chat["chat.open"](who, { kind: "normal" }, request("open"))).id;
+    expect(
+      await w.pass(140, () =>
+        store.read((tx) => tx.table("logins").find({ main: true })[0]?.models?.[0]?.id === "test"),
+      ),
+    ).toBe(true);
+    value(
+      await services.chat["chat.configure"](
+        who,
+        { agent: "claude", model: "test" },
+        request("model"),
+      ),
+    );
+    const project = value(
+      await services.projects["project.save"](who, { name: "Credentials" }, request("project")),
+    ).id;
+    const conversation = value(
+      await services.chat["chat.open"](who, { kind: "normal" }, request("open")),
+    ).id;
     const cookies = [w.clock.secret(), w.clock.secret()];
     store.change((tx) => {
       const at = w.clock.now();
-      for (const cookie of cookies) tx.table("sessions").add({ id: sessionId(cookie), user, listener: "local", csrf: w.clock.secret(), createdAt: at, lastUsed: at, until: at + 3_600_000 });
+      for (const cookie of cookies)
+        tx.table("sessions").add({
+          id: sessionId(cookie),
+          user,
+          listener: "local",
+          csrf: w.clock.secret(),
+          createdAt: at,
+          lastUsed: at,
+          until: at + 3_600_000,
+        });
       tx.table("settings").add({ id: "recovery", value: { confirmedAt: at } });
     });
     const chrome = await chromium.launch();
@@ -92,13 +150,17 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
       const pages = await Promise.all(
         [360, 1400].map(async (width, index) => {
           const context = await chrome.newContext({ viewport: { width, height: 850 } });
-          await context.addCookies([{ name: `runvo-${port}`, value: cookies[index] ?? "", url: address }]);
+          await context.addCookies([
+            { name: `runvo-${port}`, value: cookies[index] ?? "", url: address },
+          ]);
           const page = await context.newPage();
           page.on("request", (request) => {
-            if (forms.some((form) => (request.postData() ?? "").includes(form))) requestsWithValues.push(new URL(request.url()).pathname);
+            if (forms.some((form) => (request.postData() ?? "").includes(form)))
+              requestsWithValues.push(new URL(request.url()).pathname);
           });
           page.on("response", (response) => {
-            if (response.url().includes("/api/") && !response.url().includes("/api/live")) responseTexts.push(response.text().catch(() => ""));
+            if (response.url().includes("/api/") && !response.url().includes("/api/live"))
+              responseTexts.push(response.text().catch(() => ""));
           });
           await page.goto(`${address}/chat?conversation=${conversation}`);
           return page;
@@ -137,7 +199,9 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
       const remote = `http://runvo.example.test:${port}`;
       const insecure = await chrome.newContext();
       try {
-        await insecure.addCookies([{ name: `runvo-${port}`, value: cookies[0] ?? "", url: remote }]);
+        await insecure.addCookies([
+          { name: `runvo-${port}`, value: cookies[0] ?? "", url: remote },
+        ]);
         const page = await insecure.newPage();
         await page.route(`${remote}/**`, async (route) => {
           const path = new URL(route.request().url());
@@ -145,19 +209,32 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
           const request = route.request();
           const response = await fetch(`${address}${path.pathname}${path.search}`, {
             method: request.method(),
-            headers: { ...(await request.allHeaders()), cookie: `runvo-${port}=${cookies[0]}`, origin: address },
+            headers: {
+              ...(await request.allHeaders()),
+              cookie: `runvo-${port}=${cookies[0]}`,
+              origin: address,
+            },
             body: request.postData() ?? undefined,
           });
-          return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
+          return route.fulfill({
+            status: response.status,
+            headers: Object.fromEntries(response.headers),
+            body: Buffer.from(await response.arrayBuffer()),
+          });
         });
         await page.goto(`${remote}/chat?conversation=${conversation}`);
         const form = page.getByRole("region", { name: "Secret request" });
         await browser(form.getByRole("alert")).toContainText("This server uses HTTP.");
         await browser(form.getByLabel("Repository token", { exact: true })).toHaveCount(0);
         await form.getByRole("button", { name: "Continue over HTTP" }).press("Enter");
-        await browser(form.getByLabel("Repository token", { exact: true })).toHaveAttribute("type", "password");
+        await browser(form.getByLabel("Repository token", { exact: true })).toHaveAttribute(
+          "type",
+          "password",
+        );
         expect(await page.evaluate(() => typeof crypto.randomUUID)).toBe("undefined");
-        const temporary = value(await services.chat["chat.open"](who, { kind: "normal" }, request("remote"))).id;
+        const temporary = value(
+          await services.chat["chat.open"](who, { kind: "normal" }, request("remote")),
+        ).id;
         await page.goto(`${remote}/chat?conversation=${temporary}`);
         await page.getByRole("button", { name: "Give a secret" }).press("Enter");
         const own = page.getByRole("region", { name: "Give a secret" });
@@ -165,7 +242,9 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
         await own.getByLabel("Secret name").fill("REMOTE_TOKEN");
         await own.getByLabel("Value", { exact: true }).fill(fixture[2] ?? "");
         await own.getByRole("button", { name: "Give it" }).press("Enter");
-        await browser(page.getByText("You gave REMOTE_TOKEN, ready for the next message.")).toBeVisible();
+        await browser(
+          page.getByText("You gave REMOTE_TOKEN, ready for the next message."),
+        ).toBeVisible();
       } finally {
         await insecure.close();
       }
@@ -191,7 +270,9 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
       await owner.getByLabel("Secret name").fill("REPOSITORY_TOKEN");
       await owner.getByLabel("Project").selectOption(project);
       await owner.getByRole("button", { name: "Give it" }).press("Enter");
-      await browser(phone.getByText("You gave REPOSITORY_TOKEN, saved in Runvo").first()).toBeVisible();
+      await browser(
+        phone.getByText("You gave REPOSITORY_TOKEN, saved in Runvo").first(),
+      ).toBeVisible();
       expect(store.read((tx) => tx.table("secrets").find()).length).toBe(1);
       await phone.getByRole("button", { name: "Close", exact: true }).click();
       await phone.getByRole("button", { name: "Give a secret", exact: true }).press("Enter");
@@ -199,23 +280,53 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
       await owner.getByLabel("Value", { exact: true }).fill(fixture[2] ?? "");
       await owner.getByLabel("Note for the agent").fill("Use this for the next check.");
       await owner.getByRole("button", { name: "Give it" }).press("Enter");
-      await browser(phone.getByText("You gave TEMPORARY_KEY, ready for the next message.")).toBeVisible();
-      shim.emit({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 0, open: [], failed: [] }, used: { calls: 0, milliseconds: 0 } });
+      await browser(
+        phone.getByText("You gave TEMPORARY_KEY, ready for the next message."),
+      ).toBeVisible();
+      shim.emit({
+        is: "turn_ended",
+        turn: 1,
+        how: "normal",
+        calls: { total: 0, open: [], failed: [] },
+        used: { calls: 0, milliseconds: 0 },
+      });
       await box.fill("Do the next check.");
       await box.press("Enter");
       await browser
         .poll(() =>
           shim.commands.some(
             (command) =>
-              command.do === "message" && command.text.includes("Use this for the next check.") && command.chatSecrets?.some((secret) => secret.files.some(({ value }) => value === fixture[2])),
+              command.do === "message" &&
+              command.text.includes("Use this for the next check.") &&
+              command.chatSecrets?.some((secret) =>
+                secret.files.some(({ value }) => value === fixture[2]),
+              ),
           ),
         )
         .toBe(true);
       const receipt = phone.getByText("You gave TEMPORARY_KEY, used once");
       await browser(receipt).toBeVisible();
-      const nextMessage = await phone.getByText("Do the next check.", { exact: true }).elementHandle();
-      expect(nextMessage && (await receipt.evaluate((card, message) => Boolean(card.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING), nextMessage))).toBe(true);
-      const program = { actor: who.actor, entry: "cli" as const, key: { id: "example-program", name: "Repository integration", may: "use_everything" as const, projects: [project] } };
+      const nextMessage = await phone
+        .getByText("Do the next check.", { exact: true })
+        .elementHandle();
+      expect(
+        nextMessage &&
+          (await receipt.evaluate(
+            (card, message) =>
+              Boolean(card.compareDocumentPosition(message) & Node.DOCUMENT_POSITION_FOLLOWING),
+            nextMessage,
+          )),
+      ).toBe(true);
+      const program = {
+        actor: who.actor,
+        entry: "cli" as const,
+        key: {
+          id: "example-program",
+          name: "Repository integration",
+          may: "use_everything" as const,
+          projects: [project],
+        },
+      };
       const requested = value(
         await services.chat["secret.request"](
           program,
@@ -231,17 +342,28 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
       const inbox = desktop.getByRole("region", { name: "Secret request" });
       await browser(inbox.getByText("Program · Repository integration")).toBeVisible();
       await browser(desktop.getByTestId("inbox-empty")).toHaveCount(0);
-      await browser(inbox.getByText("This replaces the existing secret in this project.")).toBeVisible();
+      await browser(
+        inbox.getByText("This replaces the existing secret in this project."),
+      ).toBeVisible();
       await inbox.getByLabel("New token", { exact: true }).fill(fixture[1] ?? "");
       await inbox.getByRole("button", { name: "Give it" }).press("Enter");
       await browser(desktop.getByText("You gave REPOSITORY_TOKEN, saved in Runvo")).toBeVisible();
-      expect(value(await services.chat["secret.request_status"](program, { id: requested.id }, request("program-status"))).name).toBe("REPOSITORY_TOKEN");
+      expect(
+        value(
+          await services.chat["secret.request_status"](
+            program,
+            { id: requested.id },
+            request("program-status"),
+          ),
+        ).name,
+      ).toBe("REPOSITORY_TOKEN");
       for (const page of pages) {
         const storage = await page.evaluate(async () => {
           const cached = [];
           for (const name of await caches.keys()) {
             const cache = await caches.open(name);
-            for (const request of await cache.keys()) cached.push([request.url, await (await cache.match(request))?.text()]);
+            for (const request of await cache.keys())
+              cached.push([request.url, await (await cache.match(request))?.text()]);
           }
           const indexed = [];
           for (const { name } of await indexedDB.databases()) {
@@ -265,27 +387,58 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
               db.close();
             }
           }
-          return { local: { ...localStorage }, session: { ...sessionStorage }, url: location.href, history: history.state, cached, indexed };
+          return {
+            local: { ...localStorage },
+            session: { ...sessionStorage },
+            url: location.href,
+            history: history.state,
+            cached,
+            indexed,
+          };
         });
         expect(forms.some((form) => JSON.stringify(storage).includes(form))).toBe(false);
-        expect(await page.locator("body").evaluate((body) => body.scrollWidth <= window.innerWidth)).toBe(true);
+        expect(
+          await page.locator("body").evaluate((body) => body.scrollWidth <= window.innerWidth),
+        ).toBe(true);
       }
       const result = (await Promise.all(responseTexts)).join("\n");
       expect(result).toContain("GITHUB_TOKEN");
       expect(forms.some((form) => result.includes(form))).toBe(false);
-      expect(requestsWithValues.sort()).toEqual(["/api/chat.secret_answer", "/api/chat.secret_answer", "/api/chat.secret_give", "/api/chat.secret_give"]);
+      expect(requestsWithValues.sort()).toEqual([
+        "/api/chat.secret_answer",
+        "/api/chat.secret_answer",
+        "/api/chat.secret_give",
+        "/api/chat.secret_give",
+      ]);
       expect(forms.some((form) => JSON.stringify(shim.events).includes(form))).toBe(false);
     } finally {
       await chrome.close();
     }
-    const savedPipeline = value(await services.pipelines["pipeline.save"](who, { project, yaml: pipeline(script("check", "    secrets: [REPOSITORY_TOKEN]\n")) }, request("save test pipeline")));
-    value(await services.starts["start.now"](who, { pipeline: savedPipeline.id, inputs: {} }, request("run test pipeline")));
+    const savedPipeline = value(
+      await services.pipelines["pipeline.save"](
+        who,
+        { project, yaml: pipeline(script("check", "    secrets: [REPOSITORY_TOKEN]\n")) },
+        request("save test pipeline"),
+      ),
+    );
+    value(
+      await services.starts["start.now"](
+        who,
+        { pipeline: savedPipeline.id, inputs: {} },
+        request("run test pipeline"),
+      ),
+    );
     expect(await w.pass(100, () => w.launched("check").length === 1)).toBe(true);
     const execution = w.launched("check")[0]?.spec.execution;
     if (!execution) throw new Error("Missing test execution.");
     for (const form of forms.slice(6, 12)) w.runner.say(execution, form);
     w.runner.end(execution, { success: true });
-    expect(await w.pass(100, () => store.read((tx) => tx.table("executions").get(execution)?.logOver) === true)).toBe(true);
+    expect(
+      await w.pass(
+        100,
+        () => store.read((tx) => tx.table("executions").get(execution)?.logOver) === true,
+      ),
+    ).toBe(true);
     const lines = w.logs.lines(execution);
     expect(lines.some(({ text }) => text.includes("****"))).toBe(true);
     const logs = openLogs(logsDir);
@@ -293,8 +446,17 @@ test("Chat secrets from two devices stay out of browser storage, API answers, SQ
     await logs.append(execution, lines);
     await logs.confirm(execution, lines.length);
     const backup = join(root, "snapshot.rvb");
-    await createBackup({ to: backup, snapshot: (to) => store.snapshot(to), filesDir, logsDir, keysDir, installation: "chat-test" });
-    value(verifyBackup(backup, { extractTo: extracted, allowUnsealed: true, maxFileBytes: 8_000_000 }));
+    await createBackup({
+      to: backup,
+      snapshot: (to) => store.snapshot(to),
+      filesDir,
+      logsDir,
+      keysDir,
+      installation: "chat-test",
+    });
+    value(
+      verifyBackup(backup, { extractTo: extracted, allowUnsealed: true, maxFileBytes: 8_000_000 }),
+    );
     expect(statSync(join(extracted, "logs", execution)).size).toBeGreaterThan(0);
     expect(contains(root, forms)).toBe(false);
   } finally {

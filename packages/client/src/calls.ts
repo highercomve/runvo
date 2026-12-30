@@ -1,17 +1,33 @@
-import { BODY_READS, type ChatFile, CSRF_HEADER, chatFilePath, OPERATION_HEADER, type Operations, pathOf, READS } from "@runvo/api";
+import {
+  BODY_READS,
+  type ChatFile,
+  CSRF_HEADER,
+  chatFilePath,
+  OPERATION_HEADER,
+  type Operations,
+  pathOf,
+  READS,
+} from "@runvo/api";
 import { type Action, type FileId, type Result, refuse } from "@runvo/core";
 import type { Calls, Platform } from "./interfaces";
 
 const WAITS = [500, 1000, 2000, 4000];
 const BEFORE_SIGN_IN: Action[] = ["person.sign_in", "person.set_up"];
-const unreachable = () => refuse("unavailable", "Can't reach the server. Check your connection and try again.");
 
-/** The key of the CLI, if there is one. Browsers use their cookie and the CSRF value of `person.me`. */
+const unreachable = () =>
+  refuse("unavailable", "Can't reach the server. Check your connection and try again.");
+
+/**
+ * The key of the CLI, if there is one. Browsers use their cookie and the CSRF value of `person.me`.
+ */
 export type Proof = { key?: string; csrf?: string };
 
-export const headersOf = (proof: Proof): Record<string, string> => (proof.key ? { authorization: `Bearer ${proof.key}` } : {});
+export const headersOf = (proof: Proof): Record<string, string> =>
+  proof.key ? { authorization: `Bearer ${proof.key}` } : {};
 
-const isResult = <T>(value: unknown): value is Result<T> => typeof value === "object" && value !== null && "ok" in value && typeof value.ok === "boolean";
+const isResult = <T>(value: unknown): value is Result<T> =>
+  typeof value === "object" && value !== null && "ok" in value && typeof value.ok === "boolean";
+
 function answerOf<T>(body: string): Result<T> | undefined {
   try {
     const value: unknown = JSON.parse(body);
@@ -22,13 +38,19 @@ function answerOf<T>(body: string): Result<T> | undefined {
 }
 
 export function makeCalls(server: string, platform: Platform, proof: Proof, signedOut: () => void) {
-  /** Writes without a sure answer yet. Asking again for the same thing uses the same id, so it counts once. */
+  /**
+   * Writes without a sure answer yet. Asking again for the same thing uses the same id, so it
+   * counts once.
+   */
   const open = new Map<string, { id: string; answer?: Promise<unknown> }>();
   const pause = (ms: number) => new Promise<void>((done) => platform.after(ms, done));
   /** Goes up with each person who leaves. */
   let left = 0;
 
-  /** `as` is another proof than the client's own while a key is tried: what the server says about it changes nothing. */
+  /**
+   * `as` is another proof than the client's own while a key is tried: what the server says about it
+   * changes nothing.
+   */
   async function once<A extends Action>(
     action: A,
     input: Operations[A]["in"],
@@ -55,11 +77,25 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     const path = server + pathOf(action);
     try {
       const reply = !hasBody
-        ? await platform.request(`${path}?input=${encodeURIComponent(JSON.stringify(input))}`, { method: "GET", headers })
-        : await platform.request(path, { method: "POST", headers, body: JSON.stringify({ input: operation?.prepare ?? input, request: id, confirm: operation?.confirm }) });
+        ? await platform.request(`${path}?input=${encodeURIComponent(JSON.stringify(input))}`, {
+            method: "GET",
+            headers,
+          })
+        : await platform.request(path, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              input: operation?.prepare ?? input,
+              request: id,
+              confirm: operation?.confirm,
+            }),
+          });
       const answer = answerOf<Operations[A]["out"]>(reply.body);
       // Something in between answered, not the server: as good as lost.
-      if (!answer) return reply.status >= 500 ? undefined : refuse("unavailable", "The server's answer can't be read.");
+      if (!answer)
+        return reply.status >= 500
+          ? undefined
+          : refuse("unavailable", "The server's answer can't be read.");
       const code = answer.ok || as !== proof ? undefined : answer.problems[0]?.code;
       if (code === "signed_out" || code === "not_allowed") proof.csrf = undefined;
       if (code === "signed_out") signedOut();
@@ -77,7 +113,13 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     }
   }
 
-  async function send<A extends Action>(action: A, input: Operations[A]["in"], id: string, as = proof, operation?: { confirm?: string; prepare?: object }) {
+  async function send<A extends Action>(
+    action: A,
+    input: Operations[A]["in"],
+    id: string,
+    as = proof,
+    operation?: { confirm?: string; prepare?: object },
+  ) {
     const mine = left;
     for (let tries = 0; ; tries++) {
       // A write of a person who has left is not sent for the next one.
@@ -89,9 +131,18 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     }
   }
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
-    if (action === "chat.secret_give" || action === "chat.secret_answer") return (await once(action, input, request ?? platform.newId(), proof, true)) ?? unreachable();
-    if (operation) return (await send(action, input, request ?? platform.newId(), proof, operation)) ?? unreachable();
+  const call: Calls["call"] = async <A extends Action>(
+    action: A,
+    input: Operations[A]["in"],
+    request?: string,
+    operation?: { confirm?: string; prepare?: object },
+  ) => {
+    if (action === "chat.secret_give" || action === "chat.secret_answer")
+      return (await once(action, input, request ?? platform.newId(), proof, true)) ?? unreachable();
+    if (operation)
+      return (
+        (await send(action, input, request ?? platform.newId(), proof, operation)) ?? unreachable()
+      );
     if (READS.includes(action)) return (await send(action, input, "")) ?? unreachable();
     if (request !== undefined) return (await send(action, input, request)) ?? unreachable();
     const name = JSON.stringify([action, input]);
@@ -106,9 +157,15 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     return write.answer as Promise<Result<Operations[A]["out"]>>;
   };
   /** The bytes of an attachment, with the proof of a write. */
-  async function upload(file: FileId, send: (path: string, headers: Record<string, string>) => Promise<{ body: string }>, again = false): Promise<Result<ChatFile>> {
+  async function upload(
+    file: FileId,
+    send: (path: string, headers: Record<string, string>) => Promise<{ body: string }>,
+    again = false,
+  ): Promise<Result<ChatFile>> {
     if (proof.key) {
-      const reply = await send(server + chatFilePath(file), headersOf(proof)).catch(() => undefined);
+      const reply = await send(server + chatFilePath(file), headersOf(proof)).catch(
+        () => undefined,
+      );
       return (reply && answerOf<ChatFile>(reply.body)) ?? unreachable();
     }
     if (!proof.csrf) {
@@ -117,7 +174,10 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
       proof.csrf = me.value.csrf;
     }
     const { csrf } = proof;
-    const reply = await send(server + chatFilePath(file), { ...headersOf(proof), [CSRF_HEADER]: csrf }).catch(() => undefined);
+    const reply = await send(server + chatFilePath(file), {
+      ...headersOf(proof),
+      [CSRF_HEADER]: csrf,
+    }).catch(() => undefined);
     const answer = reply && answerOf<ChatFile>(reply.body);
     if (!answer) return refuse("unavailable", "The upload broke off. Try again.");
     const code = answer.ok ? undefined : answer.problems[0]?.code;

@@ -13,19 +13,48 @@ test("the home page explains the drain and an open browser comes back after main
     idleTimeout: 0,
     async fetch(request) {
       const { pathname } = new URL(request.url);
-      if (phase === "maintenance") return Response.json({ ok: false, problems: [{ code: "unavailable", text: "Runvo is being updated." }] }, { status: 503, headers: { "x-runvo-maintenance": "1" } });
-      if (pathname === "/api/system.status") return Response.json({ ok: true, value: { api: 1, signedIn: true, problems: [], ...(phase === "drain" && { updating: true }) } });
-      if (pathname === "/api/person.me") return Response.json({ ok: true, value: { name: "Owner", csrf: "test" } });
-      if (pathname === "/api/project.list") return Response.json({ ok: true, value: [{ id: "01900000-0000-7000-8000-000000000001", name: "Example", running: 0, asks: 0 }] });
-      if (pathname === "/api/live") return new Response(": connected\n\n", { headers: { "content-type": "text/event-stream" } });
+      if (phase === "maintenance")
+        return Response.json(
+          { ok: false, problems: [{ code: "unavailable", text: "Runvo is being updated." }] },
+          { status: 503, headers: { "x-runvo-maintenance": "1" } },
+        );
+      if (pathname === "/api/system.status")
+        return Response.json({
+          ok: true,
+          value: {
+            api: 1,
+            signedIn: true,
+            problems: [],
+            ...(phase === "drain" && { updating: true }),
+          },
+        });
+      if (pathname === "/api/person.me")
+        return Response.json({ ok: true, value: { name: "Owner", csrf: "test" } });
+      if (pathname === "/api/project.list")
+        return Response.json({
+          ok: true,
+          value: [
+            { id: "01900000-0000-7000-8000-000000000001", name: "Example", running: 0, asks: 0 },
+          ],
+        });
+      if (pathname === "/api/live")
+        return new Response(": connected\n\n", {
+          headers: { "content-type": "text/event-stream" },
+        });
       const asset = pathname.startsWith("/assets/") ? pathname : "/index.html";
       return new Response(Bun.file(join(dist, asset)));
     },
   });
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
   try {
-    const desktop = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme: "light" });
-    const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+    const desktop = await browser.newPage({
+      viewport: { width: 1200, height: 800 },
+      colorScheme: "light",
+    });
+    const phone = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "dark",
+    });
     for (const page of [desktop, phone]) {
       await page.goto(server.url.href);
       await page.getByText("Runvo is being updated.", { exact: true }).waitFor();
@@ -34,7 +63,9 @@ test("the home page explains the drain and an open browser comes back after main
     phase = "maintenance";
     for (const page of [desktop, phone]) {
       await page.getByRole("heading", { name: "Runvo is being updated." }).waitFor();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
     }
     await phone.screenshot({ path: join(shots, "update-maintenance-390-dark.png") });
     phase = "ready";
@@ -57,8 +88,12 @@ test("an open page notices a new version that came without maintenance", async (
     idleTimeout: 0,
     fetch(request) {
       const { pathname } = new URL(request.url);
-      if (pathname === "/api/live") return new Response(": connected\n\n", { headers: { "content-type": "text/event-stream" } });
-      if (pathname.startsWith("/api/")) return Response.json({ ok: true, value: { api: 1, signedIn: false, problems: [] } });
+      if (pathname === "/api/live")
+        return new Response(": connected\n\n", {
+          headers: { "content-type": "text/event-stream" },
+        });
+      if (pathname.startsWith("/api/"))
+        return Response.json({ ok: true, value: { api: 1, signedIn: false, problems: [] } });
       if (pathname.startsWith("/assets/")) return new Response(Bun.file(join(dist, pathname)));
       return new Response(index, { headers: { "content-type": "text/html" } });
     },

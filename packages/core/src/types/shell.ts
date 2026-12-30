@@ -1,4 +1,7 @@
-/** Stands in for a part that isn't built yet: any use of it says so. The task that builds the part replaces it. */
+/**
+ * Stands in for a part that isn't built yet: any use of it says so. The task that builds the part
+ * replaces it.
+ */
 export const notBuilt = <T extends object>(what: string): T =>
   new Proxy({} as T, {
     get(_, name) {

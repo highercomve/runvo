@@ -33,7 +33,15 @@ test("rows, epochs and notes are kept, with room for more", () => {
   expect(journal.epoch("run/build")).toBe(0);
   journal.note("epoch/run/build", "3");
   expect(journal.epoch("run/build")).toBe(3);
-  const row = { execution, key: "k", epoch: 3, state: "created", containerId: "c", uses: ["secret/1/2"], cleaned: false } as const;
+  const row = {
+    execution,
+    key: "k",
+    epoch: 3,
+    state: "created",
+    containerId: "c",
+    uses: ["secret/1/2"],
+    cleaned: false,
+  } as const;
   journal.write({ ...row, uses: [...row.uses] });
   expect(journal.row(execution)).toEqual({ ...row, uses: [...row.uses] });
   expect(journal.withKey("k")?.execution).toBe(execution);
@@ -61,7 +69,8 @@ test("a database of another installation, or without an id, is refused and stays
   mkdirSync(own);
   const database = join(own, "runner.db");
   createJournal(database, "installation-2", 1);
-  const state = () => readdirSync(own).map((name) => [name, Bun.hash(readFileSync(join(own, name)))]);
+  const state = () =>
+    readdirSync(own).map((name) => [name, Bun.hash(readFileSync(join(own, name)))]);
   const before = state();
   expect(journalProblem({ database, installation: ID })).toContain("another installation");
   expect(() => makeJournal({ database, installation: ID }, 1)).toThrow("another installation");

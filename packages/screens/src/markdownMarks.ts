@@ -6,7 +6,10 @@ import type { Construct, Extension, TokenizeContext } from "micromark-util-types
 const MOST = 1000;
 const DEEPEST = 50;
 
-/** The parser's time grows much faster than the number of stars that belong together. What is too much of it stays the text that it is. */
+/**
+ * The parser's time grows much faster than the number of stars that belong together. What is too
+ * much of it stays the text that it is.
+ */
 function limited(marks: Construct, name: string): Construct {
   const seen = new WeakMap<TokenizeContext, { all: number; open: number }>();
   return {
@@ -31,6 +34,14 @@ function limited(marks: Construct, name: string): Construct {
     },
   };
 }
+
 const stars = limited(attention, "limitedAttention");
-const strike = [gfmStrikethrough({ singleTilde: false }).text?.[126] ?? []].flat().map((marks) => limited(marks, "limitedStrikethrough"));
-export const limitedMarks: Extension = { text: { 42: stars, 95: stars, 126: strike }, disable: { null: ["attention", "strikethrough"] } };
+
+const strike = [gfmStrikethrough({ singleTilde: false }).text?.[126] ?? []]
+  .flat()
+  .map((marks) => limited(marks, "limitedStrikethrough"));
+
+export const limitedMarks: Extension = {
+  text: { 42: stars, 95: stars, 126: strike },
+  disable: { null: ["attention", "strikethrough"] },
+};

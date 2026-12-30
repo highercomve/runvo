@@ -9,13 +9,17 @@ export function catalogOf(tx: ReadTx, project: ProjectId, scoped: boolean): Pipe
       : tx
           .table("logins")
           .find()
-          .flatMap(({ id, agent, main, folder, expired, models }) => (folder && !expired && !main ? [{ login: id, agent, models: models ?? [] }] : [])),
+          .flatMap(({ id, agent, main, folder, expired, models }) =>
+            folder && !expired && !main ? [{ login: id, agent, models: models ?? [] }] : [],
+          ),
     modelLists: scoped
       ? []
       : tx
           .table("model_lists")
           .find()
-          .flatMap(({ id, version, levels, deleted }) => (deleted ? [] : [{ name: id, version, levels }])),
+          .flatMap(({ id, version, levels, deleted }) =>
+            deleted ? [] : [{ name: id, version, levels }],
+          ),
     savedAgents: scoped
       ? []
       : tx
@@ -34,7 +38,11 @@ export function catalogOf(tx: ReadTx, project: ProjectId, scoped: boolean): Pipe
         .table("tool_logins")
         .find()
         .filter(({ projects }) => projects.includes(project))
-        .map(({ tool, name, enabled, folder }) => ({ tool, name, ready: enabled && !!folder && tx.table("tool_definitions").get(tool)?.enabled !== false })),
+        .map(({ tool, name, enabled, folder }) => ({
+          tool,
+          name,
+          ready: enabled && !!folder && tx.table("tool_definitions").get(tool)?.enabled !== false,
+        })),
       // Used by their name alone.
       ...(scoped
         ? []
@@ -46,7 +54,10 @@ export function catalogOf(tx: ReadTx, project: ProjectId, scoped: boolean): Pipe
     secrets: tx
       .table("secrets")
       .find()
-      .filter((row) => row.removedAt === undefined && (row.project === project || (!scoped && !row.project)))
+      .filter(
+        (row) =>
+          row.removedAt === undefined && (row.project === project || (!scoped && !row.project)),
+      )
       .map(({ name }) => name),
     connections: scoped
       ? []

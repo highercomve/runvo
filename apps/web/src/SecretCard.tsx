@@ -5,10 +5,27 @@ import { agentName, showHiddenChars } from "@runvo/screens";
 import { useEffect, useId, useRef, useState } from "react";
 import { useWatch } from "./useScreen";
 
-type OwnerDraft = { value?: string; name?: string; conversation(): Promise<ConversationId | undefined>; close(): void };
-type Destination = Extract<Operations["chat.secret_answer"]["in"], { decision: "give" }>["destination"];
+type OwnerDraft = {
+  value?: string;
+  name?: string;
+  conversation(): Promise<ConversationId | undefined>;
+  close(): void;
+};
 
-export function SecretCard({ client, card, draft }: { client: Client; card?: Card; draft?: OwnerDraft }) {
+type Destination = Extract<
+  Operations["chat.secret_answer"]["in"],
+  { decision: "give" }
+>["destination"];
+
+export function SecretCard({
+  client,
+  card,
+  draft,
+}: {
+  client: Client;
+  card?: Card;
+  draft?: OwnerDraft;
+}) {
   const heading = useId();
   const draftValue = draft?.value?.replace(/\r?\n/g, "\\n");
   const [mode, setMode] = useState(card?.request.destination.mode ?? "once");
@@ -28,11 +45,22 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
     if (owner) title.current?.focus();
   }, [owner]);
   const note = useRef<HTMLInputElement>(null);
-  const projects = useWatch(() => (mode === "save" ? client.watch("project.list", {}) : undefined), [client, mode]);
-  const saved = useWatch(() => (mode === "save" ? client.watch("secret.list", {}) : undefined), [client, mode]);
+  const projects = useWatch(
+    () => (mode === "save" ? client.watch("project.list", {}) : undefined),
+    [client, mode],
+  );
+  const saved = useWatch(
+    () => (mode === "save" ? client.watch("secret.list", {}) : undefined),
+    [client, mode],
+  );
   const projectList = projects?.is === "ready" ? projects.value : [];
-  const replacement = saved?.is === "ready" ? saved.value.find((secret) => secret.project === project && secret.name === name) : undefined;
-  const insecure = location.protocol === "http:" && !/^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(location.hostname);
+  const replacement =
+    saved?.is === "ready"
+      ? saved.value.find((secret) => secret.project === project && secret.name === name)
+      : undefined;
+  const insecure =
+    location.protocol === "http:" &&
+    !/^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(location.hostname);
   const [expired, setExpired] = useState(false);
   const expiresIn = card?.expiresIn;
   useEffect(() => {
@@ -41,7 +69,9 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
     return () => clearTimeout(timer);
   }, [expiresIn]);
   const state = card?.state === "open" && expired ? "expired" : (card?.state ?? "open");
-  const inputs = card?.request.fields ?? [{ label: "Value", name: "value", secret: true, optional: false }];
+  const inputs = card?.request.fields ?? [
+    { label: "Value", name: "value", secret: true, optional: false },
+  ];
   const summary =
     (state === "open" && done) ||
     {
@@ -61,7 +91,8 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
     try {
       if (decision === "no" && draft) return draft.close();
       const picked = id<"project">().safeParse(project).data;
-      const destination: Destination | undefined = mode === "once" ? { mode } : picked && { mode, project: picked, name };
+      const destination: Destination | undefined =
+        mode === "once" ? { mode } : picked && { mode, project: picked, name };
       const values = fields.current.slice(0, inputs.length).map((field, i) => {
         const shown = field?.value ?? "";
         const pasted = multiline.current.get(i);
@@ -73,7 +104,13 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
         decision === "no" && card
           ? await client.call("chat.secret_answer", { id: card.id, decision })
           : destination && card
-            ? await client.call("chat.secret_answer", { id: card.id, decision: "give", values, destination, replaces })
+            ? await client.call("chat.secret_answer", {
+                id: card.id,
+                decision: "give",
+                values,
+                destination,
+                replaces,
+              })
             : destination &&
               draft &&
               (await draft.conversation().then(
@@ -89,13 +126,23 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
                   }),
               ));
       if (!answer || !answer.ok) {
-        setProblem(answer ? (answer.problems[0]?.text ?? "The request couldn't be completed.") : "Choose a project or try opening Chat again.");
+        setProblem(
+          answer
+            ? (answer.problems[0]?.text ?? "The request couldn't be completed.")
+            : "Choose a project or try opening Chat again.",
+        );
         return;
       }
       for (const field of fields.current) if (field) field.value = "";
       multiline.current.clear();
       setDone(
-        decision === "no" ? "You declined" : draft ? (destination?.mode === "save" ? `You gave ${name}, saved in Runvo` : `You gave ${name}, ready for the next message.`) : "Secret answer sent.",
+        decision === "no"
+          ? "You declined"
+          : draft
+            ? destination?.mode === "save"
+              ? `You gave ${name}, saved in Runvo`
+              : `You gave ${name}, ready for the next message.`
+            : "Secret answer sent.",
       );
     } finally {
       setBusy(false);
@@ -121,11 +168,19 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
       {card && (
         <div className="space-y-1 border-s-2 ps-3 wrap-anywhere">
           <p className="text-sm font-semibold">
-            {card.inbox ? "Program" : "Main agent"} · {showHiddenChars(card.inbox ? card.requester : agentName(card.requester))}
+            {card.inbox ? "Program" : "Main agent"} ·{" "}
+            {showHiddenChars(card.inbox ? card.requester : agentName(card.requester))}
           </p>
-          <p className="whitespace-pre-wrap [unicode-bidi:plaintext]">{showHiddenChars(card.request.purpose)}</p>
+          <p className="whitespace-pre-wrap [unicode-bidi:plaintext]">
+            {showHiddenChars(card.request.purpose)}
+          </p>
           {card.request.link && (
-            <a className="chat-link block wrap-anywhere" href={card.request.link} target="_blank" rel="noreferrer noopener">
+            <a
+              className="chat-link block wrap-anywhere"
+              href={card.request.link}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
               {showHiddenChars(card.request.link)}
             </a>
           )}
@@ -134,7 +189,11 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
       {!card?.inbox && (
         <label className="grid gap-1">
           Where it goes
-          <select className="input w-full" value={mode} onChange={(event) => setMode(event.target.value === "save" ? "save" : "once")}>
+          <select
+            className="input w-full"
+            value={mode}
+            onChange={(event) => setMode(event.target.value === "save" ? "save" : "once")}
+          >
             <option value="once">Use once here</option>
             <option value="save">Save in Runvo</option>
           </select>
@@ -159,7 +218,14 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
       {mode === "save" && (
         <label className="grid gap-1">
           Project
-          <select className="input w-full" form={`${heading}-form`} required disabled={!!card?.inbox} value={project} onChange={(event) => setProject(event.target.value)}>
+          <select
+            className="input w-full"
+            form={`${heading}-form`}
+            required
+            disabled={!!card?.inbox}
+            value={project}
+            onChange={(event) => setProject(event.target.value)}
+          >
             <option value="">Choose a project</option>
             {projectList.map(({ id, name }) => (
               <option key={id} value={id}>
@@ -170,10 +236,16 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
         </label>
       )}
       <p className="wrap-anywhere">
-        {mode === "once" ? "The agent can use it in this conversation until its turn ends." : `Saved in Runvo as ${showHiddenChars(name || "the selected name")}. The agent never sees it.`}
+        {mode === "once"
+          ? "The agent can use it in this conversation until its turn ends."
+          : `Saved in Runvo as ${showHiddenChars(name || "the selected name")}. The agent never sees it.`}
       </p>
       {replacement && <p role="status">This replaces the existing secret in this project.</p>}
-      {mode === "once" && <p className="text-sm">If the agent prints the value, the agent and its provider can see it.</p>}
+      {mode === "once" && (
+        <p className="text-sm">
+          If the agent prints the value, the agent and its provider can see it.
+        </p>
+      )}
       {draft && (
         <label className="grid gap-1">
           Note for the agent
@@ -243,10 +315,23 @@ export function SecretCard({ client, card, draft }: { client: Client; card?: Car
           ))}
         {problem && <p role="alert">{problem}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className="btn btn-primary min-h-11" disabled={busy || (insecure && !allowInsecure) || (mode === "save" && (!project || saved?.is !== "ready"))}>
+          <button
+            type="submit"
+            className="btn btn-primary min-h-11"
+            disabled={
+              busy ||
+              (insecure && !allowInsecure) ||
+              (mode === "save" && (!project || saved?.is !== "ready"))
+            }
+          >
             Give it
           </button>
-          <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void submit("no")}>
+          <button
+            type="button"
+            className="btn min-h-11"
+            disabled={busy}
+            onClick={() => void submit("no")}
+          >
             No
           </button>
         </div>

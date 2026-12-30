@@ -1,4 +1,18 @@
-import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type RequestId, type Result, type RunId, refuse, trustRules, type Value } from "@runvo/core";
+import {
+  type Caller,
+  type Compiled,
+  ok,
+  parseRepoUrl,
+  pipelineText,
+  policyRules,
+  queueRules,
+  type RequestId,
+  type Result,
+  type RunId,
+  refuse,
+  trustRules,
+  type Value,
+} from "@runvo/core";
 import type { Clock, Row, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { queueKeyOf, queueLine } from "../queue";
@@ -8,46 +22,90 @@ import { checkTools } from "../tools";
 import { scheduleOf } from "../triggers";
 import { providerOfStart } from "../triggers/provider";
 
-/** The start key of a request. Each key has its own, so that it never gets the start of another caller. */
-export const startKeyOf = (what: "page" | "again" | "idea", { key }: Caller, request: RequestId): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
+/**
+ * The start key of a request. Each key has its own, so that it never gets the start of another
+ * caller.
+ */
+export const startKeyOf = (
+  what: "page" | "again" | "idea",
+  { key }: Caller,
+  request: RequestId,
+): string => `${what}:${key ? `${key.id}:` : ""}${request}`;
 
-/** A start by the person who asks, with nobody else's code or text. A key is a program and no tap: a pause refuses it. */
-export const byOwner = ({ actor, key, chatStart, chatStops }: Caller): Pick<StartRequest, "by" | "origin" | "tapped" | "chatStops"> => ({
-  by: chatStart && "user" in actor ? { service: "main_agent", id: chatStart, setUpBy: actor.user } : actor,
+/**
+ * A start by the person who asks, with nobody else's code or text. A key is a program and no tap: a
+ * pause refuses it.
+ */
+export const byOwner = ({
+  actor,
+  key,
+  chatStart,
+  chatStops,
+}: Caller): Pick<StartRequest, "by" | "origin" | "tapped" | "chatStops"> => ({
+  by:
+    chatStart && "user" in actor
+      ? { service: "main_agent", id: chatStart, setUpBy: actor.user }
+      : actor,
   origin: { starter: "user" in actor ? "owner" : "authenticated", code: { none: true }, text: [] },
   tapped: !key && !chatStart,
   chatStops,
 });
 
-export function recordTriggerTrust(tx: Tx, clock: Clock, row: Pick<Row<"start_requests">, "by" | "httpTrigger" | "runTrigger">, allowed: boolean): void {
+export function recordTriggerTrust(
+  tx: Tx,
+  clock: Clock,
+  row: Pick<Row<"start_requests">, "by" | "httpTrigger" | "runTrigger">,
+  allowed: boolean,
+): void {
   const trigger = row.httpTrigger ?? row.runTrigger;
-  if (trigger) tx.table("audit").add({ id: clock.newId(), by: row.by, entry: "service", action: "trigger.trust", about: trigger, allowed, at: clock.now() });
+  if (trigger)
+    tx.table("audit").add({
+      id: clock.newId(),
+      by: row.by,
+      entry: "service",
+      action: "trigger.trust",
+      about: trigger,
+      allowed,
+      at: clock.now(),
+    });
 }
 
 /** What a pipeline may say, but the engine can't do yet. */
 function notYet(compiled: Compiled): Result<null> {
   for (const { step } of compiled.steps) {
     if (step.type === "approval") continue;
-    if (step.resources?.memory && !memoryMb(step.resources.memory)) return refuse("invalid", 'Write the memory like "512m" or "2g".', { step: step.id, field: "resources.memory" });
+    if (step.resources?.memory && !memoryMb(step.resources.memory))
+      return refuse("invalid", 'Write the memory like "512m" or "2g".', {
+        step: step.id,
+        field: "resources.memory",
+      });
   }
   return ok(null);
 }
 
-export function resolveWorkspace(compiled: Compiled, inputs: Record<string, Value>): Result<{ repo: string; ref: string } | undefined> {
+export function resolveWorkspace(
+  compiled: Compiled,
+  inputs: Record<string, Value>,
+): Result<{ repo: string; ref: string } | undefined> {
   const workspace = compiled.pipeline.workspace;
   if (!workspace) return ok(undefined);
   const values = { inputs, steps: {} };
   const repo = pipelineText.fill(workspace.repo, values);
-  if (!repo.ok) return refuse("invalid", `workspace.repo: ${repo.problems[0]?.text ?? "can't be filled in."}`);
+  if (!repo.ok)
+    return refuse("invalid", `workspace.repo: ${repo.problems[0]?.text ?? "can't be filled in."}`);
   const ref = pipelineText.fill(workspace.ref, values);
-  if (!ref.ok) return refuse("invalid", `workspace.ref: ${ref.problems[0]?.text ?? "can't be filled in."}`);
+  if (!ref.ok)
+    return refuse("invalid", `workspace.ref: ${ref.problems[0]?.text ?? "can't be filled in."}`);
   const checked = parseRepoUrl(repo.value);
   if (!checked.ok) return checked;
   if (!ref.value.trim()) return refuse("invalid", "workspace.ref is empty.");
   return ok({ repo: checked.value.url, ref: ref.value.trim() });
 }
 
-/** Checks a start and makes its run, in one transaction. Without a version it takes the newest. The same start key always gives the same run. */
+/**
+ * Checks a start and makes its run, in one transaction. Without a version it takes the newest. The
+ * same start key always gives the same run.
+ */
 export function startRun(
   tx: Tx,
   clock: Clock,
@@ -61,42 +119,89 @@ export function startRun(
   if (before?.run) return ok({ run: before.run });
   if (before?.state === "checking") return ok({ checking: before.id });
   if (before?.state === "held") return ok({ checking: before.id });
-  if (before?.state === "refused") return refuse("unavailable", before.problem ?? "This start was refused.");
-  if (before?.state === "skipped") return refuse("not_allowed", before.problem ?? "Skipped because another run with the same key is already running or waiting.");
+  if (before?.state === "refused")
+    return refuse("unavailable", before.problem ?? "This start was refused.");
+  if (before?.state === "skipped")
+    return refuse(
+      "not_allowed",
+      before.problem ??
+        "Skipped because another run with the same key is already running or waiting.",
+    );
 
   const pipeline = tx.table("pipelines").get(id);
-  const saved = pipeline?.removedAt === undefined ? tx.table("pipeline_versions").get(`${id}/${version ?? pipeline?.version}`) : undefined;
+  const saved =
+    pipeline?.removedAt === undefined
+      ? tx.table("pipeline_versions").get(`${id}/${version ?? pipeline?.version}`)
+      : undefined;
   if (!pipeline || !saved) return refuse("not_found", "There is no such pipeline.");
-  if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version) return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
-  if (!pipeline.on) return refuse("not_allowed", "The pipeline is switched off. Switch it on before starting it.");
+  if (mustBeVersion !== undefined && mustBeVersion !== pipeline.version)
+    return refuse("changed_meanwhile", "This pipeline was changed meanwhile. Load it again.");
+  if (!pipeline.on)
+    return refuse("not_allowed", "The pipeline is switched off. Switch it on before starting it.");
   if (system.standby()) return refuse("paused", STANDBY_REFUSAL);
-  if (!tapped && system.pausedAt(pipeline.project, clock.now())) return refuse("paused", "Runvo is paused.");
-  const pending = before?.state === "pending" && (before.httpTrigger || before.runTrigger) ? before : undefined;
+  if (!tapped && system.pausedAt(pipeline.project, clock.now()))
+    return refuse("paused", "Runvo is paused.");
+  const pending =
+    before?.state === "pending" && (before.httpTrigger || before.runTrigger) ? before : undefined;
   const http = pending?.httpTrigger ? pending : undefined;
-  if (!pending && (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length)) return refuse("unavailable", "Only you can start runs yet.");
+  if (!pending && (origin.starter !== "owner" || !("none" in origin.code) || origin.text.length))
+    return refuse("unavailable", "Only you can start runs yet.");
   const trust = trustRules.of(origin);
-  const outside = pending?.outsideApproved === true && !!pending.outside && !!pending.githubEvent && tapped;
+  const outside =
+    pending?.outsideApproved === true && !!pending.outside && !!pending.githubEvent && tapped;
   const runTrust = outside ? "untrusted" : "trusted";
   const workspaceConfig = saved.compiled.pipeline.workspace;
   const keep = (row: Row<"start_requests">) => {
     if (start.idea) row.idea = start.idea;
     if (start.endedStates?.length) row.endedStates = start.endedStates;
-    if (pending) tx.table("start_requests").replace(pending, { ...pending, untapped: undefined, ...row, at: pending.at });
+    if (pending)
+      tx.table("start_requests").replace(pending, {
+        ...pending,
+        untapped: undefined,
+        ...row,
+        at: pending.at,
+      });
     else tx.table("start_requests").add(row);
   };
   if (pending && trust.trust !== "trusted" && !outside) {
     recordTriggerTrust(tx, clock, pending, false);
-    keep({ id: startKey, startKey, pipeline: id, version: saved.version, inputs: start.inputs, by, origin, state: "held", reason: trust.because, at: clock.now() });
+    keep({
+      id: startKey,
+      startKey,
+      pipeline: id,
+      version: saved.version,
+      inputs: start.inputs,
+      by,
+      origin,
+      state: "held",
+      reason: trust.because,
+      at: clock.now(),
+    });
     return ok({ checking: startKey });
   }
-  if (http && !http.githubEvent && workspaceConfig && [workspaceConfig.repo, workspaceConfig.ref].some((value) => value.includes(`\${{`)))
+  if (
+    http &&
+    !http.githubEvent &&
+    workspaceConfig &&
+    [workspaceConfig.repo, workspaceConfig.ref].some((value) => value.includes(`\${{`))
+  )
     return refuse("invalid", "Web calls need a fixed workspace repository and ref.");
-  if (trust.trust === "trusted") for (const able of [agents.check(saved.compiled), notYet(saved.compiled), checkTools(tx, saved.compiled, pipeline.project)]) if (!able.ok) return able;
+  if (trust.trust === "trusted")
+    for (const able of [
+      agents.check(saved.compiled),
+      notYet(saved.compiled),
+      checkTools(tx, saved.compiled, pipeline.project),
+    ])
+      if (!able.ok) return able;
   if (trust.trust === "trusted")
     for (const { step } of saved.compiled.steps) {
       if (step.type === "approval" || !step.secrets?.length) continue;
       const found = connections.forStep(tx, pipeline.project, step.secrets, "trusted");
-      if (!found.ok) return refuse("unavailable", `${step.id}: ${found.problems[0]?.text ?? "A secret is unavailable."}`);
+      if (!found.ok)
+        return refuse(
+          "unavailable",
+          `${step.id}: ${found.problems[0]?.text ?? "A secret is unavailable."}`,
+        );
     }
   const inputs = pipelineText.inputs(saved.compiled.pipeline, start.inputs);
   if (!inputs.ok) return inputs;
@@ -108,18 +213,28 @@ export function startRun(
     if (!repo.ok || repo.value.url !== workspace.value.repo)
       return refuse(
         "not_allowed",
-        providerOfStart(startKey) === "gitlab" ? "The workspace repository must match the GitLab trigger project." : "The workspace repository must match the GitHub trigger repository.",
+        providerOfStart(startKey) === "gitlab"
+          ? "The workspace repository must match the GitLab trigger project."
+          : "The workspace repository must match the GitHub trigger repository.",
       );
     if (pending?.pullRef && outside) workspace.value.ref = pending.pullRef;
     else if (eventCheckout.commit) workspace.value.ref = eventCheckout.commit;
   }
   const connectionName = saved.compiled.pipeline.workspace?.connection;
-  const connection = workspace.value && connectionName && connectionName !== "public" ? connections.forCheckout(tx, connectionName, new URL(workspace.value.repo).origin) : undefined;
+  const connection =
+    workspace.value && connectionName && connectionName !== "public"
+      ? connections.forCheckout(tx, connectionName, new URL(workspace.value.repo).origin)
+      : undefined;
   if (connection && !connection.ok) return connection;
   const broken = Object.entries(saved.images).find(([, image]) => !image.digest && image.problem);
-  if (broken) return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
+  if (broken)
+    return refuse("unavailable", `The image ${broken[0]} can't be fetched: ${broken[1].problem}`);
   // One that is still being fetched is fine: its step waits for the digest.
-  const allowed = policyRules.check(saved.compiled, { project: pipeline.project, trust: runTrust, images: Object.keys(saved.images) });
+  const allowed = policyRules.check(saved.compiled, {
+    project: pipeline.project,
+    trust: runTrust,
+    images: Object.keys(saved.images),
+  });
   if (!allowed.ok) return allowed;
 
   const scheduleId = scheduleOf(by);
@@ -139,7 +254,13 @@ export function startRun(
       ref: workspace.value.ref,
       chatStops: start.chatStops,
       githubRepositoryId: eventCheckout?.repositoryId,
-      ...(connectionName && connectionName !== "public" && connection?.ok && { connection: connectionName, connectionId: connection.value.id, connectionVersion: connection.value.version }),
+      ...(connectionName &&
+        connectionName !== "public" &&
+        connection?.ok && {
+          connection: connectionName,
+          connectionId: connection.value.id,
+          connectionVersion: connection.value.version,
+        }),
       ...(!tapped && { untapped: true }),
       at: clock.now(),
     });
@@ -159,8 +280,20 @@ export function startRun(
       startKey as RunId,
     );
     if (decision.skip) {
-      const problem = "Skipped because another run with the same key is already running or waiting.";
-      keep({ id: startKey, pipeline: id, version: saved.version, inputs: inputs.value, by, startKey, origin, state: "skipped", problem, at: clock.now() });
+      const problem =
+        "Skipped because another run with the same key is already running or waiting.";
+      keep({
+        id: startKey,
+        pipeline: id,
+        version: saved.version,
+        inputs: inputs.value,
+        by,
+        startKey,
+        origin,
+        state: "skipped",
+        problem,
+        at: clock.now(),
+      });
       return refuse("not_allowed", problem);
     }
   }

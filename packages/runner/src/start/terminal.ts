@@ -6,7 +6,12 @@ const SCREEN = 256 * 1024;
 export type SignInTerminal = { open(): Promise<Terminal>; close(): void };
 
 /** Docker hijacks this connection. Keep reading even if the browser disconnects. */
-export async function attachTerminal(path: string, docker: Docker, id: string, inputPrompt?: string): Promise<SignInTerminal> {
+export async function attachTerminal(
+  path: string,
+  docker: Docker,
+  id: string,
+  inputPrompt?: string,
+): Promise<SignInTerminal> {
   const socket = connect(path);
   const ready = Promise.withResolvers<void>();
   let headers: Buffer | undefined = Buffer.alloc(0);
@@ -44,13 +49,21 @@ export async function attachTerminal(path: string, docker: Docker, id: string, i
       clearTimeout(timeout);
       ready.resolve();
     }
-    screen = piece.length >= SCREEN ? Buffer.from(piece.subarray(-SCREEN)) : Buffer.concat([screen.subarray(Math.max(0, screen.length + piece.length - SCREEN)), piece]);
+    screen =
+      piece.length >= SCREEN
+        ? Buffer.from(piece.subarray(-SCREEN))
+        : Buffer.concat([
+            screen.subarray(Math.max(0, screen.length + piece.length - SCREEN)),
+            piece,
+          ]);
     position += piece.length;
     if (inputPrompt && !accepting && screen.includes(inputPrompt)) accepting = true;
     wake();
   });
   socket.once("connect", () => {
-    socket.write(`POST /v1.48/containers/${id}/attach?stream=1&stdin=1&stdout=1&stderr=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n`);
+    socket.write(
+      `POST /v1.48/containers/${id}/attach?stream=1&stdin=1&stdout=1&stderr=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n`,
+    );
   });
   await ready.promise;
   return {
@@ -61,11 +74,18 @@ export async function attachTerminal(path: string, docker: Docker, id: string, i
       let from = position - screen.length;
       return {
         write(keys) {
-          if (!closed && !ended && accepting && socket.writableLength + keys.length <= SCREEN) socket.write(keys);
+          if (!closed && !ended && accepting && socket.writableLength + keys.length <= SCREEN)
+            socket.write(keys);
         },
         resize(columns, rows) {
-          if (!closed && !ended && [columns, rows].every((n) => Number.isInteger(n) && n > 0 && n <= 1000)) {
-            void docker.ask("POST", `/containers/${id}/resize?h=${rows}&w=${columns}`).catch(() => {});
+          if (
+            !closed &&
+            !ended &&
+            [columns, rows].every((n) => Number.isInteger(n) && n > 0 && n <= 1000)
+          ) {
+            void docker
+              .ask("POST", `/containers/${id}/resize?h=${rows}&w=${columns}`)
+              .catch(() => {});
           }
         },
         output: {

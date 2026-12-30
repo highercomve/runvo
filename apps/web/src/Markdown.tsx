@@ -1,9 +1,26 @@
-import { type InlinePart, type MarkdownBlock, type MarkdownPiece, type MarkdownTable, type MarkdownText, readMarkdown, tableAsMarkdown, tableAsRows } from "@runvo/screens";
+import {
+  type InlinePart,
+  type MarkdownBlock,
+  type MarkdownPiece,
+  type MarkdownTable,
+  type MarkdownText,
+  readMarkdown,
+  tableAsMarkdown,
+  tableAsRows,
+} from "@runvo/screens";
 import { memo, type ReactNode, useMemo, useRef, useState } from "react";
 import { CodeBlock, CopyButton, DiffBlock, ShowAll } from "./CodeBlock";
 
 /** Text of an agent or a stranger. `writing`: more of it will come. */
-export function SafeMarkdown({ text, webLinksOnly = false, writing = false }: { text: string; webLinksOnly?: boolean; writing?: boolean }) {
+export function SafeMarkdown({
+  text,
+  webLinksOnly = false,
+  writing = false,
+}: {
+  text: string;
+  webLinksOnly?: boolean;
+  writing?: boolean;
+}) {
   const before = useRef<MarkdownText>(undefined);
   const read = useMemo(() => {
     before.current = readMarkdown(text, { webLinksOnly, writing }, before.current);
@@ -34,8 +51,11 @@ export function SafeMarkdown({ text, webLinksOnly = false, writing = false }: { 
     </div>
   );
 }
+
 /** Only a piece that changed is drawn again. */
-const Piece = memo(({ piece }: { piece: MarkdownPiece }) => (piece.block.kind === "note" ? null : <Block block={piece.block} />));
+const Piece = memo(({ piece }: { piece: MarkdownPiece }) =>
+  piece.block.kind === "note" ? null : <Block block={piece.block} />,
+);
 
 function Blocks({ blocks }: { blocks: MarkdownBlock[] }) {
   // biome-ignore lint/suspicious/noArrayIndexKey: a block has only its place.
@@ -60,7 +80,11 @@ function Block({ block }: { block: MarkdownBlock }): ReactNode {
         </p>
       );
     case "code":
-      return block.lang === "diff" || block.lang === "patch" ? <DiffBlock text={block.text} /> : <CodeBlock text={block.text} language={block.lang} />;
+      return block.lang === "diff" || block.lang === "patch" ? (
+        <DiffBlock text={block.text} />
+      ) : (
+        <CodeBlock text={block.text} language={block.lang} />
+      );
     case "quote":
       return (
         <blockquote>
@@ -88,13 +112,20 @@ function Block({ block }: { block: MarkdownBlock }): ReactNode {
 
 /** A mark, not something to press. */
 export function Tick({ done, now }: { done: boolean; now?: boolean }) {
-  return <span className={done ? "tick is-done" : now ? "tick is-now" : "tick"} role="img" aria-label={done ? "Done:" : now ? "In progress:" : "Open:"} />;
+  return (
+    <span
+      className={done ? "tick is-done" : now ? "tick is-now" : "tick"}
+      role="img"
+      aria-label={done ? "Done:" : now ? "In progress:" : "Open:"}
+    />
+  );
 }
 
 function Inline({ parts }: { parts: InlinePart[] }) {
   // biome-ignore lint/suspicious/noArrayIndexKey: a part has only its place.
   return parts.map((part, place) => <InlineOf key={place} part={part} />);
 }
+
 function InlineOf({ part }: { part: InlinePart }): ReactNode {
   switch (part.kind) {
     case "text":
@@ -138,13 +169,16 @@ function InlineOf({ part }: { part: InlinePart }): ReactNode {
           <a href={part.href} target="_blank" rel="noopener noreferrer" className="md-link">
             {part.parts ? <Inline parts={part.parts} /> : part.label}
           </a>
-          {part.label === part.href || `http://${part.label}` === part.href ? null : <span className="md-address"> ({part.href})</span>}
+          {part.label === part.href || `http://${part.label}` === part.href ? null : (
+            <span className="md-address"> ({part.href})</span>
+          )}
         </>
       );
   }
 }
 
 const FIRST_ROWS = 100;
+
 function MarkdownTableView({ table }: { table: MarkdownTable }) {
   const [open, setOpen] = useState(false);
   const { head, rows, align } = table;
@@ -184,7 +218,9 @@ function MarkdownTableView({ table }: { table: MarkdownTable }) {
         </table>
       </section>
       <div className="md-table-buttons">
-        {rows.length > FIRST_ROWS ? <ShowAll all={rows.length} open={open} toggle={() => setOpen(!open)} what="rows" /> : null}
+        {rows.length > FIRST_ROWS ? (
+          <ShowAll all={rows.length} open={open} toggle={() => setOpen(!open)} what="rows" />
+        ) : null}
         <CopyButton text={() => tableAsMarkdown(table)} label="Copy as Markdown" />
         <CopyButton text={() => tableAsRows(table)} label="Copy for a spreadsheet" />
       </div>

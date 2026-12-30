@@ -1,4 +1,15 @@
-import { type About, aboutText, commitLink, DIFFERS, differingParts, PARTS, type Part, toldText, unknownDate, unknownUpdate } from "@runvo/api";
+import {
+  type About,
+  aboutText,
+  commitLink,
+  DIFFERS,
+  differingParts,
+  PARTS,
+  type Part,
+  toldText,
+  unknownDate,
+  unknownUpdate,
+} from "@runvo/api";
 import type { Client } from "@runvo/client";
 import { shortCommit, type Told, versionText } from "@runvo/core";
 import { type Device, showHiddenChars } from "@runvo/screens";
@@ -7,15 +18,33 @@ import { PageShell, ProblemsList } from "./components";
 import { useWatch } from "./useScreen";
 
 const NAMES = { server: "Server", runner: "Runner", proxy: "Proxy" };
-const date = (time: string | number) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
 
-export function AboutPage({ client, device, onHome }: { client: Client; device: Device; onHome: () => void }) {
+const date = (time: string | number) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
+    new Date(time),
+  );
+
+export function AboutPage({
+  client,
+  device,
+  onHome,
+}: {
+  client: Client;
+  device: Device;
+  onHome: () => void;
+}) {
   const view = useWatch(() => client.watch("system.about", { wait: false }), [client]);
   return (
     <PageShell onHome={onHome} breadcrumbs={<span>/ About</span>}>
       <div className="max-w-3xl space-y-4">
         <h1 className="text-2xl font-bold">About</h1>
-        {view.is === "loading" ? <p role="status">Asking for the versions…</p> : view.is === "failed" ? <ProblemsList problems={view.problems} /> : <Versions about={view.value} device={device} />}
+        {view.is === "loading" ? (
+          <p role="status">Asking for the versions…</p>
+        ) : view.is === "failed" ? (
+          <ProblemsList problems={view.problems} />
+        ) : (
+          <Versions about={view.value} device={device} />
+        )}
       </div>
     </PageShell>
   );
@@ -56,7 +85,16 @@ function Versions({ about, device }: { about: About; device: Device }) {
       <p className="text-sm" style={{ color: "var(--muted)" }}>
         For a bug report. Only versions are copied, no names, addresses or accounts.
       </p>
-      {byHand && <textarea className="textarea w-full font-mono text-sm" aria-label="Versions as text" readOnly rows={10} value={text} onFocus={(event) => event.target.select()} />}
+      {byHand && (
+        <textarea
+          className="textarea w-full font-mono text-sm"
+          aria-label="Versions as text"
+          readOnly
+          rows={10}
+          value={text}
+          onFocus={(event) => event.target.select()}
+        />
+      )}
       <Group title="Runvo">
         <BuildRows part={{ ...about.parts.server, updatedAt: about.updatedAt }} />
         {same && <Row name="Parts">Server, runner and proxy all run this version.</Row>}
@@ -123,7 +161,13 @@ function BuildRows({ part }: { part: Part }) {
       <Row name="Version">{versionText(part)}</Row>
       <Row name="Commit">
         {part.commit ? (
-          <a className="underline inline-block py-1" href={commitLink(part.commit)} target="_blank" rel="noopener noreferrer" aria-label={`Commit ${shortCommit(part.commit)} on GitHub`}>
+          <a
+            className="underline inline-block py-1"
+            href={commitLink(part.commit)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Commit ${shortCommit(part.commit)} on GitHub`}
+          >
             {shortCommit(part.commit)}
           </a>
         ) : (
@@ -132,7 +176,9 @@ function BuildRows({ part }: { part: Part }) {
         {part.modified && " (modified)"}
       </Row>
       <Row name="Commit date">{part.date ? date(part.date) : unknownDate}</Row>
-      <Row name="Last updated">{part.updatedAt === undefined ? unknownUpdate : date(part.updatedAt)}</Row>
+      <Row name="Last updated">
+        {part.updatedAt === undefined ? unknownUpdate : date(part.updatedAt)}
+      </Row>
     </>
   );
 }

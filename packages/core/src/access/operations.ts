@@ -1,21 +1,48 @@
 import type { Action } from "../types";
 
 type Kind = "read" | "change" | "delete";
-type Operation = { description: string; kind: Kind; owner?: { reason: string; path: string }; handoff?: string; ownerForSomeInputs?: boolean };
+
+type Operation = {
+  description: string;
+  kind: Kind;
+  owner?: { reason: string; path: string };
+  handoff?: string;
+  ownerForSomeInputs?: boolean;
+};
+
 const read = (description: string): Operation => ({ description, kind: "read" });
-const change = (description: string, ownerForSomeInputs = false): Operation => ({ description, kind: "change", ownerForSomeInputs });
+
+const change = (description: string, ownerForSomeInputs = false): Operation => ({
+  description,
+  kind: "change",
+  ownerForSomeInputs,
+});
+
 const remove = (description: string): Operation => ({ description, kind: "delete" });
-const owner = (kind: Kind, reason: string, path: string): Operation => ({ description: reason, kind, owner: { reason, path } });
-const handoff = (description: string, path: string): Operation => ({ description, kind: "change", handoff: path });
+
+const owner = (kind: Kind, reason: string, path: string): Operation => ({
+  description: reason,
+  kind,
+  owner: { reason, path },
+});
+
+const handoff = (description: string, path: string): Operation => ({
+  description,
+  kind: "change",
+  handoff: path,
+});
 
 export const runOwnerDecisions = {
   continue_anyway: "The owner approves continuing after a failure.",
-  next_model: "The owner answers whether to keep working with a different model after the quota stops a step.",
+  next_model:
+    "The owner answers whether to keep working with a different model after the quota stops a step.",
   accept_explanation: "The owner approves using a failure explanation as evidence for learning.",
 } as const;
 
 export function runOwnerDecision(button: string): string | undefined {
-  return Object.hasOwn(runOwnerDecisions, button) ? runOwnerDecisions[button as keyof typeof runOwnerDecisions] : undefined;
+  return Object.hasOwn(runOwnerDecisions, button)
+    ? runOwnerDecisions[button as keyof typeof runOwnerDecisions]
+    : undefined;
 }
 
 /** Every action has an agent-facing decision. This is also the full-key allowlist. */
@@ -34,12 +61,20 @@ export const operationCatalog = {
   "pipeline.list": read("List pipelines in a project or across visible projects."),
   "pipeline.get": read("Read a pipeline and its YAML, including an earlier version."),
   "pipeline.check": read("Validate pipeline YAML."),
-  "pipeline.catalog": read("List the agents, tools, secrets and connections available to a pipeline."),
+  "pipeline.catalog": read(
+    "List the agents, tools, secrets and connections available to a pipeline.",
+  ),
   "pipeline.propose": change("Send YAML to the owner's Inbox for review."),
   "pipeline.proposal": read("Read a YAML proposal and its status."),
   "pipeline.proposals": read("List pipeline proposals awaiting review."),
-  "pipeline.decide_proposal": owner("change", "The owner reviews pipeline proposals. Save your own pipeline directly with pipeline.save.", "/inbox"),
-  "pipeline.save": change("Save pipeline YAML, and optionally switch the pipeline on or off with the on field."),
+  "pipeline.decide_proposal": owner(
+    "change",
+    "The owner reviews pipeline proposals. Save your own pipeline directly with pipeline.save.",
+    "/inbox",
+  ),
+  "pipeline.save": change(
+    "Save pipeline YAML, and optionally switch the pipeline on or off with the on field.",
+  ),
   "pipeline.delete": remove("Delete a pipeline by ID and version."),
   "pipeline.examples": read("List example pipelines and their YAML."),
   "pipeline.save_inputs": change("Save or remove a named set of pipeline inputs."),
@@ -87,18 +122,33 @@ export const operationCatalog = {
   "skill.switch": change("Turn a skill on or off."),
   "skill.delete": remove("Delete a skill and its unused files."),
   "trigger.text_review": owner("change", "Only the owner reviews text from strangers.", "/inbox"),
-  "trigger.decide_text": owner("change", "Only the owner can approve text from strangers.", "/inbox"),
+  "trigger.decide_text": owner(
+    "change",
+    "Only the owner can approve text from strangers.",
+    "/inbox",
+  ),
   "trigger.list": read("List triggers and schedules."),
-  "trigger.save": change("Create or edit a schedule or run trigger, or edit a web call or repository trigger. The owner creates or replaces trigger credentials.", true),
+  "trigger.save": change(
+    "Create or edit a schedule or run trigger, or edit a web call or repository trigger. The owner creates or replaces trigger credentials.",
+    true,
+  ),
   "trigger.check": change("Check the trigger's provider and recover missed events when possible."),
   "trigger.ack_gap": change("Acknowledge the displayed gap in trigger history."),
   "trigger.delete": remove("Delete a trigger or schedule."),
   "trigger.switch": change("Turn a trigger or schedule on or off."),
   "connection.list": read("List connections with their names, hosts and status."),
-  "connection.save": owner("change", "The owner enters the connection token.", "/connections-and-secrets"),
+  "connection.save": owner(
+    "change",
+    "The owner enters the connection token.",
+    "/connections-and-secrets",
+  ),
   "connection.test": change("Check a connection using its stored sign-in."),
   "connection.switch": change("Turn a connection on or off."),
-  "connection.delete": owner("delete", "Deleting a connection also deletes its stored token.", "/connections-and-secrets"),
+  "connection.delete": owner(
+    "delete",
+    "Deleting a connection also deletes its stored token.",
+    "/connections-and-secrets",
+  ),
   "secret.save": owner("change", "The owner enters the secret value.", "/connections-and-secrets"),
   "secret.list": read("List secret names and where they are used."),
   "secret.switch": change("Turn a stored secret on or off."),
@@ -107,11 +157,18 @@ export const operationCatalog = {
   "tool.names": read("List installed tool names."),
   "tool.definitions": read("List tool definitions and versions."),
   "tool.prepare": change("Check a tool definition and prepare its installation."),
-  "tool.install": owner("change", "Only the owner can approve a checked tool image.", "/agents/tools"),
+  "tool.install": owner(
+    "change",
+    "Only the owner can approve a checked tool image.",
+    "/agents/tools",
+  ),
   "tool.enable": change("Enable or disable an installed tool definition."),
   "tool.remove": remove("Remove an installed tool definition."),
   "tool.save": change("Create or edit a tool login's name, host and project assignments."),
-  "tool.sign_in": handoff("Start tool sign-in for the owner to finish in the terminal.", "/agents/tools/sign-in/"),
+  "tool.sign_in": handoff(
+    "Start tool sign-in for the owner to finish in the terminal.",
+    "/agents/tools/sign-in/",
+  ),
   "tool.accept": owner("change", "The owner accepts the tool sign-in.", "/agents/tools"),
   "tool.test": change("Test a tool login using its stored sign-in."),
   "tool.switch_off": change("Switch off a tool login."),
@@ -123,7 +180,11 @@ export const operationCatalog = {
   "knowledge.learning_log": read("Read the log for a project's learning run."),
   "knowledge.get": read("Read a knowledge entry, its versions and sources."),
   "knowledge.save": change("Create or edit a knowledge suggestion for owner review."),
-  "knowledge.decide": owner("change", "Only the owner approves or declines knowledge.", "/agents/knowledge"),
+  "knowledge.decide": owner(
+    "change",
+    "Only the owner approves or declines knowledge.",
+    "/agents/knowledge",
+  ),
   "knowledge.export": read("Download a ZIP of knowledge entries for a scope."),
   "knowledge.link": change("Link two knowledge entries."),
   "knowledge.ideas": read("List ideas and their trials in a project or globally."),
@@ -152,23 +213,53 @@ export const operationCatalog = {
   "chat.open": change("Open or create a conversation with the main agent."),
   "chat.send": change("Send a message to the main agent."),
   "chat.stop_turn": change("Stop the current turn of a conversation."),
-  "chat.without_asking": owner("change", "Only the owner lets the main agent change things without asking.", "/chat"),
+  "chat.without_asking": owner(
+    "change",
+    "Only the owner lets the main agent change things without asking.",
+    "/chat",
+  ),
   "chat.answer_owner": owner("change", "The owner answers questions from the main agent.", "/chat"),
-  "chat.decide_proposal": owner("change", "The owner decides proposals from the main agent.", "/inbox"),
+  "chat.decide_proposal": owner(
+    "change",
+    "The owner decides proposals from the main agent.",
+    "/inbox",
+  ),
   "notification.webhook_list": read("List webhook notifications configured for a project."),
-  "notification.webhook_save": change("Save a webhook notification's name and filters. The owner manages its address, signing key and network access.", true),
+  "notification.webhook_save": change(
+    "Save a webhook notification's name and filters. The owner manages its address, signing key and network access.",
+    true,
+  ),
   "notification.webhook_switch": change("Turn a project webhook notification on or off."),
-  "notification.webhook_delete": owner("delete", "Only the owner can delete a webhook's saved credentials.", "/projects"),
+  "notification.webhook_delete": owner(
+    "delete",
+    "Only the owner can delete a webhook's saved credentials.",
+    "/projects",
+  ),
   "notification.webhook_test": change("Send a test notification to a configured webhook."),
   "notification.telegram_status": read("Read Telegram settings and connection status."),
-  "notification.telegram_save": change("Change Telegram project and notification preferences. The owner enters the bot token.", true),
+  "notification.telegram_save": change(
+    "Change Telegram project and notification preferences. The owner enters the bot token.",
+    true,
+  ),
   "notification.telegram_switch": change("Turn Telegram notifications on or off."),
-  "notification.telegram_remove": owner("delete", "Removing Telegram deletes its stored token.", "/notifications"),
+  "notification.telegram_remove": owner(
+    "delete",
+    "Removing Telegram deletes its stored token.",
+    "/notifications",
+  ),
   "notification.telegram_unlink": remove("Unlink the Telegram chat."),
   "notification.telegram_test": change("Send a test Telegram notification."),
   "notification.status": read("Read browser notification status for a device."),
-  "notification.prepare": owner("change", "Prepare browser notifications on the receiving device.", "/notifications"),
-  "notification.enable": owner("change", "Subscribe with the device receiving browser notifications.", "/notifications"),
+  "notification.prepare": owner(
+    "change",
+    "Prepare browser notifications on the receiving device.",
+    "/notifications",
+  ),
+  "notification.enable": owner(
+    "change",
+    "Subscribe with the device receiving browser notifications.",
+    "/notifications",
+  ),
   "notification.disable": change("Turn off browser notifications on a device."),
   "notification.test": change("Send a test browser notification to a device."),
   "person.set_up": owner("change", "The owner enters the setup code and password.", "/"),
@@ -192,8 +283,20 @@ export const operationCatalog = {
   "system.backup_now": change("Take a backup now using the saved settings."),
   "system.backup": change("Make a backup and return its file details."),
   "system.standby": read("Read the restore and standby status."),
-  "system.go_live": owner("change", "The owner confirms that the original server is off.", "/go-live"),
-  "system.recovery_make": owner("change", "The owner creates and keeps the recovery key.", "/recovery-key"),
-  "system.recovery_confirm": owner("change", "The owner confirms the recovery key.", "/recovery-key"),
+  "system.go_live": owner(
+    "change",
+    "The owner confirms that the original server is off.",
+    "/go-live",
+  ),
+  "system.recovery_make": owner(
+    "change",
+    "The owner creates and keeps the recovery key.",
+    "/recovery-key",
+  ),
+  "system.recovery_confirm": owner(
+    "change",
+    "The owner confirms the recovery key.",
+    "/recovery-key",
+  ),
   "system.audit": read("Read the audit trail."),
 } satisfies Record<Action, Operation>;

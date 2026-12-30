@@ -28,8 +28,23 @@ function Facts({ rows }: { rows: [string, string][] }) {
   );
 }
 
-export function GivenPanel({ client, device, run, step, attempt }: { client: Client; device: Device; run: RunId; step: StepName; attempt: AttemptId | undefined }) {
-  const view = useWatch(() => client.watch("run.given", attempt ? { id: run, attempt } : { id: run, step }), [client, run, step, attempt]);
+export function GivenPanel({
+  client,
+  device,
+  run,
+  step,
+  attempt,
+}: {
+  client: Client;
+  device: Device;
+  run: RunId;
+  step: StepName;
+  attempt: AttemptId | undefined;
+}) {
+  const view = useWatch(
+    () => client.watch("run.given", attempt ? { id: run, attempt } : { id: run, step }),
+    [client, run, step, attempt],
+  );
   if (view.is === "loading")
     return (
       <p role="status" className="text-sm">
@@ -66,13 +81,16 @@ export function GivenPanel({ client, device, run, step, attempt }: { client: Cli
     ["Time limit", given.timeout],
     ["Tool call limit", String(given.callLimit)],
   ];
-  if (given.saved) rows.splice(1, 0, ["Saved agent", `${given.saved.name} · version ${given.saved.version}`]);
+  if (given.saved)
+    rows.splice(1, 0, ["Saved agent", `${given.saved.name} · version ${given.saved.version}`]);
   return (
     <div className="card min-w-0 space-y-3 p-4 text-sm">
       <Facts rows={rows} />
       {given.pickReasons?.length ? (
         <section className="space-y-1 [overflow-wrap:anywhere]" aria-label="Model selection">
-          <h3 className="font-semibold">{given.model ? "How the model was picked" : "No model picked yet"}</h3>
+          <h3 className="font-semibold">
+            {given.model ? "How the model was picked" : "No model picked yet"}
+          </h3>
           <ul className="list-disc pl-5 space-y-1">
             {given.pickReasons.map((reason) => (
               <li key={reason}>{showHiddenChars(reason)}</li>
@@ -87,7 +105,10 @@ export function GivenPanel({ client, device, run, step, attempt }: { client: Cli
           {text.state === "template" && <p>Not filled in yet</p>}
           {text.state === "skipped" && <p>This step was skipped.</p>}
           <RunText name="Prompt" text={text.prompt} device={device} />
-          {text.state === "recorded" && text.messages.map(({ id, kind, text }) => <RunText key={id} name={labels[kind]} text={text} device={device} />)}
+          {text.state === "recorded" &&
+            text.messages.map(({ id, kind, text }) => (
+              <RunText key={id} name={labels[kind]} text={text} device={device} />
+            ))}
         </>
       )}
     </div>

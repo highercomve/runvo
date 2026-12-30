@@ -1,4 +1,14 @@
-import { closeSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, type Stats, statfsSync, unlinkSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  type Stats,
+  statfsSync,
+  unlinkSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import type { BackupFile, BackupSettings } from "@runvo/api";
 import { cleanupBackupTemps, createBackup, verifyBackup } from "@runvo/db";
@@ -6,7 +16,10 @@ import type { BackupFolder } from "@runvo/services";
 
 const DAY = 86_400_000;
 const UPDATE = /^runvo-backup-(?:update-)?\d{8}T\d{6}Z?-\d+\.rvb$/;
-const MANUAL = /^runvo-backup-(?:manual-)?(?:\d{8}T\d{6}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)(?:-[a-f0-9]{8})?\.rvb$/;
+
+const MANUAL =
+  /^runvo-backup-(?:manual-)?(?:\d{8}T\d{6}Z|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)(?:-[a-f0-9]{8})?\.rvb$/;
+
 type LocalFile = BackupFile & { good: boolean; fingerprint?: string; slot?: number; stamp: string };
 
 export type BackupLocation = {
@@ -19,7 +32,14 @@ export type BackupLocation = {
 
 export type BackupOperation =
   | { kind: "inspect"; settings: BackupSettings; pruneAt?: number; checkWrite?: boolean }
-  | { kind: "make"; at: number; automatic: boolean; slot?: number; settings: BackupSettings; hooksEnabled: boolean }
+  | {
+      kind: "make";
+      at: number;
+      automatic: boolean;
+      slot?: number;
+      settings: BackupSettings;
+      hooksEnabled: boolean;
+    }
   | { kind: "host"; to: string; at: number; hooksEnabled: boolean };
 
 export type BackupAnswer = {
@@ -31,7 +51,12 @@ export type BackupAnswer = {
 export const diskLimit = (limit: number, free: number) => Math.min(limit, Math.floor(free / 10));
 
 function localWeek(at: number, timeZone: string): number {
-  const date = new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  const date = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(at);
   const utc = Date.parse(date);
   return utc - ((new Date(utc).getUTCDay() + 6) % 7) * DAY;
 }
@@ -75,7 +100,8 @@ export function localBackups(
   const cache = new Map<string, { stamp: string; file: LocalFile }>();
   const folder = location.folder;
   let previousSeal: Buffer | undefined;
-  const stampOf = (stat: Stats) => [stat.dev, stat.ino, stat.ctimeMs, stat.mtimeMs, stat.size].join(":");
+  const stampOf = (stat: Stats) =>
+    [stat.dev, stat.ino, stat.ctimeMs, stat.mtimeMs, stat.size].join(":");
   const ownName = /^runvo-backup-auto-\d{8}T\d{6}Z-[a-f0-9]{8}\.rvb$/;
   function inventory() {
     let sealKey: Buffer | undefined;
@@ -85,7 +111,11 @@ export function localBackups(
     } catch {
       // Backups can still be listed before the recovery key is confirmed.
     }
-    if (Boolean(sealKey) !== Boolean(previousSeal) || (sealKey && previousSeal && !sealKey.equals(previousSeal))) cache.clear();
+    if (
+      Boolean(sealKey) !== Boolean(previousSeal) ||
+      (sealKey && previousSeal && !sealKey.equals(previousSeal))
+    )
+      cache.clear();
     previousSeal = sealKey;
     const files: LocalFile[] = [];
     let totalBytes = 0;
@@ -94,7 +124,13 @@ export function localBackups(
       try {
         names = readdirSync(dir);
       } catch (error) {
-        if (dir !== folder && error instanceof Error && "code" in error && ["EACCES", "EPERM", "ENOENT"].includes(String(error.code))) return;
+        if (
+          dir !== folder &&
+          error instanceof Error &&
+          "code" in error &&
+          ["EACCES", "EPERM", "ENOENT"].includes(String(error.code))
+        )
+          return;
         throw error;
       }
       for (const name of names) {
@@ -114,14 +150,38 @@ export function localBackups(
           files.push(cached.file);
           continue;
         }
-        const checked = verifyBackup(path, { allowUnsealed: true, sealKey, acceptUnsealedWithSealKey: true });
-        // A seal of an earlier recovery key can't be checked any more, but the file is still ours to list, count and remove.
+        const checked = verifyBackup(path, {
+          allowUnsealed: true,
+          sealKey,
+          acceptUnsealedWithSealKey: true,
+        });
+        // A seal of an earlier recovery key can't be checked any more, but the file is still ours
+        // to list, count and remove.
         const read = checked.ok ? checked : verifyBackup(path, { allowUnsealed: true });
         const manifest = read.ok ? read.value.manifest : undefined;
-        const trusted = checked.ok && checked.value.sealVerified && manifest?.installation === location.installation;
-        const good = Boolean(checked.ok && manifest && !manifest.missing?.length && manifest.installation === location.installation && (trusted || (!sealKey && !manifest.sealed)));
-        const automatic = ownName.test(name) && manifest?.sealed === true && manifest.installation === location.installation && manifest.automatic?.name === name;
-        const source = automatic ? "automatic" : UPDATE.test(name) ? "update" : MANUAL.test(name) ? "manual" : "other";
+        const trusted =
+          checked.ok &&
+          checked.value.sealVerified &&
+          manifest?.installation === location.installation;
+        const good = Boolean(
+          checked.ok &&
+            manifest &&
+            !manifest.missing?.length &&
+            manifest.installation === location.installation &&
+            (trusted || (!sealKey && !manifest.sealed)),
+        );
+        const automatic =
+          ownName.test(name) &&
+          manifest?.sealed === true &&
+          manifest.installation === location.installation &&
+          manifest.automatic?.name === name;
+        const source = automatic
+          ? "automatic"
+          : UPDATE.test(name)
+            ? "update"
+            : MANUAL.test(name)
+              ? "manual"
+              : "other";
         const file: LocalFile = {
           name,
           at: manifest?.createdAt ?? stat.mtimeMs,
@@ -142,7 +202,8 @@ export function localBackups(
     } catch {
       throw new Error("Could not read the backup folder. Check the folder on this computer.");
     }
-    for (const name of cache.keys()) if (!files.some((file) => file.name === name)) cache.delete(name);
+    for (const name of cache.keys())
+      if (!files.some((file) => file.name === name)) cache.delete(name);
     files.sort((a, b) => b.at - a.at || b.name.localeCompare(a.name));
     const freeBytes = freeSpace();
     const automatic = files.filter((file) => file.source === "automatic");
@@ -151,7 +212,10 @@ export function localBackups(
 
   function oversized(state: ReturnType<typeof inventory>, limit: number) {
     const newest = state.automatic.find((file) => file.good);
-    const reclaimable = state.automatic.reduce((sum, file) => sum + (file === newest ? 0 : file.size), 0);
+    const reclaimable = state.automatic.reduce(
+      (sum, file) => sum + (file === newest ? 0 : file.size),
+      0,
+    );
     return newest && newest.size > diskLimit(limit, state.freeBytes + reclaimable)
       ? `The newest automatic backup is ${newest.size.toLocaleString("en-US")} bytes and exceeds the backup limit. It was kept. Automatic backups are paused.`
       : undefined;
@@ -196,10 +260,14 @@ export function localBackups(
       }
       const { files, totalBytes, freeBytes, automatic } = state;
       const lastGood = files.find((file) => file.good);
-      const published = automatic.flatMap(({ at, slot }) => (slot === undefined ? [] : [{ slot, at }]));
+      const published = automatic.flatMap(({ at, slot }) =>
+        slot === undefined ? [] : [{ slot, at }],
+      );
       const blocked = oversized(state, settings.limitBytes);
       return {
-        files: files.map(({ good: _good, fingerprint: _fingerprint, stamp: _stamp, slot: _slot, ...file }) => file),
+        files: files.map(
+          ({ good: _good, fingerprint: _fingerprint, stamp: _stamp, slot: _slot, ...file }) => file,
+        ),
         totalBytes,
         freeBytes,
         automaticBytes: automatic.reduce((sum, file) => sum + file.size, 0),
@@ -208,13 +276,21 @@ export function localBackups(
         ...(blocked && { blocked }),
       };
     },
-    async make({ at, automatic, slot, settings, hooksEnabled }: Extract<BackupOperation, { kind: "make" }>) {
+    async make({
+      at,
+      automatic,
+      slot,
+      settings,
+      hooksEnabled,
+    }: Extract<BackupOperation, { kind: "make" }>) {
       cleanupBackupTemps(folder, { installation: location.installation });
       const state = inventory();
       const newest = state.files.find((file) => file.good);
       const blocked = automatic && oversized(state, settings.limitBytes);
       if (newest && state.freeBytes < 2 * newest.size) {
-        throw new Error(`The disk has less than twice the size of the last backup free.${blocked ? ` ${blocked}` : ""}`);
+        throw new Error(
+          `The disk has less than twice the size of the last backup free.${blocked ? ` ${blocked}` : ""}`,
+        );
       }
       if (blocked) {
         remove(expiration(state.automatic, settings, at, state.freeBytes));
@@ -240,8 +316,20 @@ export function localBackups(
         beforePublish(size) {
           if (!automatic) return;
           const current = inventory();
-          const pending = { name, at, size, good: true, source: "automatic", stamp: "" } satisfies LocalFile;
-          const expires = expiration([pending, ...current.automatic], settings, at, current.freeBytes);
+          const pending = {
+            name,
+            at,
+            size,
+            good: true,
+            source: "automatic",
+            stamp: "",
+          } satisfies LocalFile;
+          const expires = expiration(
+            [pending, ...current.automatic],
+            settings,
+            at,
+            current.freeBytes,
+          );
           // Keep the old newest file until the new name is durable.
           remove(expires.filter((file) => file !== current.automatic[0]));
         },
@@ -252,7 +340,17 @@ export function localBackups(
         const missing = result.manifest.missing?.length;
         cache.set(name, {
           stamp,
-          file: { name, at, size: result.size, source: automatic ? "automatic" : "manual", sealed: true, good: !missing, stamp, slot, fingerprint: missing ? undefined : result.fingerprint },
+          file: {
+            name,
+            at,
+            size: result.size,
+            source: automatic ? "automatic" : "manual",
+            sealed: true,
+            good: !missing,
+            stamp,
+            slot,
+            fingerprint: missing ? undefined : result.fingerprint,
+          },
         });
       }
       if (automatic) {
@@ -270,7 +368,13 @@ export function localBackups(
         } satisfies BackupFile;
     },
     async host({ to, at, hooksEnabled }: Extract<BackupOperation, { kind: "host" }>) {
-      const { path, size, sealed } = await createBackup({ ...options, to, now: at, hooksEnabled, snapshot: (destination) => snapshot(destination) });
+      const { path, size, sealed } = await createBackup({
+        ...options,
+        to,
+        now: at,
+        hooksEnabled,
+        snapshot: (destination) => snapshot(destination),
+      });
       return { path, size, sealed };
     },
   };

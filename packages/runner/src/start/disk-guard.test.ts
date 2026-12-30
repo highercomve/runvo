@@ -175,8 +175,17 @@ test("makeRunner refuses new launches on low disk, drops ballast & removes temp 
     const parts = {
       journal,
       containers,
-      images: { look: async () => ({ user: "1000", volumes: [] }), fetch: async () => ({ digest: DIGEST }), allow: () => {}, allowed: () => true },
-      networks: { make: async () => ({ name: "net" }), remove: async () => {}, restore: async () => {} },
+      images: {
+        look: async () => ({ user: "1000", volumes: [] }),
+        fetch: async () => ({ digest: DIGEST }),
+        allow: () => {},
+        allowed: () => true,
+      },
+      networks: {
+        make: async () => ({ name: "net" }),
+        remove: async () => {},
+        restore: async () => {},
+      },
       files: fakeFiles(fileCalls),
       disk,
     };
@@ -201,7 +210,11 @@ test("makeRunner refuses new launches on low disk, drops ballast & removes temp 
       key: "ended/3",
       epoch: 1,
       state: "start_sent",
-      outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "complete" }),
+      outcome: JSON.stringify({
+        ending: { known: true, success: true, endedBeforeSignal: true },
+        log: "complete",
+        result: "complete",
+      }),
       cleaned: false,
     });
 
@@ -209,14 +222,19 @@ test("makeRunner refuses new launches on low disk, drops ballast & removes temp 
     currentLevel = "low";
     trigger?.("low");
     await Bun.sleep(30);
-    expect(await runner.launch(specFor("01890000-0000-7000-8000-000000000904" as ExecutionId, ATT_3, "s3"))).toEqual({
+    expect(
+      await runner.launch(
+        specFor("01890000-0000-7000-8000-000000000904" as ExecutionId, ATT_3, "s3"),
+      ),
+    ).toEqual({
       admitted: false,
       why: "disk_full",
       again: true,
     });
     expect(fileCalls).toContain(`remove:${EXEC_3}:private`);
 
-    // Emergency drops ballast and stops only the largest/fastest-growing step (EXEC_2) with reason "disk".
+    // Emergency drops ballast and stops only the largest/fastest-growing step (EXEC_2) with reason
+    // "disk".
     currentLevel = "emergency";
     trigger?.("emergency");
     let e2 = await runner.inspect(EXEC_2);
@@ -246,8 +264,17 @@ test("row 33: runner killed while stopping a step on a full disk finishes the st
     const parts = {
       journal: makeJournal(settings, 1),
       containers,
-      images: { look: async () => ({ user: "1000", volumes: [] }), fetch: async () => ({ digest: DIGEST }), allow: () => {}, allowed: () => true },
-      networks: { make: async () => ({ name: "net" }), remove: async () => {}, restore: async () => {} },
+      images: {
+        look: async () => ({ user: "1000", volumes: [] }),
+        fetch: async () => ({ digest: DIGEST }),
+        allow: () => {},
+        allowed: () => true,
+      },
+      networks: {
+        make: async () => ({ name: "net" }),
+        remove: async () => {},
+        restore: async () => {},
+      },
       files: fakeFiles(fileCalls),
       disk,
     };
@@ -273,7 +300,8 @@ test("row 33: runner killed while stopping a step on a full disk finishes the st
     const gate = makeGate(parts);
     await gate.atBoot();
     const runner = makeRunner({ ...parts, gate }, 1, 5);
-    for (let i = 0; i < 100 && (await runner.inspect(EXEC_1))?.state !== "over"; i++) await Bun.sleep(50);
+    for (let i = 0; i < 100 && (await runner.inspect(EXEC_1))?.state !== "over"; i++)
+      await Bun.sleep(50);
 
     expect(signals).toEqual([{ id: containerId, how: "kill" }]);
     const after = await runner.inspect(EXEC_1);

@@ -3,7 +3,16 @@
 // Full Docker lifecycle test runs only when RUNVO_DOCKER=1.
 import { describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -29,7 +38,10 @@ describe("setup and start guards", () => {
       cpSync(join(REPO, "docker/backup-folder.sh"), join(base, "docker/backup-folder.sh"));
       chmodSync(join(base, "start"), 0o755);
       chmodSync(join(base, "setup"), 0o755);
-      expect(Bun.spawnSync([join(base, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } }).exitCode).toBe(0);
+      expect(
+        Bun.spawnSync([join(base, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } })
+          .exitCode,
+      ).toBe(0);
       mkdirSync(join(base, ".runvo"), { recursive: true });
       writeFileSync(join(base, ".runvo/installation.json"), '{"ready":true}');
       const bin = join(base, "bin");
@@ -42,12 +54,22 @@ describe("setup and start guards", () => {
       chmodSync(join(bin, "docker"), 0o755);
       chmodSync(join(bin, "curl"), 0o755);
       const calls = join(base, "calls");
-      const result = Bun.spawnSync([join(base, "start")], { cwd: base, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNVO_TEST_CALLS: calls, RUNVO_TS_WAIT_SECONDS: "2" } });
+      const result = Bun.spawnSync([join(base, "start")], {
+        cwd: base,
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          RUNVO_TEST_CALLS: calls,
+          RUNVO_TS_WAIT_SECONDS: "2",
+        },
+      });
       if (result.exitCode !== 0) throw new Error(result.stderr.toString());
       expect(result.exitCode).toBe(0);
       expect(result.stdout.toString()).toContain("your setup code stays the same");
       expect(readFileSync(calls, "utf8")).not.toContain("up -d --wait --wait-timeout 60 server");
-      expect(parseEnv(join(base, ".runvo.env")).RUNVO_PRIVATE_ADDRESS).toBe("https://runvo.example.ts.net");
+      expect(parseEnv(join(base, ".runvo.env")).RUNVO_PRIVATE_ADDRESS).toBe(
+        "https://runvo.example.ts.net",
+      );
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
@@ -57,7 +79,11 @@ describe("setup and start guards", () => {
     // Only asserts uid refusal when invoked as uid 0 or 1000.
     const uid = process.getuid?.();
     if (uid !== 0 && uid !== 1000) return;
-    const proc = Bun.spawn(["bun", "apps/server/src/main.ts"], { cwd: REPO, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(["bun", "apps/server/src/main.ts"], {
+      cwd: REPO,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
     expect(code).toBe(1);
     expect(err).toContain("Refusing to start the server as user");
@@ -77,7 +103,9 @@ describe("setup and start guards", () => {
       chmodSync(join(first, "setup"), 0o755);
       chmodSync(join(first, "start"), 0o755);
 
-      const s1 = Bun.spawnSync([join(first, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } });
+      const s1 = Bun.spawnSync([join(first, "setup")], {
+        env: { ...process.env, RUNVO_SKIP_DOCKER: "1" },
+      });
       expect(s1.exitCode).toBe(0);
       const env1 = parseEnv(join(first, ".runvo.env"));
       expect(env1.RUNVO_HOME).toBe(first);
@@ -89,9 +117,14 @@ describe("setup and start guards", () => {
       cpSync(join(first, "start"), join(copied, "start"));
       cpSync(join(first, ".runvo.env"), join(copied, ".runvo.env"));
       mkdirSync(join(copied, ".runvo"), { recursive: true });
-      writeFileSync(join(copied, ".runvo/installation.json"), JSON.stringify({ id: env1.RUNVO_INSTALLATION, ready: true }));
+      writeFileSync(
+        join(copied, ".runvo/installation.json"),
+        JSON.stringify({ id: env1.RUNVO_INSTALLATION, ready: true }),
+      );
 
-      const s2 = Bun.spawnSync([join(copied, "setup")], { env: { ...process.env, RUNVO_SKIP_DOCKER: "1" } });
+      const s2 = Bun.spawnSync([join(copied, "setup")], {
+        env: { ...process.env, RUNVO_SKIP_DOCKER: "1" },
+      });
       expect(s2.exitCode).toBe(1);
       expect(s2.stderr.toString()).toContain("RUNVO_HOME");
 
@@ -123,7 +156,12 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
         filter: (src) => {
           const rel = src.slice(REPO.length);
           if (!rel) return true;
-          if (rel.startsWith("/.git") || rel.startsWith("/node_modules") || rel.includes("/node_modules/")) return false;
+          if (
+            rel.startsWith("/.git") ||
+            rel.startsWith("/node_modules") ||
+            rel.includes("/node_modules/")
+          )
+            return false;
           if (rel.startsWith("/.runvo")) return false;
           return true;
         },
@@ -136,31 +174,68 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       const env = parseEnv(envFile);
       const composeFile = join(dir, "docker/compose.prod.yml");
       if (env.RUNVO_PROJECT) {
-        Bun.spawnSync(["docker", "compose", "-p", env.RUNVO_PROJECT, "-f", composeFile, "--env-file", envFile, "down"]);
+        Bun.spawnSync([
+          "docker",
+          "compose",
+          "-p",
+          env.RUNVO_PROJECT,
+          "-f",
+          composeFile,
+          "--env-file",
+          envFile,
+          "down",
+        ]);
         createdProjects.push(env.RUNVO_PROJECT);
       }
       if (env.RUNVO_INSTALLATION) {
         createdIds.push(env.RUNVO_INSTALLATION);
-        const claims = Bun.spawnSync(["docker", "ps", "-aq", "--filter", `label=runvo.installation=${env.RUNVO_INSTALLATION}`, "--filter", "label=runvo.role=live_claim"])
+        const claims = Bun.spawnSync([
+          "docker",
+          "ps",
+          "-aq",
+          "--filter",
+          `label=runvo.installation=${env.RUNVO_INSTALLATION}`,
+          "--filter",
+          "label=runvo.role=live_claim",
+        ])
           .stdout.toString()
           .trim()
           .split("\n")
           .filter(Boolean);
         if (claims.length) Bun.spawnSync(["docker", "rm", "-f", ...claims]);
-        const volumes = Bun.spawnSync(["docker", "volume", "ls", "-q", "--filter", `label=${label}`, "--filter", `label=runvo.installation=${env.RUNVO_INSTALLATION}`])
+        const volumes = Bun.spawnSync([
+          "docker",
+          "volume",
+          "ls",
+          "-q",
+          "--filter",
+          `label=${label}`,
+          "--filter",
+          `label=runvo.installation=${env.RUNVO_INSTALLATION}`,
+        ])
           .stdout.toString()
           .trim()
           .split("\n")
           .filter(Boolean);
         if (volumes.length) Bun.spawnSync(["docker", "volume", "rm", ...volumes]);
       }
-      for (const key of ["RUNVO_SERVER_IMAGE", "RUNVO_RUNNER_IMAGE", "RUNVO_PROXY_IMAGE", "RUNVO_SETUP_IMAGE", "RUNVO_TOOL_GH_IMAGE", "RUNVO_TOOL_GLAB_IMAGE"]) {
+      for (const key of [
+        "RUNVO_SERVER_IMAGE",
+        "RUNVO_RUNNER_IMAGE",
+        "RUNVO_PROXY_IMAGE",
+        "RUNVO_SETUP_IMAGE",
+        "RUNVO_TOOL_GH_IMAGE",
+        "RUNVO_TOOL_GLAB_IMAGE",
+      ]) {
         if (env[key]) createdImages.push(env[key]);
       }
       if (env.RUNVO_INSTALLATION) {
         createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-helper:local`);
-        for (const tool of ["gh", "glab"]) createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-tool-${tool}:local`);
-        for (const key of Object.keys(env).filter((key) => /^RUNVO_AGENT_[A-Z]+_IMAGE$/.test(key) && env[key])) {
+        for (const tool of ["gh", "glab"])
+          createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-tool-${tool}:local`);
+        for (const key of Object.keys(env).filter(
+          (key) => /^RUNVO_AGENT_[A-Z]+_IMAGE$/.test(key) && env[key],
+        )) {
           const cli = key.slice("RUNVO_AGENT_".length, -"_IMAGE".length).toLowerCase();
           createdImages.push(`runvo-${env.RUNVO_INSTALLATION.slice(0, 12)}-agent-${cli}:local`);
         }
@@ -176,7 +251,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       [
         "FROM runvo-helper-test",
         "USER 0:0",
-        // Returns 1.2.3.4 on first netcheck, then 5.6.7.8 on subsequent calls (no outside request, nothing printed).
+        // Returns 1.2.3.4 on first netcheck, then 5.6.7.8 on subsequent calls (no outside request,
+        // nothing printed).
         'RUN printf \'#!/bin/sh\\nif [ "$1" = "--socket=/tmp/ts.sock" ]; then shift; fi\\nif [ "$1" = "netcheck" ]; then c=/tmp/nc.count; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$c"; if [ "$n" -eq 1 ]; then echo "{\\"GlobalV4\\":\\"1.2.3.4:1234\\"}"; else echo "{\\"GlobalV4\\":\\"5.6.7.8:1234\\"}"; fi; exit 0; fi\\nif [ "$1" = "status" ]; then echo "{\\"BackendState\\":\\"NeedsLogin\\",\\"Self\\":{\\"DNSName\\":\\"\\"}}"; exit 0; fi\\nexit 0\\n\' > /usr/local/bin/tailscale && chmod +x /usr/local/bin/tailscale',
         "RUN printf '#!/bin/sh\\nexec sleep 300\\n' > /usr/local/bin/tailscaled && chmod +x /usr/local/bin/tailscaled",
         'CMD ["sleep", "infinity"]',
@@ -184,12 +260,21 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
     );
 
     try {
-      const buildStandin = Bun.spawnSync(["docker", "build", "--label", label, "-t", standinTag, standinDir]);
+      const buildStandin = Bun.spawnSync([
+        "docker",
+        "build",
+        "--label",
+        label,
+        "-t",
+        standinTag,
+        standinDir,
+      ]);
       expect(buildStandin.exitCode).toBe(0);
       createdImages.push(standinTag);
 
       copyRepo(install1);
-      for (const cli of ["codex", "agy"]) rmSync(join(install1, "docker", `Dockerfile.agent-${cli}`), { force: true });
+      for (const cli of ["codex", "agy"])
+        rmSync(join(install1, "docker", `Dockerfile.agent-${cli}`), { force: true });
       // Pin stand-in Tailscale entrypoint by overriding image in env after setup creates it.
       const tSetup0 = Date.now();
       const setup1 = Bun.spawnSync([join(install1, "setup")], {
@@ -209,12 +294,18 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(env1.RUNVO_TOOL_GLAB_IMAGE).toMatch(/^sha256:[0-9a-f]{64}$/);
       expect(env1.RUNVO_HELPER_IMAGE).toMatch(/^sha256:/);
       expect(env1.RUNVO_PRIVATE_PORT).toBeUndefined();
-      writeFileSync(envFile1, `${readFileSync(envFile1, "utf8")}RUNVO_TAILSCALE_IMAGE=${standinTag}\n`);
+      writeFileSync(
+        envFile1,
+        `${readFileSync(envFile1, "utf8")}RUNVO_TAILSCALE_IMAGE=${standinTag}\n`,
+      );
       // Override tailscale entrypoint for the offline stand-in.
       const compose1 = join(install1, "docker/compose.prod.yml");
       const composeText = readFileSync(compose1, "utf8")
         .replaceAll("restart: unless-stopped", "restart: unless-stopped\n    mem_limit: 2g")
-        .replace('entrypoint: ["/bin/sh", "/tailscale-entry.sh"]', 'entrypoint: ["/bin/sh", "-c", "TS_OUTSIDE_INTERVAL=1 TS_POLL_SECONDS=1 exec /bin/sh /tailscale-entry.sh"]');
+        .replace(
+          'entrypoint: ["/bin/sh", "/tailscale-entry.sh"]',
+          'entrypoint: ["/bin/sh", "-c", "TS_OUTSIDE_INTERVAL=1 TS_POLL_SECONDS=1 exec /bin/sh /tailscale-entry.sh"]',
+        );
       writeFileSync(compose1, composeText);
 
       const tStart0 = Date.now();
@@ -225,19 +316,69 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       const startMs = Date.now() - tStart0;
       if (start1.exitCode !== 0) {
         console.error(start1.stdout.toString(), start1.stderr.toString());
-        const rcid = Bun.spawnSync(["docker", "compose", "-p", env1.RUNVO_PROJECT ?? "", "-f", compose1, "--env-file", envFile1, "ps", "-q", "runner"])
+        const rcid = Bun.spawnSync([
+          "docker",
+          "compose",
+          "-p",
+          env1.RUNVO_PROJECT ?? "",
+          "-f",
+          compose1,
+          "--env-file",
+          envFile1,
+          "ps",
+          "-q",
+          "runner",
+        ])
           .stdout.toString()
           .trim();
         if (rcid) {
-          console.error("runner ls:", Bun.spawnSync(["docker", "exec", rcid, "ls", "-la", "/run/runvo", "/run/runvo-proxy"]).stdout.toString());
-          console.error("runner state:", Bun.spawnSync(["docker", "inspect", "--format", "{{json .State}}", rcid]).stdout.toString());
+          console.error(
+            "runner ls:",
+            Bun.spawnSync([
+              "docker",
+              "exec",
+              rcid,
+              "ls",
+              "-la",
+              "/run/runvo",
+              "/run/runvo-proxy",
+            ]).stdout.toString(),
+          );
+          console.error(
+            "runner state:",
+            Bun.spawnSync([
+              "docker",
+              "inspect",
+              "--format",
+              "{{json .State}}",
+              rcid,
+            ]).stdout.toString(),
+          );
         }
       }
       expect(start1.exitCode).toBe(0);
-      const serverId = Bun.spawnSync(["docker", "compose", "-p", env1.RUNVO_PROJECT ?? "", "-f", compose1, "--env-file", envFile1, "ps", "-q", "server"])
+      const serverId = Bun.spawnSync([
+        "docker",
+        "compose",
+        "-p",
+        env1.RUNVO_PROJECT ?? "",
+        "-f",
+        compose1,
+        "--env-file",
+        envFile1,
+        "ps",
+        "-q",
+        "server",
+      ])
         .stdout.toString()
         .trim();
-      const binds = Bun.spawnSync(["docker", "inspect", "-f", '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source .Destination}}{{end}}{{end}}', serverId]);
+      const binds = Bun.spawnSync([
+        "docker",
+        "inspect",
+        "-f",
+        '{{range .Mounts}}{{if eq .Type "bind"}}{{println .Source .Destination}}{{end}}{{end}}',
+        serverId,
+      ]);
       expect(binds.exitCode).toBe(0);
       expect(binds.stdout.toString().trim()).toBe(`${join(install1, "backups")} /backups`);
       expect(start1.stdout.toString()).toContain("Runvo is running at http://localhost:");
@@ -246,7 +387,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       const baseUrl = `http://127.0.0.1:${env1.RUNVO_PORT}`;
       const origin = `http://localhost:${env1.RUNVO_PORT}`;
 
-      // 1. Check system.status before setup, and verify server (uid 2000) can connect to runner's socket.
+      // 1. Check system.status before setup, and verify server (uid 2000) can connect to runner's
+      // socket.
       const sockCheck = Bun.spawnSync([
         "docker",
         "compose",
@@ -266,7 +408,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(sockCheck.exitCode).toBe(0);
       expect(sockCheck.stdout.toString().trim()).toBe("uid=2000");
 
-      // Verify outside.json updates to the second address (after tailscale-entry.sh socket wait) and runner sees it read-only.
+      // Verify outside.json updates to the second address (after tailscale-entry.sh socket wait)
+      // and runner sees it read-only.
       let parsedOutside: { addresses: string[]; readAt: number } | undefined;
       for (let i = 0; i < 20; i++) {
         const runnerRead = Bun.spawnSync([
@@ -285,7 +428,10 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
           "/var/lib/runvo-outside/outside.json",
         ]);
         if (runnerRead.exitCode === 0) {
-          parsedOutside = JSON.parse(runnerRead.stdout.toString()) as { addresses: string[]; readAt: number };
+          parsedOutside = JSON.parse(runnerRead.stdout.toString()) as {
+            addresses: string[];
+            readAt: number;
+          };
           if (parsedOutside.addresses[0] === "5.6.7.8") break;
         }
         await new Promise((r) => setTimeout(r, 1000));
@@ -324,13 +470,28 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
 
       const statusRes = await fetch(`${baseUrl}/api/system.status`);
       expect(statusRes.status).toBe(200);
-      const statusBody = (await statusRes.json()) as { ok: boolean; value: { needsSetUp: boolean; locked?: string } };
+      const statusBody = (await statusRes.json()) as {
+        ok: boolean;
+        value: { needsSetUp: boolean; locked?: string };
+      };
       expect(statusBody.ok).toBe(true);
       expect(statusBody.value.needsSetUp).toBe(true);
       expect(statusBody.value.locked).toBeUndefined();
 
       // 2. Read setup code from server log and sign up.
-      const logs = Bun.spawnSync(["docker", "compose", "-p", env1.RUNVO_PROJECT ?? "", "-f", compose1, "--env-file", envFile1, "logs", "--no-color", "server"]);
+      const logs = Bun.spawnSync([
+        "docker",
+        "compose",
+        "-p",
+        env1.RUNVO_PROJECT ?? "",
+        "-f",
+        compose1,
+        "--env-file",
+        envFile1,
+        "logs",
+        "--no-color",
+        "server",
+      ]);
       const match = logs.stdout.toString().match(/Setup code, valid for 15 minutes:\s*(\S+)/);
       expect(match?.[1]).toBeTruthy();
       const code = match?.[1] ?? "";
@@ -345,7 +506,8 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       const setupJson = (await setupAccount.json()) as { ok: boolean };
       expect(setupJson.ok).toBe(true);
 
-      // 3. Stop and start again; verify fast stop, data persistence, and no setup-code hint once owner exists.
+      // 3. Stop and start again; verify fast stop, data persistence, and no setup-code hint once
+      // owner exists.
       const tStop0 = Date.now();
       const stop1 = Bun.spawnSync([join(install1, "start"), "stop"], { cwd: install1 });
       const stopMs = Date.now() - tStop0;
@@ -361,11 +523,20 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
 
       // A forgotten password is replaced from this computer, without a restart.
       const replaced = "another-owner-password-456";
-      const reset = Bun.spawnSync([join(install1, "setup"), "password"], { cwd: install1, stdin: Buffer.from(`${replaced}\n${replaced}\n`) });
+      const reset = Bun.spawnSync([join(install1, "setup"), "password"], {
+        cwd: install1,
+        stdin: Buffer.from(`${replaced}\n${replaced}\n`),
+      });
       expect(reset.exitCode, reset.stderr.toString()).toBe(0);
-      const forgotten = await fetch(`${baseUrl}/api/person.sign_in`, { method: "POST", headers: { origin }, body: JSON.stringify({ input: { password }, request: "forgotten-1" }) });
+      const forgotten = await fetch(`${baseUrl}/api/person.sign_in`, {
+        method: "POST",
+        headers: { origin },
+        body: JSON.stringify({ input: { password }, request: "forgotten-1" }),
+      });
       expect(forgotten.status).toBe(403);
-      console.log(`timings: setup=${(setupMs / 1000).toFixed(1)}s start=${(startMs / 1000).toFixed(1)}s stop=${(stopMs / 1000).toFixed(1)}s`);
+      console.log(
+        `timings: setup=${(setupMs / 1000).toFixed(1)}s start=${(startMs / 1000).toFixed(1)}s stop=${(stopMs / 1000).toFixed(1)}s`,
+      );
 
       const signIn = await fetch(`${baseUrl}/api/person.sign_in`, {
         method: "POST",
@@ -380,7 +551,10 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
       expect(Bun.spawnSync([join(install1, "start"), "stop"], { cwd: install1 }).exitCode).toBe(0);
       copyRepo(install2);
       for (const cli of ["codex", "agy"]) {
-        writeFileSync(join(install2, "docker", `Dockerfile.agent-${cli}`), 'FROM runvo-helper-test\nCMD ["true"]\n');
+        writeFileSync(
+          join(install2, "docker", `Dockerfile.agent-${cli}`),
+          'FROM runvo-helper-test\nCMD ["true"]\n',
+        );
       }
       const setup2 = Bun.spawnSync([join(install2, "setup")], {
         cwd: install2,
@@ -397,7 +571,14 @@ describe.skipIf(!runDocker)("real Docker setup and start", () => {
         expect(env1[`${key}_IMAGE`]).toBeUndefined();
         expect(env2[`${key}_IMAGE`]).toMatch(/^sha256:/);
         expect(env2[`${key}_FOLDER`]).toBe(`/var/lib/runvo-agent-${cli}`);
-        const volume = Bun.spawnSync(["docker", "volume", "inspect", "-f", '{{index .Labels "runvo.volume"}}', `${env2.RUNVO_INSTALLATION}-agent-home-${cli}`]);
+        const volume = Bun.spawnSync([
+          "docker",
+          "volume",
+          "inspect",
+          "-f",
+          '{{index .Labels "runvo.volume"}}',
+          `${env2.RUNVO_INSTALLATION}-agent-home-${cli}`,
+        ]);
         expect(volume.stdout.toString().trim()).toBe(`agent-home-${cli}`);
       }
     } finally {

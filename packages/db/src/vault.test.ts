@@ -8,6 +8,7 @@ import { createStore, openStore } from "./store";
 import { openVault } from "./vault";
 
 const folders: string[] = [];
+
 function fresh() {
   const folder = mkdtempSync(join(tmpdir(), "runvo-vault-test-"));
   folders.push(folder);
@@ -39,7 +40,11 @@ test("each value has a different key, is bound to its row and version, and the d
     expect(readFileSync(database).includes(Buffer.from(value).toString("base64"))).toBe(false);
     const multi = "first-long-line\nsecond-long-line";
     const encoded = new URLSearchParams({ value: multi }).toString().slice(6);
-    const masked = vault.mask([multi]).text(`${multi} ${Buffer.from(multi).toString("base64")} ${encodeURIComponent(multi)} ${encoded} first-long-line`);
+    const masked = vault
+      .mask([multi])
+      .text(
+        `${multi} ${Buffer.from(multi).toString("base64")} ${encodeURIComponent(multi)} ${encoded} first-long-line`,
+      );
     expect(masked).not.toContain("first-long-line");
     expect(masked).not.toContain("second-long-line");
     expect(masked).not.toContain(Buffer.from(multi).toString("base64"));
@@ -55,7 +60,9 @@ test("overlapping secret forms are covered from the original text", () => {
   try {
     const opened = openVault(store, folder);
     if (!opened.ok) throw new Error("No vault.");
-    expect(opened.value.mask(["abcd-1234", "abcd-1234-REST"]).text("abcd-1234-REST")).toBe("*".repeat(14));
+    expect(opened.value.mask(["abcd-1234", "abcd-1234-REST"]).text("abcd-1234-REST")).toBe(
+      "*".repeat(14),
+    );
   } finally {
     store.close();
   }
@@ -78,7 +85,10 @@ test("a crash after the key file but before the database row resumes; a missing 
     expect(openVault(store, folder).ok).toBe(true);
     unlinkSync(join(folder, "master.1"));
     const missing = openVault(store, folder);
-    expect(missing).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("missing") }] });
+    expect(missing).toMatchObject({
+      ok: false,
+      problems: [{ text: expect.stringContaining("missing") }],
+    });
     expect(existsSync(join(folder, "master.1"))).toBe(false);
     expect(sealed).not.toContain("test-only-value");
   } finally {
@@ -99,7 +109,10 @@ test("a confirmed recovery key opens the master and a crash before seal promotio
     expect(staged.ok).toBe(true);
     if (!staged.ok) return;
     store.change((tx) => {
-      tx.table("settings").add({ id: "recovery", value: { publicKey: made.publicKey, sealed: made.sealed, version: 1, confirmedAt: 1 } });
+      tx.table("settings").add({
+        id: "recovery",
+        value: { publicKey: made.publicKey, sealed: made.sealed, version: 1, confirmedAt: 1 },
+      });
       tx.table("settings").add({ id: "seal_hash", value: staged.value });
     });
     expect(existsSync(join(folder, "seal"))).toBe(false);
@@ -132,7 +145,12 @@ test("real database and log files hide encoded and split secret forms", async ()
     const opened = openVault(store, folder);
     if (!opened.ok) throw new Error("No vault.");
     const vault = opened.value;
-    const values = ["abcd", 'päss word "quoted"\nsecond-long-line', "dollar$and\\json", "abcd-1234-REST"];
+    const values = [
+      "abcd",
+      'päss word "quoted"\nsecond-long-line',
+      "dollar$and\\json",
+      "abcd-1234-REST",
+    ];
     const sealed = values.map((value, index) => vault.seal(value, `row-${index}`, 1));
     store.change((tx) => {
       sealed.forEach((value, index) => {
@@ -165,7 +183,8 @@ test("real database and log files hide encoded and split secret forms", async ()
       if (form.length < 4) continue;
       for (let split = 0; split <= form.length; split++) {
         const stream = vault.mask(values).stream();
-        for (const piece of [`before ${form.slice(0, split)}`, `${form.slice(split)} after`]) stream.add(piece);
+        for (const piece of [`before ${form.slice(0, split)}`, `${form.slice(split)} after`])
+          stream.add(piece);
         stream.end();
         const text = `${stream.take()}${stream.take()}`;
         expect(text).not.toContain(form);
@@ -174,11 +193,23 @@ test("real database and log files hide encoded and split secret forms", async ()
     }
     await logs.append(
       execution,
-      hidden.map((text, position) => ({ position, text, at: 1, stream: position % 2 ? "err" : "out" })),
+      hidden.map((text, position) => ({
+        position,
+        text,
+        at: 1,
+        stream: position % 2 ? "err" : "out",
+      })),
     );
     await logs.confirm(execution, hidden.length);
-    const disk = [database, `${database}-wal`, ...readdirSync(logsFolder).map((name) => join(logsFolder, name))].filter(existsSync).map((file) => readFileSync(file));
-    for (const form of forms) if (form.length >= 4) for (const bytes of disk) expect(bytes.includes(form)).toBe(false);
+    const disk = [
+      database,
+      `${database}-wal`,
+      ...readdirSync(logsFolder).map((name) => join(logsFolder, name)),
+    ]
+      .filter(existsSync)
+      .map((file) => readFileSync(file));
+    for (const form of forms)
+      if (form.length >= 4) for (const bytes of disk) expect(bytes.includes(form)).toBe(false);
   } finally {
     store.close();
   }

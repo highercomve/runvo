@@ -11,8 +11,17 @@ afterEach(() => {
   for (const clean of cleanups.splice(0)) clean();
 });
 
-/** Docker's socket and the proxy's, with the raw stream that Docker answers an exec with: no length, it just ends. */
-function machine({ docker, proxy }: { docker: (path: string, body: string) => string | number | undefined; proxy?: () => Response }) {
+/**
+ * Docker's socket and the proxy's, with the raw stream that Docker answers an exec with: no length,
+ * it just ends.
+ */
+function machine({
+  docker,
+  proxy,
+}: {
+  docker: (path: string, body: string) => string | number | undefined;
+  proxy?: () => Response;
+}) {
   const folder = mkdtempSync(join(tmpdir(), "runvo-versions-"));
   const asked: string[] = [];
   const rawPaths: string[] = [];
@@ -27,14 +36,26 @@ function machine({ docker, proxy }: { docker: (path: string, body: string) => st
       const answer = docker(path, body);
       if (answer === undefined) return;
       const status = typeof answer === "number" ? answer : 200;
-      const type = path.includes("/start") ? "application/vnd.docker.raw-stream" : "application/json";
-      socket.end(`HTTP/1.1 ${status} X\r\nContent-Type: ${type}\r\nConnection: close\r\n\r\n${typeof answer === "number" ? '{"message":"/secret/path of docker"}' : answer}`);
+      const type = path.includes("/start")
+        ? "application/vnd.docker.raw-stream"
+        : "application/json";
+      socket.end(
+        `HTTP/1.1 ${status} X\r\nContent-Type: ${type}\r\nConnection: close\r\n\r\n${typeof answer === "number" ? '{"message":"/secret/path of docker"}' : answer}`,
+      );
     });
   });
   const dockerSocket = join(folder, "docker.sock");
   const proxySocket = join(folder, "proxy.sock");
   server.listen(dockerSocket);
-  const control = proxy && Bun.serve({ unix: proxySocket, fetch: (request) => (new URL(request.url).pathname === "/version" ? proxy() : new Response(null, { status: 404 })) });
+  const control =
+    proxy &&
+    Bun.serve({
+      unix: proxySocket,
+      fetch: (request) =>
+        new URL(request.url).pathname === "/version"
+          ? proxy()
+          : new Response(null, { status: 404 }),
+    });
   cleanups.push(() => {
     server.close();
     void control?.stop(true);
@@ -50,13 +71,22 @@ function machine({ docker, proxy }: { docker: (path: string, body: string) => st
     proxyContainer: "",
     labels: {},
     graceSeconds: 1,
-    agent: { homes: { claude: { image: "sha256:claude", homeFolder: "" }, codex: { image: "sha256:codex", homeFolder: "" } }, runFolder: "", serverGroup: 0 },
+    agent: {
+      homes: {
+        claude: { image: "sha256:claude", homeFolder: "" },
+        codex: { image: "sha256:codex", homeFolder: "" },
+      },
+      runFolder: "",
+      serverGroup: 0,
+    },
     gh: { image: "sha256:gh", folder: "" },
     glab: { image: "sha256:glab", folder: "" },
   };
   return { settings, asked, rawPaths };
 }
-const image = (version?: string) => JSON.stringify({ Config: { Labels: version ? { "runvo.program-version": version } : null } });
+
+const image = (version?: string) =>
+  JSON.stringify({ Config: { Labels: version ? { "runvo.program-version": version } : null } });
 
 test("images, Docker, Tailscale and the proxy say their own version", async () => {
   const build = { version: "0.1.0", commit: "a".repeat(40), updatedAt: 123 };
@@ -76,19 +106,37 @@ test("images, Docker, Tailscale and the proxy say their own version", async () =
   });
   expect(await askVersions(settings)).toEqual({
     proxy: build,
-    agents: { claude: { version: "2.1.358" }, codex: { unknown: "its image doesn't name a version" }, agy: { unknown: "it isn't installed" } },
-    tools: { gh: { image: "sha256:gh", version: { version: "2.85.0" } }, glab: { image: "sha256:glab", version: { unknown: "its image is missing" } } },
+    agents: {
+      claude: { version: "2.1.358" },
+      codex: { unknown: "its image doesn't name a version" },
+      agy: { unknown: "it isn't installed" },
+    },
+    tools: {
+      gh: { image: "sha256:gh", version: { version: "2.85.0" } },
+      glab: { image: "sha256:glab", version: { unknown: "its image is missing" } },
+    },
     docker: { version: "29.1.3" },
     tailscale: { version: "1.104.7" },
   });
   // Never a step or another installation, whatever its image is labelled with.
   const listed = asked.find((path) => path.includes("/containers/json")) ?? "";
-  for (const label of ["runvo.installation=this-one", "runvo.role=service", "com.docker.compose.service=tailscale", '"status":["running"]']) expect(listed).toContain(label);
+  for (const label of [
+    "runvo.installation=this-one",
+    "runvo.role=service",
+    "com.docker.compose.service=tailscale",
+    '"status":["running"]',
+  ])
+    expect(listed).toContain(label);
 });
 
 test("what is missing or refuses is unknown with a reason, without Docker's own words", async () => {
   const { settings } = machine({
-    docker: (path) => (path.startsWith("/containers/json") ? "[]" : path === "/version" ? '{"Version":"/etc/passwd of someone"}' : 500),
+    docker: (path) =>
+      path.startsWith("/containers/json")
+        ? "[]"
+        : path === "/version"
+          ? '{"Version":"/etc/passwd of someone"}'
+          : 500,
     proxy: () => new Response(null, { status: 404 }),
   });
   const answer = await askVersions(settings);
@@ -133,6 +181,11 @@ test("image references occupy one URL path segment", async () => {
 });
 
 test("a proxy with an invalid build date is reported as unknown", async () => {
-  const { settings } = machine({ docker: () => 404, proxy: () => Response.json({ version: "1.0.0", date: "sometime" }) });
-  expect(await askVersions(settings)).toMatchObject({ proxy: { unknown: "the proxy gave invalid build information" } });
+  const { settings } = machine({
+    docker: () => 404,
+    proxy: () => Response.json({ version: "1.0.0", date: "sometime" }),
+  });
+  expect(await askVersions(settings)).toMatchObject({
+    proxy: { unknown: "the proxy gave invalid build information" },
+  });
 });

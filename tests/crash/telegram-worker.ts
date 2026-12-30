@@ -25,13 +25,24 @@ if (import.meta.main) {
     files: fakeFiles(),
     logs: fakeLogs(),
     vault: key.value,
-    telegram: { connect: telegramConnect((url, init) => fetch(new URL(new URL(url).pathname.split("/").at(-1) ?? "", remote), init)) },
+    telegram: {
+      connect: telegramConnect((url, init) =>
+        fetch(new URL(new URL(url).pathname.split("/").at(-1) ?? "", remote), init),
+      ),
+    },
   };
   const services = makeServices(ports);
   const session = services.people.callerOf({ cookie, write: false }, "local");
   if (!session.ok) throw new Error("Cannot open fixture session.");
-  const who = { caller: session.value, session: cookie, listener: "local" as const, address: "local" };
-  const ask = env.RUNVO_TEST_TELEGRAM_ASK ? id<"ask">().parse(env.RUNVO_TEST_TELEGRAM_ASK) : undefined;
+  const who = {
+    caller: session.value,
+    session: cookie,
+    listener: "local" as const,
+    address: "local",
+  };
+  const ask = env.RUNVO_TEST_TELEGRAM_ASK
+    ? id<"ask">().parse(env.RUNVO_TEST_TELEGRAM_ASK)
+    : undefined;
   const basis = env.RUNVO_TEST_TELEGRAM_BASIS ?? "";
 
   async function start() {
@@ -49,11 +60,18 @@ if (import.meta.main) {
           process.send?.("app waiting");
           await new Promise(() => {});
         }
-        const reply = await services.door.handle(who, "inbox.approve", { id: ask, basis, approve: true }, id<"request">().parse(clock.newId()));
+        const reply = await services.door.handle(
+          who,
+          "inbox.approve",
+          { id: ask, basis, approve: true },
+          id<"request">().parse(clock.newId()),
+        );
         if (env.RUNVO_TEST_TELEGRAM_APP_FIRST) await start();
         return Response.json(reply);
       }
-      const launches = [...backend.executions.values()].filter(({ spec }) => spec.script === "echo shipped").length;
+      const launches = [...backend.executions.values()].filter(
+        ({ spec }) => spec.script === "echo shipped",
+      ).length;
       const answer = ask && store.read((tx) => tx.table("asks").get(ask)?.answer);
       return Response.json({ launches, answer });
     },

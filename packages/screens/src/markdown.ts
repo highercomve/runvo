@@ -18,10 +18,19 @@ export type InlinePart =
   /** A link whose address is still being written. */
   | { kind: "unfinished_link"; parts: InlinePart[] }
   | { kind: "note"; label: string };
+
 /** `source` is its Markdown. */
 export type TableCell = { parts: InlinePart[]; source: string };
-export type MarkdownTable = { kind: "table"; align: (("left" | "right" | "center") | undefined)[]; head: TableCell[]; rows: TableCell[][] };
+
+export type MarkdownTable = {
+  kind: "table";
+  align: (("left" | "right" | "center") | undefined)[];
+  head: TableCell[];
+  rows: TableCell[][];
+};
+
 export type ListItem = { checked?: boolean; blocks: MarkdownBlock[] };
+
 export type MarkdownBlock =
   | { kind: "heading"; level: number; parts: InlinePart[] }
   | { kind: "paragraph"; parts: InlinePart[] }
@@ -32,32 +41,78 @@ export type MarkdownBlock =
   | { kind: "rule" }
   | { kind: "note"; label: string; blocks: MarkdownBlock[] };
 
-/** A block of the text's first level. It is the same object as before as long as nothing in it changed. */
+/**
+ * A block of the text's first level. It is the same object as before as long as nothing in it
+ * changed.
+ */
 export type MarkdownPiece = { block: MarkdownBlock; source: string; start: number };
 export type MarkdownText = { text: string; pieces: MarkdownPiece[]; references: string };
 
 const DEEPEST = 20;
 const WIDEST = 100;
 const LONGEST = 400_000;
-/** What may name an address or a note. Its name can go over several lines, and the address can stand in the next one. */
-const REFERENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[(?:\\[\s\S]|[^\]\\]){1,999}\]:.*(?:\n.*)?/gm;
-/** HTML is not a language of its own here: it stays the text that it is. */
-const options = { extensions: [gfm({ singleTilde: false }), limitedMarks, { disable: { null: ["htmlFlow", "htmlText"] } }], mdastExtensions: [gfmFromMarkdown()] };
 
-/** Parses untrusted Markdown into safe blocks: no raw HTML, no pictures from elsewhere, hidden characters visible. */
+/**
+ * What may name an address or a note. Its name can go over several lines, and the address can stand
+ * in the next one.
+ */
+const REFERENCE =
+  /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[(?:\\[\s\S]|[^\]\\]){1,999}\]:.*(?:\n.*)?/gm;
+
+/** HTML is not a language of its own here: it stays the text that it is. */
+const options = {
+  extensions: [
+    gfm({ singleTilde: false }),
+    limitedMarks,
+    { disable: { null: ["htmlFlow", "htmlText"] } },
+  ],
+  mdastExtensions: [gfmFromMarkdown()],
+};
+
+/**
+ * Parses untrusted Markdown into safe blocks: no raw HTML, no pictures from elsewhere, hidden
+ * characters visible.
+ */
 export function parseSafeMarkdown(input: string, webLinksOnly = false): MarkdownBlock[] {
   return readMarkdown(input, { webLinksOnly }).pieces.map(({ block }) => block);
 }
 
-/** `writing`: more will come. `before` is what was read of the same text a moment ago: only its end is read again, from the last block that follows an empty line. */
-export function readMarkdown(input: string, { webLinksOnly = false, writing = false }: { webLinksOnly?: boolean; writing?: boolean }, before?: MarkdownText): MarkdownText {
+/**
+ * `writing`: more will come. `before` is what was read of the same text a moment ago: only its end
+ * is read again, from the last block that follows an empty line.
+ */
+export function readMarkdown(
+  input: string,
+  { webLinksOnly = false, writing = false }: { webLinksOnly?: boolean; writing?: boolean },
+  before?: MarkdownText,
+): MarkdownText {
   const text = input.replace(/\r\n?/g, "\n");
-  if (tooHard(text)) return { text, references: "", pieces: [{ block: { kind: "paragraph", parts: [{ kind: "text", text: showHiddenChars(text) }] }, source: text, start: 0 }] };
+  if (tooHard(text))
+    return {
+      text,
+      references: "",
+      pieces: [
+        {
+          block: { kind: "paragraph", parts: [{ kind: "text", text: showHiddenChars(text) }] },
+          source: text,
+          start: 0,
+        },
+      ],
+    };
   // A reference can change what comes before it.
   const references = (text.match(REFERENCE) ?? []).join("\n");
-  const alone = before && !references && !before.references && before.pieces.findLast(({ start }) => /\n[ \t]*\n$/.test(before.text.slice(Math.max(0, start - 100), start)));
+  const alone =
+    before &&
+    !references &&
+    !before.references &&
+    before.pieces.findLast(({ start }) =>
+      /\n[ \t]*\n$/.test(before.text.slice(Math.max(0, start - 100), start)),
+    );
   const from = alone ? alone.start : 0;
-  const kept = before && text.startsWith(before.text.slice(0, from)) ? before.pieces.filter(({ start }) => start < from) : [];
+  const kept =
+    before && text.startsWith(before.text.slice(0, from))
+      ? before.pieces.filter(({ start }) => start < from)
+      : [];
   const start = kept.length ? from : 0;
   const source = writing ? finishMarkdown(text.slice(start)) : text.slice(start);
   const tree = fromMarkdown(source, options);
@@ -65,18 +120,28 @@ export function readMarkdown(input: string, { webLinksOnly = false, writing = fa
   const fresh = tree.children.flatMap((node): MarkdownPiece[] => {
     const block = read.block(node, 0);
     const at = source.lastIndexOf("\n", (node.position?.start.offset ?? 0) - 1) + 1;
-    return block ? [{ block, source: source.slice(at, node.position?.end.offset), start: start + at }] : [];
+    return block
+      ? [{ block, source: source.slice(at, node.position?.end.offset), start: start + at }]
+      : [];
   });
   const same = before?.references === references ? before.pieces : [];
   const pieces = [...kept, ...fresh].map((piece, index) => {
     const old = same[index];
     // While it is written, the end of a text can look the same and mean something else.
-    return old?.source === piece.source && old.start === piece.start && index < kept.length + fresh.length - 1 && index < same.length - 1 ? old : piece;
+    return old?.source === piece.source &&
+      old.start === piece.start &&
+      index < kept.length + fresh.length - 1 &&
+      index < same.length - 1
+      ? old
+      : piece;
   });
   return { text, pieces, references };
 }
 
-/** The parser takes far too long for very many blocks inside each other, whether they begin in one line or each a little further to the right. */
+/**
+ * The parser takes far too long for very many blocks inside each other, whether they begin in one
+ * line or each a little further to the right.
+ */
 function tooHard(text: string): boolean {
   if (text.length > LONGEST) return true;
   /** Where the content of each open list begins. */
@@ -128,7 +193,8 @@ function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, wri
   const definitions = new Map<string, Definition>();
   const used = new Set<string>();
   const look = (node: Nodes) => {
-    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
+    if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, node);
     if (node.type === "linkReference" || node.type === "imageReference") used.add(node.identifier);
     if ("children" in node) node.children.forEach(look);
   };
@@ -137,23 +203,42 @@ function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, wri
   const cut = (node: Nodes) => source.slice(node.position?.start.offset, node.position?.end.offset);
   const plain = (text: string): InlinePart[] => [{ kind: "text", text: showHiddenChars(text) }];
 
-  function link(node: Extract<PhrasingContent, { type: "link" | "linkReference" }>, url: string): InlinePart[] {
+  function link(
+    node: Extract<PhrasingContent, { type: "link" | "linkReference" }>,
+    url: string,
+  ): InlinePart[] {
     const parts = inline(node.children);
     const label = textOf(parts);
     const end = node.position?.end.offset ?? 0;
     // An address without brackets grows letter by letter: it can't be opened before it is whole. A new line ends it.
-    const growing = writing && end >= lastLine && !cut(node).startsWith("[") && /^[*_~`|\s-]*$/.test(source.slice(end).replace(/^\S+/, ""));
+    const growing =
+      writing &&
+      end >= lastLine &&
+      !cut(node).startsWith("[") &&
+      /^[*_~`|\s-]*$/.test(source.slice(end).replace(/^\S+/, ""));
     if (writing && (url === UNFINISHED || growing)) return [{ kind: "unfinished_link", parts }];
     const shown = showHiddenChars(url);
-    const href = shown === url && (!webLinksOnly || /^https?:\/\//i.test(url)) ? safeHref(url) : undefined;
-    if (href) return [{ kind: "link", label: label || href, href, ...(parts.some(({ kind }) => kind !== "text") && { parts }) }];
-    return !url || label === shown || `mailto:${label}` === url ? parts : [...parts, { kind: "text", text: ` (${shown})` }];
+    const href =
+      shown === url && (!webLinksOnly || /^https?:\/\//i.test(url)) ? safeHref(url) : undefined;
+    if (href)
+      return [
+        {
+          kind: "link",
+          label: label || href,
+          href,
+          ...(parts.some(({ kind }) => kind !== "text") && { parts }),
+        },
+      ];
+    return !url || label === shown || `mailto:${label}` === url
+      ? parts
+      : [...parts, { kind: "text", text: ` (${shown})` }];
   }
   function inline(children: PhrasingContent[]): InlinePart[] {
     const out: InlinePart[] = [];
     for (const part of children.flatMap(inlineOf)) {
       const last = out.at(-1);
-      if (part.kind === "text" && last?.kind === "text") out[out.length - 1] = { kind: "text", text: last.text + part.text };
+      if (part.kind === "text" && last?.kind === "text")
+        out[out.length - 1] = { kind: "text", text: last.text + part.text };
       else out.push(part);
     }
     return out;
@@ -188,7 +273,9 @@ function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, wri
   function table(node: Table): MarkdownBlock {
     const [head, ...rows] = node.children.map((row) =>
       row.children.map((cell): TableCell => {
-        const parts = inline(cell.children).map((part) => (part.kind === "text" ? { ...part, text: part.text.replace(/<br ?\/?>/gi, "\n") } : part));
+        const parts = inline(cell.children).map((part) =>
+          part.kind === "text" ? { ...part, text: part.text.replace(/<br ?\/?>/gi, "\n") } : part,
+        );
         return {
           parts,
           source: showHiddenChars(
@@ -201,7 +288,12 @@ function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, wri
       }),
     );
     if (!head || head.length > WIDEST) return { kind: "paragraph", parts: plain(cut(node)) };
-    return { kind: "table", align: head.map((_, index) => node.align?.[index] ?? undefined), head, rows };
+    return {
+      kind: "table",
+      align: head.map((_, index) => node.align?.[index] ?? undefined),
+      head,
+      rows,
+    };
   }
   function blocks(children: RootContent[], depth: number): MarkdownBlock[] {
     return children.flatMap((child) => block(child, depth) ?? []);
@@ -224,17 +316,26 @@ function reader(source: string, nodes: RootContent[], webLinksOnly: boolean, wri
           kind: "list",
           ordered: node.ordered === true,
           start: node.start ?? 1,
-          items: node.children.map((item) => ({ ...(typeof item.checked === "boolean" && { checked: item.checked }), blocks: blocks(item.children, depth + 1) })),
+          items: node.children.map((item) => ({
+            ...(typeof item.checked === "boolean" && { checked: item.checked }),
+            blocks: blocks(item.children, depth + 1),
+          })),
         };
       case "table":
         return table(node);
       case "thematicBreak":
         return { kind: "rule" };
       case "footnoteDefinition":
-        return { kind: "note", label: showHiddenChars(node.label ?? node.identifier), blocks: blocks(node.children, depth + 1) };
+        return {
+          kind: "note",
+          label: showHiddenChars(node.label ?? node.identifier),
+          blocks: blocks(node.children, depth + 1),
+        };
       case "definition":
         // Nothing that was written may be missing without a sign.
-        return used.has(node.identifier) ? undefined : { kind: "paragraph", parts: plain(cut(node)) };
+        return used.has(node.identifier)
+          ? undefined
+          : { kind: "paragraph", parts: plain(cut(node)) };
       default:
         return { kind: "paragraph", parts: plain(cut(node)) };
     }
@@ -252,6 +353,7 @@ export function textOf(parts: InlinePart[]): string {
     })
     .join("");
 }
+
 export function textOfBlock(block: MarkdownBlock): string {
   switch (block.kind) {
     case "heading":
@@ -262,7 +364,9 @@ export function textOfBlock(block: MarkdownBlock): string {
     case "rule":
       return "";
     case "table":
-      return [block.head, ...block.rows].map((row) => row.map(({ parts }) => textOf(parts)).join(", ")).join("\n");
+      return [block.head, ...block.rows]
+        .map((row) => row.map(({ parts }) => textOf(parts)).join(", "))
+        .join("\n");
     case "list":
       return block.items.map((item) => item.blocks.map(textOfBlock).join("\n")).join("\n");
     default:
@@ -274,9 +378,16 @@ export function textOfBlock(block: MarkdownBlock): string {
 export function tableAsMarkdown({ align, head, rows }: MarkdownTable): string {
   const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
   const marks = { left: ":--", right: "--:", center: ":-:", none: "---" };
-  return [line(head.map(({ source }) => source)), line(align.map((side) => marks[side ?? "none"])), ...rows.map((row) => line(head.map((_, place) => row[place]?.source ?? "")))].join("\n");
+  return [
+    line(head.map(({ source }) => source)),
+    line(align.map((side) => marks[side ?? "none"])),
+    ...rows.map((row) => line(head.map((_, place) => row[place]?.source ?? ""))),
+  ].join("\n");
 }
-/** Rows and columns as spreadsheets take them. A cell that would be read as a formula stays text. */
+
+/**
+ * Rows and columns as spreadsheets take them. A cell that would be read as a formula stays text.
+ */
 export function tableAsRows({ head, rows }: MarkdownTable): string {
   const cell = (one?: TableCell) => {
     const text = textOf(one?.parts ?? [])
@@ -284,5 +395,7 @@ export function tableAsRows({ head, rows }: MarkdownTable): string {
       .trim();
     return /^[=+\-@]/.test(text) && !/^[+-]?[\d.,]+\s?%?$/.test(text) ? `'${text}` : text;
   };
-  return [head, ...rows].map((row) => head.map((_, place) => cell(row[place])).join("\t")).join("\n");
+  return [head, ...rows]
+    .map((row) => head.map((_, place) => cell(row[place])).join("\t"))
+    .join("\n");
 }

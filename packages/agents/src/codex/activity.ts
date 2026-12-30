@@ -15,15 +15,32 @@ const kinds: Record<string, ActivityKind> = {
 };
 
 /** What Codex does with its helpers, where it gives no task. */
-const HELPING: Record<string, string> = { wait: "wait for its answer", closeAgent: "end it", resumeAgent: "let it go on" };
+const HELPING: Record<string, string> = {
+  wait: "wait for its answer",
+  closeAgent: "end it",
+  resumeAgent: "let it go on",
+};
+
 function helper(item: Record<string, unknown>) {
   const tool = text(item.tool) ?? "";
-  const answers = Object.values(fields(item.agentsStates)).flatMap((state) => text(fields(state).message) ?? []);
+  const answers = Object.values(fields(item.agentsStates)).flatMap(
+    (state) => text(fields(state).message) ?? [],
+  );
   const task = text(item.prompt) || (HELPING[tool] ?? tool);
-  return { title: `${tool}: ${task}`, input: { prompt: task, agents: rows(item.receiverThreadIds) }, answer: answers.join("\n\n") || undefined };
+  return {
+    title: `${tool}: ${task}`,
+    input: { prompt: task, agents: rows(item.receiverThreadIds) },
+    answer: answers.join("\n\n") || undefined,
+  };
 }
 
-export function activityFor(item: Record<string, unknown>, ownServer: string, completed: boolean, before?: Activity, uncut = false): Activity | undefined {
+export function activityFor(
+  item: Record<string, unknown>,
+  ownServer: string,
+  completed: boolean,
+  before?: Activity,
+  uncut = false,
+): Activity | undefined {
   const id = text(item.id);
   const clip = uncut ? (value: unknown) => value : short;
   const heading = uncut ? (text: string) => text : title;
@@ -52,15 +69,36 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
       .filter((part) => typeof part === "string")
       .join("\n");
   // Codex also reports texts without a word in them.
-  if ((kind === "message" || kind === "thinking") && (!completed || (!words.trim() && !before))) return;
-  const name = text(item.command) ?? text(item.tool) ?? text(item.query) ?? text(fields(changes[0]).path) ?? (words || undefined);
+  if ((kind === "message" || kind === "thinking") && (!completed || (!words.trim() && !before)))
+    return;
+  const name =
+    text(item.command) ??
+    text(item.tool) ??
+    text(item.query) ??
+    text(fields(changes[0]).path) ??
+    (words || undefined);
   const code = item.exitCode;
   const output = text(item.aggregatedOutput) ?? "";
   // Claude Code tells it in the same words.
-  const failure = type === "commandExecution" && typeof code === "number" && code !== 0 ? `Exit code ${code}\n${output}` : undefined;
+  const failure =
+    type === "commandExecution" && typeof code === "number" && code !== 0
+      ? `Exit code ${code}\n${output}`
+      : undefined;
   const help = type === "collabAgentToolCall" ? helper(item) : undefined;
-  const result = failure ?? item.aggregatedOutput ?? item.result ?? item.error ?? item.contentItems ?? item.results ?? help?.answer ?? (words || undefined);
-  const failed = failure !== undefined || item.status === "failed" || item.status === "declined" || item.success === false;
+  const result =
+    failure ??
+    item.aggregatedOutput ??
+    item.result ??
+    item.error ??
+    item.contentItems ??
+    item.results ??
+    help?.answer ??
+    (words || undefined);
+  const failed =
+    failure !== undefined ||
+    item.status === "failed" ||
+    item.status === "declined" ||
+    item.success === false;
   const now = Date.now();
   return {
     id,
@@ -69,16 +107,35 @@ export function activityFor(item: Record<string, unknown>, ownServer: string, co
     begin: before?.begin ?? now,
     status: completed ? (failed ? "failed" : "done") : "running",
     ...(completed && { end: now, result: clip(result) }),
-    ...(!remember && { input: clip(help?.input ?? item.command ?? item.changes ?? item.arguments ?? (type === "webSearch" ? (item.action ?? item.query) : undefined)) }),
+    ...(!remember && {
+      input: clip(
+        help?.input ??
+          item.command ??
+          item.changes ??
+          item.arguments ??
+          (type === "webSearch" ? (item.action ?? item.query) : undefined),
+      ),
+    }),
   };
 }
 
-export function approvalText(method: string, params: Record<string, unknown>, changes: unknown): string | undefined {
+export function approvalText(
+  method: string,
+  params: Record<string, unknown>,
+  changes: unknown,
+): string | undefined {
   if (method === "item/fileChange/requestApproval" && !rows(changes).length) return;
-  if (method === "item/commandExecution/requestApproval" && !text(params.command) && !params.networkApprovalContext) return;
+  if (
+    method === "item/commandExecution/requestApproval" &&
+    !text(params.command) &&
+    !params.networkApprovalContext
+  )
+    return;
   const { threadId: _thread, turnId: _turn, itemId: _item, command, ...details } = params;
   const body = method === "item/fileChange/requestApproval" ? { changes, ...details } : details;
-  const heading = text(command) ?? (method === "item/fileChange/requestApproval" ? "File changes" : "Network access");
+  const heading =
+    text(command) ??
+    (method === "item/fileChange/requestApproval" ? "File changes" : "Network access");
   const full = `${heading}\n\n${JSON.stringify(body, null, 2)}`;
   return Buffer.byteLength(full) <= 32 * 1024 ? full : undefined;
 }

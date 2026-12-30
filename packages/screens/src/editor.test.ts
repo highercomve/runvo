@@ -26,10 +26,34 @@ function device(): Device {
 
 function client() {
   return fakeClient({
-    "pipeline.get": () => ok({ id, project, name: "Example", on: true, version: 4, yaml, images: [], savedInputs: [] }),
-    "pipeline.save": (input) => ok({ id, project, name: "Example", on: true, version: (input.basedOn ?? 0) + 1, images: [], savedInputs: [] }),
-    "agent.list": () => ok([{ login: sampleId<"login">(3), agent: "codex", name: "Codex", state: "ready", slots: 1, working: 0 }]),
-    "agent.choices": () => ok({ models: [{ id: "server-model", name: "Server model", efforts: ["low", "high"] }], at: 1 }),
+    "pipeline.get": () =>
+      ok({ id, project, name: "Example", on: true, version: 4, yaml, images: [], savedInputs: [] }),
+    "pipeline.save": (input) =>
+      ok({
+        id,
+        project,
+        name: "Example",
+        on: true,
+        version: (input.basedOn ?? 0) + 1,
+        images: [],
+        savedInputs: [],
+      }),
+    "agent.list": () =>
+      ok([
+        {
+          login: sampleId<"login">(3),
+          agent: "codex",
+          name: "Codex",
+          state: "ready",
+          slots: 1,
+          working: 0,
+        },
+      ]),
+    "agent.choices": () =>
+      ok({
+        models: [{ id: "server-model", name: "Server model", efforts: ["low", "high"] }],
+        at: 1,
+      }),
   });
 }
 
@@ -38,7 +62,11 @@ test("editor loads, exposes every field group, and gets choices from the server"
   const screen = openEditor(api, device(), { project, pipeline: id });
   await flush();
   expect(screen.now().loading).toBe(false);
-  expect(screen.now().drawing.rows.map((r) => r.steps[0]?.name)).toEqual(["build", "review", "gate"]);
+  expect(screen.now().drawing.rows.map((r) => r.steps[0]?.name)).toEqual([
+    "build",
+    "review",
+    "gate",
+  ]);
   expect(screen.now().fields.map((f) => f.name)).toContain("concurrency.on_conflict");
   screen.pick("review");
   await flush();
@@ -57,13 +85,30 @@ test("editor loads, exposes every field group, and gets choices from the server"
   });
   screen.set("knowledge", "suggest");
   expect(screen.now().fields.find((f) => f.name === "knowledge")?.value).toBe("suggest");
-  expect(screen.now().fields.find((f) => f.name === "agent")?.choices).toMatchObject({ is: "ready", value: [{ id: "codex" }] });
-  expect(screen.now().fields.find((f) => f.name === "model")?.choices).toMatchObject({ is: "ready", value: [{ id: "server-model" }] });
+  expect(screen.now().fields.find((f) => f.name === "agent")?.choices).toMatchObject({
+    is: "ready",
+    value: [{ id: "codex" }],
+  });
+  expect(screen.now().fields.find((f) => f.name === "model")?.choices).toMatchObject({
+    is: "ready",
+    value: [{ id: "server-model" }],
+  });
   screen.set("model", "server-model");
-  expect(screen.now().fields.find((f) => f.name === "effort")?.choices).toMatchObject({ value: [{ id: "low" }, { id: "high" }] });
+  expect(screen.now().fields.find((f) => f.name === "effort")?.choices).toMatchObject({
+    value: [{ id: "low" }, { id: "high" }],
+  });
   screen.askChoicesAgain();
   await flush();
-  expect(api.asked.some((call) => call.action === "agent.choices" && typeof call.input === "object" && call.input !== null && "askAgain" in call.input && call.input.askAgain === true)).toBe(true);
+  expect(
+    api.asked.some(
+      (call) =>
+        call.action === "agent.choices" &&
+        typeof call.input === "object" &&
+        call.input !== null &&
+        "askAgain" in call.input &&
+        call.input.askAgain === true,
+    ),
+  ).toBe(true);
   screen.pick("gate");
   expect(screen.now().fields.map((f) => f.name)).toContain("on_reject");
   screen.close();
@@ -72,7 +117,11 @@ test("editor loads, exposes every field group, and gets choices from the server"
 test("edits, results, step problems, group settings, comments, and undo share one YAML", async () => {
   const screen = openEditor(client(), device(), { project, yaml });
   expect(screen.now().canSave).toBe(true);
-  screen.edit({ do: "add", step: { id: "lint", type: "script", image: "alpine:3", run: "echo lint" }, at: { beside: "build" } });
+  screen.edit({
+    do: "add",
+    step: { id: "lint", type: "script", image: "alpine:3", run: "echo lint" },
+    at: { beside: "build" },
+  });
   const group = screen.now().drawing.rows[0]?.group;
   expect(group).toBe("build-lint");
   screen.pick(group);
@@ -81,7 +130,9 @@ test("edits, results, step problems, group settings, comments, and undo share on
   screen.pick("review");
   const promptBefore = screen.now().fields.find((field) => field.name === "prompt")?.value;
   screen.insertResultOf("build", "prompt");
-  expect(screen.now().fields.find((field) => field.name === "prompt")?.value).not.toEqual(promptBefore);
+  expect(screen.now().fields.find((field) => field.name === "prompt")?.value).not.toEqual(
+    promptBefore,
+  );
   screen.edit({ do: "rename", step: "build", to: "compile" });
   expect(screen.now().yaml).toContain("steps.compile.output");
   expect(screen.now().yaml).toContain("# keep me");
@@ -108,7 +159,13 @@ test("choosing a saved agent keeps the step's knowledge setting", async () => {
           name: "reviewer",
           archived: false,
           pipelines: [],
-          versions: [{ version: 1, purpose: "Review changes", definition: { cli: "codex", instructions: "Review the changes.", knowledge: "off" } }],
+          versions: [
+            {
+              version: 1,
+              purpose: "Review changes",
+              definition: { cli: "codex", instructions: "Review the changes.", knowledge: "off" },
+            },
+          ],
         },
       ]),
   });
@@ -166,7 +223,16 @@ test("drafts can be restored or discarded, and save uses basedOn while preservin
   expect(second.now().yaml).toContain("Unsaved");
   const saved = await second.save();
   expect(saved.ok).toBe(true);
-  expect(api.asked.some((call) => call.action === "pipeline.save" && typeof call.input === "object" && call.input !== null && "basedOn" in call.input && call.input.basedOn === 4)).toBe(true);
+  expect(
+    api.asked.some(
+      (call) =>
+        call.action === "pipeline.save" &&
+        typeof call.input === "object" &&
+        call.input !== null &&
+        "basedOn" in call.input &&
+        call.input.basedOn === 4,
+    ),
+  ).toBe(true);
   second.close();
   const third = openEditor(api, memory, { project, pipeline: id });
   await flush();
@@ -189,7 +255,12 @@ test("copy and given YAML open as new pipelines, while a proposal marks changed 
   example.close();
 
   const proposed = yaml.replace("run: echo hello", "run: echo proposed");
-  const proposal = openEditor(client(), device(), { project, pipeline: id, yaml: proposed, proposal: true });
+  const proposal = openEditor(client(), device(), {
+    project,
+    pipeline: id,
+    yaml: proposed,
+    proposal: true,
+  });
   await flush();
   expect(proposal.now().drawing.rows[0]?.steps[0]?.changed).toBe(true);
   expect(proposal.now().canSave).toBe(true);
@@ -278,7 +349,10 @@ test("lost YAML comments are visible after removing their step", () => {
 });
 
 test("a refused save keeps YAML, reports a changed version, and a second save cannot start", async () => {
-  const api = fakeClient({ "pipeline.save": () => refuse("changed_meanwhile", "Someone saved a newer version."), "agent.list": () => ok([]) });
+  const api = fakeClient({
+    "pipeline.save": () => refuse("changed_meanwhile", "Someone saved a newer version."),
+    "agent.list": () => ok([]),
+  });
   const screen = openEditor(api, device(), { project, yaml });
   screen.set("name", "Changed");
   const before = screen.now().yaml;
@@ -294,7 +368,18 @@ test("a refused save keeps YAML, reports a changed version, and a second save ca
 test("a refused removal or a failed save can be followed by saving; a refused name can't", async () => {
   let answers = 0;
   const api = fakeClient({
-    "pipeline.save": () => (++answers === 1 ? refuse("unavailable", "The server is busy.") : ok({ id, project, name: "New pipeline", on: true, version: 2, images: [], savedInputs: [] })),
+    "pipeline.save": () =>
+      ++answers === 1
+        ? refuse("unavailable", "The server is busy.")
+        : ok({
+            id,
+            project,
+            name: "New pipeline",
+            on: true,
+            version: 2,
+            images: [],
+            savedInputs: [],
+          }),
     "agent.list": () => ok([]),
   });
   const screen = openEditor(api, device(), { project });
@@ -333,10 +418,16 @@ test("hundreds of fixed-seed edits keep YAML and drawing aligned, with exact fir
     const read = pipelineText.read(screen.now().yaml);
     expect(read.ok).toBe(true);
     if (read.ok) {
-      const fromDrawing = screen.now().drawing.rows.map((row) => ({ group: row.group, steps: row.steps.map((step) => ({ name: step.name, type: step.type })) }));
+      const fromDrawing = screen.now().drawing.rows.map((row) => ({
+        group: row.group,
+        steps: row.steps.map((step) => ({ name: step.name, type: step.type })),
+      }));
       const fromYaml = read.value.steps.map((item) => ({
         group: "parallel" in item ? item.id : undefined,
-        steps: ("parallel" in item ? item.parallel : [item]).map((step) => ({ name: step.id, type: step.type })),
+        steps: ("parallel" in item ? item.parallel : [item]).map((step) => ({
+          name: step.id,
+          type: step.type,
+        })),
       }));
       expect(fromDrawing).toEqual(fromYaml);
     }
@@ -353,10 +444,23 @@ test("a remembered draft keeps its base version and detects a newer server versi
   first.set("name", "My draft");
   first.close();
   const stored = memory.remember.get(`runvo:editor:${project}:${id}`);
-  expect(JSON.parse(stored ?? "")).toMatchObject({ basedOn: 4, yaml: expect.stringContaining("My draft") });
+  expect(JSON.parse(stored ?? "")).toMatchObject({
+    basedOn: 4,
+    yaml: expect.stringContaining("My draft"),
+  });
   const newerYaml = yaml.replace("name: Example", "name: From someone else");
   const api = fakeClient({
-    "pipeline.get": () => ok({ id, project, name: "From someone else", on: true, version: 5, yaml: newerYaml, images: [], savedInputs: [] }),
+    "pipeline.get": () =>
+      ok({
+        id,
+        project,
+        name: "From someone else",
+        on: true,
+        version: 5,
+        yaml: newerYaml,
+        images: [],
+        savedInputs: [],
+      }),
     "pipeline.save": () => refuse("changed_meanwhile", "A newer version exists."),
   });
   const second = openEditor(api, memory, { project, pipeline: id });
@@ -373,10 +477,28 @@ test("a conflict offers taking the newer version with Undo, or an explicit save 
   let serverVersion = 4;
   let serverYaml = yaml;
   const api = fakeClient({
-    "pipeline.get": () => ok({ id, project, name: "Example", on: true, version: serverVersion, yaml: serverYaml, images: [], savedInputs: [] }),
+    "pipeline.get": () =>
+      ok({
+        id,
+        project,
+        name: "Example",
+        on: true,
+        version: serverVersion,
+        yaml: serverYaml,
+        images: [],
+        savedInputs: [],
+      }),
     "pipeline.save": (input) =>
       input.basedOn === serverVersion
-        ? ok({ id, project, name: "Example", on: true, version: serverVersion + 1, images: [], savedInputs: [] })
+        ? ok({
+            id,
+            project,
+            name: "Example",
+            on: true,
+            version: serverVersion + 1,
+            images: [],
+            savedInputs: [],
+          })
         : refuse("changed_meanwhile", "A newer version exists."),
   });
   const screen = openEditor(api, device(), { project, pipeline: id });
@@ -395,7 +517,9 @@ test("a conflict offers taking the newer version with Undo, or an explicit save 
   serverYaml = yaml.replace("name: Example", "name: Theirs again");
   expect((await screen.save()).ok).toBe(false);
   expect((await screen.saveAnyway()).ok).toBe(true);
-  expect(api.asked.filter((call) => call.action === "pipeline.save").at(-1)?.input).toMatchObject({ basedOn: 6 });
+  expect(api.asked.filter((call) => call.action === "pipeline.save").at(-1)?.input).toMatchObject({
+    basedOn: 6,
+  });
   screen.close();
 });
 
@@ -413,8 +537,13 @@ test("field kinds distinguish choices, pairs, inputs, text lists, and condition 
       { id: "skip", name: "Skip the new one" },
     ],
   });
-  expect(screen.now().fields.find((field) => field.name === "inputs")?.choices).toMatchObject({ is: "ready", value: [{ id: "string" }, { id: "number" }, { id: "boolean" }] });
-  expect(screen.now().fields.find((field) => field.name === "workspace.ref")?.label).toBe("Branch, tag or commit");
+  expect(screen.now().fields.find((field) => field.name === "inputs")?.choices).toMatchObject({
+    is: "ready",
+    value: [{ id: "string" }, { id: "number" }, { id: "boolean" }],
+  });
+  expect(screen.now().fields.find((field) => field.name === "workspace.ref")?.label).toBe(
+    "Branch, tag or commit",
+  );
   screen.pick("review");
   await flush();
   expect(screen.now().fields.find((field) => field.name === "env")?.kind).toBe("pairs");
@@ -435,10 +564,16 @@ test("field kinds distinguish choices, pairs, inputs, text lists, and condition 
       { id: "steps.build.output", name: "build result" },
     ]),
   });
-  expect(screen.now().fields.find((field) => field.name === "interaction.permissions")?.label).toBe("Commands and file changes");
+  expect(screen.now().fields.find((field) => field.name === "interaction.permissions")?.label).toBe(
+    "Commands and file changes",
+  );
   expect(screen.now().fields.find((field) => field.name === "timeout")?.help).toContain("10m");
-  expect(screen.now().fields.find((field) => field.name === "resources.memory")?.help).toContain("512mb");
-  expect(screen.now().fields.find((field) => field.name === "network")?.help).toContain("github.com");
+  expect(screen.now().fields.find((field) => field.name === "resources.memory")?.help).toContain(
+    "512mb",
+  );
+  expect(screen.now().fields.find((field) => field.name === "network")?.help).toContain(
+    "github.com",
+  );
   screen.close();
 });
 
@@ -481,7 +616,9 @@ test("the editor saves other changes to steps with model lists without losing th
   const api = client();
   const screen = openEditor(api, device(), {
     project,
-    yaml: yaml.replace("agent: codex", "pick_from: building\n    other_maker_than: build").replace("run: echo hello", "run: echo hello\n    fix: {pick_from: building}"),
+    yaml: yaml
+      .replace("agent: codex", "pick_from: building\n    other_maker_than: build")
+      .replace("run: echo hello", "run: echo hello\n    fix: {pick_from: building}"),
   });
   screen.pick("review");
   expect(screen.now().fields.some(({ name }) => name === "agent")).toBe(false);
@@ -491,7 +628,10 @@ test("the editor saves other changes to steps with model lists without losing th
   expect(api.asked.find(({ action }) => action === "pipeline.save")?.input).toMatchObject({
     yaml: expect.stringContaining("pick_from: building\n    other_maker_than: build"),
   });
-  expect(pipelineText.read(screen.now().yaml)).toMatchObject({ ok: true, value: { steps: [{ fix: { pick_from: "building" } }, {}, {}] } });
+  expect(pipelineText.read(screen.now().yaml)).toMatchObject({
+    ok: true,
+    value: { steps: [{ fix: { pick_from: "building" } }, {}, {}] },
+  });
   screen.close();
 });
 
@@ -536,8 +676,19 @@ steps:
 `;
   const api = fakeClient({
     "agent.model_lists": () => ok([{ name: "building", version: 3, levels }]),
-    "pipeline.get": () => ok({ id, project, name: "Model picks", on: true, version: 4, yaml: source, images: [], savedInputs: [] }),
-    "pipeline.save": () => ok({ id, project, name: "Model picks", on: true, version: 5, images: [], savedInputs: [] }),
+    "pipeline.get": () =>
+      ok({
+        id,
+        project,
+        name: "Model picks",
+        on: true,
+        version: 4,
+        yaml: source,
+        images: [],
+        savedInputs: [],
+      }),
+    "pipeline.save": () =>
+      ok({ id, project, name: "Model picks", on: true, version: 5, images: [], savedInputs: [] }),
   });
   const screen = openEditor(api, device(), { project, pipeline: id });
   try {
@@ -546,8 +697,12 @@ steps:
     expect(screen.now().canSave).toBe(true);
     screen.pick("review");
     screen.set("model_mode", "automatic");
-    expect(screen.now().fields.find((field) => field.name === "pick_from")).toMatchObject({ value: "building" });
-    expect(screen.now().fields.find((field) => field.name === "other_maker_than")?.choices).toMatchObject({ value: [{ id: "maker" }] });
+    expect(screen.now().fields.find((field) => field.name === "pick_from")).toMatchObject({
+      value: "building",
+    });
+    expect(
+      screen.now().fields.find((field) => field.name === "other_maker_than")?.choices,
+    ).toMatchObject({ value: [{ id: "maker" }] });
     screen.set("other_maker_than", "maker");
     screen.set("pick_from", []);
     expect(screen.now().fields.find((field) => field.name === "pick_from")?.value).toBe("building");
@@ -558,14 +713,25 @@ steps:
     expect(screen.now().fields.find((field) => field.name === "effort")?.value).toBe("low");
     screen.set("model_mode", "automatic");
     expect(screen.now().fields.find((field) => field.name === "pick_from")?.value).toEqual(custom);
-    expect(screen.now().fields.find((field) => field.name === "other_maker_than")?.value).toBe("maker");
+    expect(screen.now().fields.find((field) => field.name === "other_maker_than")?.value).toBe(
+      "maker",
+    );
     screen.pick("check");
     screen.set("fix.model_mode", "automatic");
     screen.set("fix.other_maker_than", "review");
     screen.pick("checks");
     screen.set("fix.pick_from", custom);
-    screen.typeYaml(screen.now().yaml.replace("other_maker_than: maker", "other_maker_than: maker # Keep the earlier CLI out"));
-    expect(screen.now().fields.find((field) => field.name === "fix.pick_from")?.value).toEqual(custom);
+    screen.typeYaml(
+      screen
+        .now()
+        .yaml.replace(
+          "other_maker_than: maker",
+          "other_maker_than: maker # Keep the earlier CLI out",
+        ),
+    );
+    expect(screen.now().fields.find((field) => field.name === "fix.pick_from")?.value).toEqual(
+      custom,
+    );
     expect((await screen.save()).ok).toBe(true);
     const sent = api.asked.find(({ action }) => action === "pipeline.save")?.input;
     expect(sent).toMatchObject({ id, project, basedOn: 4, yaml: screen.now().yaml });
@@ -595,13 +761,21 @@ test.each([[[[preferred], [alternate], [fallback]]], [[[preferred, alternate], [
   "unchecked choices keep their places and ties while the YAML only holds checked choices (%j)",
   (levels) => {
     const api = client();
-    const screen = openEditor(api, device(), { project, yaml: yaml.replace("agent: codex", `pick_from: ${JSON.stringify(levels)}`) });
+    const screen = openEditor(api, device(), {
+      project,
+      yaml: yaml.replace("agent: codex", `pick_from: ${JSON.stringify(levels)}`),
+    });
     const pick = () => screen.now().fields.find((field) => field.kind === "model-pick");
     const toggle = (choice: typeof preferred | typeof alternate) => {
       const draft = pick()?.draft;
       if (!draft) throw new Error("Missing choices");
       const key = modelChoiceKey(choice);
-      screen.set("model_levels", { ...draft, unchecked: draft.unchecked.includes(key) ? draft.unchecked.filter((item) => item !== key) : [...draft.unchecked, key] });
+      screen.set("model_levels", {
+        ...draft,
+        unchecked: draft.unchecked.includes(key)
+          ? draft.unchecked.filter((item) => item !== key)
+          : [...draft.unchecked, key],
+      });
     };
     try {
       screen.pick("review");
@@ -628,11 +802,28 @@ test.each([[[[preferred], [alternate], [fallback]]], [[[preferred, alternate], [
 test("renames and undo keep both model modes and reload direct model choices", async () => {
   const api = fakeClient({
     "agent.model_lists": () => ok([{ name: "building", version: 1, levels: [[alternate]] }]),
-    "agent.list": () => ok([{ login: sampleId<"login">(3), agent: "codex", name: "Codex", state: "ready", slots: 1, working: 0 }]),
-    "agent.choices": () => ok({ models: [{ id: "server-model", name: "Server model", efforts: ["low", "high"] }], at: 1 }),
+    "agent.list": () =>
+      ok([
+        {
+          login: sampleId<"login">(3),
+          agent: "codex",
+          name: "Codex",
+          state: "ready",
+          slots: 1,
+          working: 0,
+        },
+      ]),
+    "agent.choices": () =>
+      ok({
+        models: [{ id: "server-model", name: "Server model", efforts: ["low", "high"] }],
+        at: 1,
+      }),
   });
   const source = yaml
-    .replace("  - id: review", "  - {id: maker, type: agent, agent: claude, prompt: Make it}\n  - id: review")
+    .replace(
+      "  - id: review",
+      "  - {id: maker, type: agent, agent: claude, prompt: Make it}\n  - id: review",
+    )
     .replace("agent: codex", "agent: codex\n    model: server-model\n    effort: low");
   const screen = openEditor(api, device(), { project, yaml: source });
   const field = (name: string) => screen.now().fields.find((field) => field.name === name);
@@ -642,8 +833,14 @@ test("renames and undo keep both model modes and reload direct model choices", a
     screen.set("model_mode", "automatic");
     screen.undo();
     await flush();
-    expect(field("model")).toMatchObject({ value: "server-model", choices: { value: [{ id: "server-model" }] } });
-    expect(field("effort")).toMatchObject({ value: "low", choices: { value: [{ id: "low" }, { id: "high" }] } });
+    expect(field("model")).toMatchObject({
+      value: "server-model",
+      choices: { value: [{ id: "server-model" }] },
+    });
+    expect(field("effort")).toMatchObject({
+      value: "low",
+      choices: { value: [{ id: "low" }, { id: "high" }] },
+    });
     screen.set("model_mode", "automatic");
     screen.set("other_maker_than", "maker");
     screen.typeYaml(screen.now().yaml.replace("id: review", "id: review # its name"));
@@ -682,11 +879,24 @@ test("a pipeline can refresh the list used by a saved agent and retry when the l
         },
       ]),
     "agent.model_lists": () => ok(lists),
-    "pipeline.get": () => ok({ id, project, name: "Example", on: true, version: 4, yaml: source, images: [], savedInputs: [] }),
+    "pipeline.get": () =>
+      ok({
+        id,
+        project,
+        name: "Example",
+        on: true,
+        version: 4,
+        yaml: source,
+        images: [],
+        savedInputs: [],
+      }),
     "pipeline.save": () =>
       lists.length
         ? ok({ id, project, name: "Example", on: true, version: 5, images: [], savedInputs: [] })
-        : refuse("invalid", 'There is no model list named "building".', { step: "review", field: "pick_from" }),
+        : refuse("invalid", 'There is no model list named "building".', {
+            step: "review",
+            field: "pick_from",
+          }),
   });
   const screen = openEditor(api, device(), { project, pipeline: id });
   try {
@@ -698,7 +908,9 @@ test("a pipeline can refresh the list used by a saved agent and retry when the l
     api.tell({ number: 1, is: "changed", what: "agents" });
     expect(screen.now().canSave).toBe(true);
     expect((await screen.save()).ok).toBe(true);
-    expect(api.asked.filter(({ action }) => action === "pipeline.save").map(({ input }) => input)).toEqual([
+    expect(
+      api.asked.filter(({ action }) => action === "pipeline.save").map(({ input }) => input),
+    ).toEqual([
       { project, id, basedOn: 4, yaml: source },
       { project, id, basedOn: 4, yaml: source },
     ]);
@@ -710,7 +922,8 @@ test("a pipeline can refresh the list used by a saved agent and retry when the l
 test("an inline model list edits and restores the quota policy in YAML", async () => {
   const screen = openEditor(
     fakeClient({
-      "agent.model_lists": () => ok([{ name: "building", version: 1, levels: [[{ agent: "codex", model: "gpt" }]] }]),
+      "agent.model_lists": () =>
+        ok([{ name: "building", version: 1, levels: [[{ agent: "codex", model: "gpt" }]] }]),
     }),
     device(),
     { project, yaml: yaml.replace("agent: codex", "pick_from: [[{agent: codex, model: gpt}]]") },
@@ -719,7 +932,9 @@ test("an inline model list edits and restores the quota policy in YAML", async (
     await flush();
     screen.pick("review");
     screen.set("on_limit", "next");
-    expect(screen.now().fields.find(({ name }) => name === "pick_from")).toMatchObject({ onLimit: "next" });
+    expect(screen.now().fields.find(({ name }) => name === "pick_from")).toMatchObject({
+      onLimit: "next",
+    });
     expect(screen.now().yaml).toContain("on_limit: next");
     screen.set("model_mode", "one");
     expect(screen.now().yaml).not.toContain("on_limit");
@@ -737,7 +952,11 @@ test("an example with no agent opens as an editable drawing and needs an agent b
   const browser = device();
   const seed = yaml.replace("    agent: codex\n", "");
   const screen = openEditor(api, browser, { project, example: "Missing agent", yaml: seed });
-  expect(screen.now().drawing.rows.map(({ steps }) => steps[0]?.name)).toEqual(["build", "review", "gate"]);
+  expect(screen.now().drawing.rows.map(({ steps }) => steps[0]?.name)).toEqual([
+    "build",
+    "review",
+    "gate",
+  ]);
   expect(screen.now().canSave).toBe(false);
   expect(screen.now().problems[0]?.text).toContain("Choose an agent");
   screen.pick("review");
@@ -757,7 +976,10 @@ test("an example with no agent opens as an editable drawing and needs an agent b
 test("an example locks its drawing on invalid references, even with an agent choice still open", () => {
   const screen = openEditor(client(), device(), { project, example: "Example", yaml });
   try {
-    screen.typeYaml(yaml.replace("    agent: codex\n", "") + '\n  - { id: extra, type: script, image: alpine, run: echo, env: { TEXT: "${{ steps.missing.output }}" } }\n');
+    screen.typeYaml(
+      yaml.replace("    agent: codex\n", "") +
+        '\n  - { id: extra, type: script, image: alpine, run: echo, env: { TEXT: "${{ steps.missing.output }}" } }\n',
+    );
     expect(screen.now().yamlBroken?.at?.line).toBeDefined();
     expect(screen.now().canSave).toBe(false);
   } finally {
@@ -781,7 +1003,11 @@ steps:
     expect(screen.now().canSave).toBe(false);
     expect(screen.now().problems[0]?.text).toContain("Choose an agent");
     screen.typeYaml(seed.replace("    fix:", "    network: [example.org]\n    fix:"));
-    expect(screen.now().yamlBroken?.at).toMatchObject({ line: 4, step: "check", field: "replay_safe" });
+    expect(screen.now().yamlBroken?.at).toMatchObject({
+      line: 4,
+      step: "check",
+      field: "replay_safe",
+    });
     expect(screen.now().canSave).toBe(false);
     screen.typeYaml(seed.replace("rounds: 2", "agent: codex, rounds: 2"));
     expect(screen.now().canSave).toBe(true);
@@ -794,7 +1020,19 @@ test("the editor shows, changes and keeps what the runs are called, also when a 
   const title = "#${{ inputs.number }} ${{ steps.build.output }}";
   const api = fakeClient({
     "pipeline.get": () =>
-      ok({ id, project, name: "Example", on: true, version: 4, yaml: yaml.replace("steps:", `title: "${title}"\ninputs:\n  number: { type: number }\nsteps:`), images: [], savedInputs: [] }),
+      ok({
+        id,
+        project,
+        name: "Example",
+        on: true,
+        version: 4,
+        yaml: yaml.replace(
+          "steps:",
+          `title: "${title}"\ninputs:\n  number: { type: number }\nsteps:`,
+        ),
+        images: [],
+        savedInputs: [],
+      }),
     "agent.list": () => ok([]),
   });
   const screen = openEditor(api, device(), { project, pipeline: id });

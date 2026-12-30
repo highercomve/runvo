@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { isPublicIPv4, readOutsideFile } from "./addresses";
 
 const dirs: string[] = [];
+
 function tempFile(content?: string): string {
   const dir = mkdtempSync(join(tmpdir(), "runvo-outside-test-"));
   dirs.push(dir);
@@ -20,7 +21,18 @@ afterEach(() => {
 test("isPublicIPv4 accepts public IPv4 and rejects private, reserved and non-IPv4 values", () => {
   expect(isPublicIPv4("1.2.3.4")).toBe(true);
   expect(isPublicIPv4("9.9.9.9")).toBe(true);
-  for (const bad of ["127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "100.64.0.1", "169.254.0.1", "0.0.0.0", "::1", "not-an-ip", "203.0.113.1"]) {
+  for (const bad of [
+    "127.0.0.1",
+    "10.0.0.1",
+    "192.168.1.1",
+    "172.16.0.1",
+    "100.64.0.1",
+    "169.254.0.1",
+    "0.0.0.0",
+    "::1",
+    "not-an-ip",
+    "203.0.113.1",
+  ]) {
     expect(isPublicIPv4(bad)).toBe(false);
   }
 });
@@ -32,12 +44,33 @@ test("readOutsideFile validates freshness, shape and public IPv4 addresses with 
 
   expect(readOutsideFile(tempFile(), now)).toBeUndefined();
   expect(readOutsideFile(tempFile("not json"), now)).toBeUndefined();
-  expect(readOutsideFile(tempFile(JSON.stringify({ addresses: ["1.2.3.4"] })), now)).toBeUndefined();
-  expect(readOutsideFile(tempFile(JSON.stringify({ addresses: ["1.2.3.4", "127.0.0.1"], readAt: t0 })), now)).toBeUndefined();
-  expect(readOutsideFile(tempFile(JSON.stringify({ addresses: ["192.168.0.1"], readAt: t0 })), now)).toBeUndefined();
-  expect(readOutsideFile(tempFile(JSON.stringify({ addresses: ["not-an-ip"], readAt: t0 })), now)).toBeUndefined();
-  expect(readOutsideFile(tempFile(JSON.stringify({ addresses: ["1.2.3.4"], readAt: t0 - oneDay - 1 })), now)).toBeUndefined();
-  expect(readOutsideFile(tempFile(JSON.stringify({ addresses: ["5.6.7.8", "1.2.3.4", "1.2.3.4"], readAt: t0 - 1000 })), now)).toEqual(["1.2.3.4", "5.6.7.8"]);
+  expect(
+    readOutsideFile(tempFile(JSON.stringify({ addresses: ["1.2.3.4"] })), now),
+  ).toBeUndefined();
+  expect(
+    readOutsideFile(
+      tempFile(JSON.stringify({ addresses: ["1.2.3.4", "127.0.0.1"], readAt: t0 })),
+      now,
+    ),
+  ).toBeUndefined();
+  expect(
+    readOutsideFile(tempFile(JSON.stringify({ addresses: ["192.168.0.1"], readAt: t0 })), now),
+  ).toBeUndefined();
+  expect(
+    readOutsideFile(tempFile(JSON.stringify({ addresses: ["not-an-ip"], readAt: t0 })), now),
+  ).toBeUndefined();
+  expect(
+    readOutsideFile(
+      tempFile(JSON.stringify({ addresses: ["1.2.3.4"], readAt: t0 - oneDay - 1 })),
+      now,
+    ),
+  ).toBeUndefined();
+  expect(
+    readOutsideFile(
+      tempFile(JSON.stringify({ addresses: ["5.6.7.8", "1.2.3.4", "1.2.3.4"], readAt: t0 - 1000 })),
+      now,
+    ),
+  ).toEqual(["1.2.3.4", "5.6.7.8"]);
 });
 
 test("a link, a pipe or a big file is never read as the outside address", () => {
@@ -59,6 +92,9 @@ test("a link, a pipe or a big file is never read as the outside address", () => 
   expect(readOutsideFile(pipe, now)).toBeUndefined();
 
   const huge = join(dir, "huge.json");
-  writeFileSync(huge, `${JSON.stringify({ addresses: ["1.2.3.4"], readAt: t0 })}${" ".repeat(5000)}`);
+  writeFileSync(
+    huge,
+    `${JSON.stringify({ addresses: ["1.2.3.4"], readAt: t0 })}${" ".repeat(5000)}`,
+  );
   expect(readOutsideFile(huge, now)).toBeUndefined();
 });

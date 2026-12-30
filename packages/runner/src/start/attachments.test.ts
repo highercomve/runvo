@@ -20,12 +20,23 @@ afterEach(async () => {
 });
 
 const conversation = Bun.randomUUIDv7() as ConversationId;
+
 const message = (files: Record<string, string>, id = "message-1"): Attachments => ({
   conversation,
   message: id,
-  files: Object.entries(files).map(([name, text]) => ({ name, size: Buffer.byteLength(text), hash: createHash("sha256").update(text).digest("hex") })),
+  files: Object.entries(files).map(([name, text]) => ({
+    name,
+    size: Buffer.byteLength(text),
+    hash: createHash("sha256").update(text).digest("hex"),
+  })),
 });
-const piece = (file: number, from: number, text: string) => ({ file, from, data: Buffer.from(text).toString("base64") });
+
+const piece = (file: number, from: number, text: string) => ({
+  file,
+  from,
+  data: Buffer.from(text).toString("base64"),
+});
+
 /** Answers every wish with the next few bytes. */
 async function give(files: Record<string, string>, id?: string, size = 3) {
   const what = message(files, id);
@@ -37,20 +48,29 @@ async function give(files: Record<string, string>, id?: string, size = 3) {
   }
   return answer;
 }
-const inside = (id = "message-1") => readdir(join(root, "attachments", id)).then((names) => names.sort());
+
+const inside = (id = "message-1") =>
+  readdir(join(root, "attachments", id)).then((names) => names.sort());
 
 test("the files come piece by piece and are seen only when all are whole; nobody else may write them", async () => {
   const files = { "a.txt": "first file", "b (2).txt": "", "c.txt": "third" };
   const what = message(files);
   expect(await attach(root, what)).toEqual({ ok: true, value: { wants: { file: 0, from: 0 } } });
   await attach(root, what, piece(0, 0, "first"));
-  await expect(stat(join(root, "attachments", "message-1"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(root, "attachments", "message-1"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   // Twice, and one too early: both change nothing.
   await attach(root, what, piece(0, 0, "first"));
-  expect(await attach(root, what, piece(0, 8, "le"))).toEqual({ ok: true, value: { wants: { file: 0, from: 5 } } });
+  expect(await attach(root, what, piece(0, 8, "le"))).toEqual({
+    ok: true,
+    value: { wants: { file: 0, from: 5 } },
+  });
   expect(await give(files)).toEqual({ ok: true, value: {} });
   expect(await inside()).toEqual(["a.txt", "b (2).txt", "c.txt"]);
-  expect(await readFile(join(root, "attachments", "message-1", "a.txt"), "utf8")).toBe("first file");
+  expect(await readFile(join(root, "attachments", "message-1", "a.txt"), "utf8")).toBe(
+    "first file",
+  );
   expect((await stat(join(root, "attachments", "message-1", "a.txt"))).mode & 0o777).toBe(0o444);
   expect(await give(files)).toEqual({ ok: true, value: {} });
   expect(await readdir(join(root, "attaching"))).toEqual([]);
@@ -70,7 +90,9 @@ test("after a crash before the files are shown, handing over again ends well", a
     throw new Error("power lost");
   });
   await expect(give({ "a.txt": "text" })).rejects.toThrow("power lost");
-  await expect(stat(join(root, "attachments", "message-1"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(stat(join(root, "attachments", "message-1"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(await give({ "a.txt": "text" })).toEqual({ ok: true, value: {} });
   expect(await inside()).toEqual(["a.txt"]);
 });
@@ -89,9 +111,13 @@ test("a name can't leave the folder, and two equal ones are refused", () => {
   const good = message({ "a.txt": "x" });
   expect(attachments.safeParse(good).success).toBe(true);
   const [file] = good.files;
-  for (const name of ["../a", "a/b", "..", ".", "", "a\\b", "a\0", "a\u202Eb", "x".repeat(256)]) expect(attachments.safeParse({ ...good, files: [{ ...file, name }] }).success).toBe(false);
-  expect(attachments.safeParse({ ...good, files: [file, { ...file, name: "A.TXT" }] }).success).toBe(false);
-  for (const id of ["..", "a/b", ""]) expect(attachments.safeParse({ ...good, message: id }).success).toBe(false);
+  for (const name of ["../a", "a/b", "..", ".", "", "a\\b", "a\0", "a\u202Eb", "x".repeat(256)])
+    expect(attachments.safeParse({ ...good, files: [{ ...file, name }] }).success).toBe(false);
+  expect(
+    attachments.safeParse({ ...good, files: [file, { ...file, name: "A.TXT" }] }).success,
+  ).toBe(false);
+  for (const id of ["..", "a/b", ""])
+    expect(attachments.safeParse({ ...good, message: id }).success).toBe(false);
 });
 
 test("what the agent made in the place of the attachments stays, and a link there is never followed", async () => {
@@ -101,7 +127,10 @@ test("what the agent made in the place of the attachments stays, and a link ther
   await mkdir(join(root, "attaching", "left"), { recursive: true });
   await attachmentsPlace(root, workspace, "one");
   expect((await stat(join(workspace, "attachments"))).isDirectory()).toBe(true);
-  expect(await readdir(workspace).then((names) => names.sort())).toEqual(["attachments", "attachments-one"]);
+  expect(await readdir(workspace).then((names) => names.sort())).toEqual([
+    "attachments",
+    "attachments-one",
+  ]);
   expect(await readdir(root).then((names) => names.sort())).toEqual(["attachments", "workspace"]);
   await writeFile(join(workspace, "attachments", "own"), "mine");
   await attachmentsPlace(root, workspace, "two");
@@ -118,5 +147,7 @@ test("only the attachments of the named messages are deleted, and a conversation
   expect(await readdir(join(root, "attachments"))).toEqual(["two"]);
   expect(await readdir(join(root, "attaching"))).toEqual([]);
   await tidyAttachments(join(base, "nobody"), ["one"]);
-  await expect(attach(join(base, "nobody"), message({ "a.txt": "a" }))).rejects.toThrow("no private folder");
+  await expect(attach(join(base, "nobody"), message({ "a.txt": "a" }))).rejects.toThrow(
+    "no private folder",
+  );
 });

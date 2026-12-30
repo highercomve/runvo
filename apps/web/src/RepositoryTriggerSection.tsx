@@ -21,8 +21,20 @@ import { useScreen } from "./useScreen";
 
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
-const kinds = { pr: "Pull requests", push: "Pushes", issue: "Issues", label: "Labels", comment: "Comments", review: "Reviews" };
-const gitlabActions: Record<(typeof githubKinds)[number], readonly (typeof githubActions)[number][]> = {
+
+const kinds = {
+  pr: "Pull requests",
+  push: "Pushes",
+  issue: "Issues",
+  label: "Labels",
+  comment: "Comments",
+  review: "Reviews",
+};
+
+const gitlabActions: Record<
+  (typeof githubKinds)[number],
+  readonly (typeof githubActions)[number][]
+> = {
   pr: ["opened", "updated", "reopened", "closed"],
   push: ["pushed"],
   issue: ["opened", "reopened", "edited"],
@@ -30,7 +42,15 @@ const gitlabActions: Record<(typeof githubKinds)[number], readonly (typeof githu
   comment: ["created", "edited"],
   review: ["approved", "unapproved"],
 };
-const defaults: GitHubSettings = { name: "", repository: "", connection: "", filter: { kinds: ["pr"], actions: ["opened", "updated"] }, paths: {} };
+
+const defaults: GitHubSettings = {
+  name: "",
+  repository: "",
+  connection: "",
+  filter: { kinds: ["pr"], actions: ["opened", "updated"] },
+  paths: {},
+};
+
 const split = (value: string) =>
   value
     .split(",")
@@ -38,11 +58,33 @@ const split = (value: string) =>
     .filter(Boolean);
 
 const providers = {
-  github: { name: "GitHub", settings: githubSettings, subscriptions: githubSubscriptions, path: "Repository", example: "owner/repository" },
-  gitlab: { name: "GitLab", settings: gitlabSettings, subscriptions: gitlabSubscriptions, path: "Project path", example: "group/subgroup/project" },
+  github: {
+    name: "GitHub",
+    settings: githubSettings,
+    subscriptions: githubSubscriptions,
+    path: "Repository",
+    example: "owner/repository",
+  },
+  gitlab: {
+    name: "GitLab",
+    settings: gitlabSettings,
+    subscriptions: gitlabSubscriptions,
+    path: "Project path",
+    example: "group/subgroup/project",
+  },
 };
 
-function Setup({ kind, item, secret, done }: { kind: EventProvider; item: Pick<TriggerView, "settings" | "address" | "connected">; secret?: string; done?: () => void }) {
+function Setup({
+  kind,
+  item,
+  secret,
+  done,
+}: {
+  kind: EventProvider;
+  item: Pick<TriggerView, "settings" | "address" | "connected">;
+  secret?: string;
+  done?: () => void;
+}) {
   const provider = providers[kind];
   const settings = provider.settings.safeParse(item.settings);
   if (!settings.success) return null;
@@ -86,8 +128,13 @@ function Setup({ kind, item, secret, done }: { kind: EventProvider; item: Pick<T
         </li>
         {!gitlab && ssl}
         <li>
-          <strong>{gitlab ? "Trigger" : "Events"}</strong> {!gitlab && "Choose “Let me select individual events.” "}Tick {provider.subscriptions(settings.data.filter).join(", ")}.
-          {gitlab && settings.data.filter.kinds.some((kind) => kind === "issue" || kind === "label") ? <p>Older GitLab versions call work item events “Issue events.”</p> : null}
+          <strong>{gitlab ? "Trigger" : "Events"}</strong>{" "}
+          {!gitlab && "Choose “Let me select individual events.” "}Tick{" "}
+          {provider.subscriptions(settings.data.filter).join(", ")}.
+          {gitlab &&
+          settings.data.filter.kinds.some((kind) => kind === "issue" || kind === "label") ? (
+            <p>Older GitLab versions call work item events “Issue events.”</p>
+          ) : null}
         </li>
         {gitlab ? (
           ssl
@@ -106,7 +153,12 @@ function Setup({ kind, item, secret, done }: { kind: EventProvider; item: Pick<T
 function sinceWords(at: number) {
   const date = new Date(at);
   const today = date.toDateString() === new Date().toDateString();
-  return date.toLocaleString(undefined, { ...(!today && { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return date.toLocaleString(undefined, {
+    ...(!today && { day: "numeric", month: "short" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
 }
 
 export function RepositoryTriggerSection({
@@ -126,12 +178,17 @@ export function RepositoryTriggerSection({
 }) {
   const provider = providers[kind];
   const { name } = provider;
-  const { screen, state } = useScreen(() => openTriggerList(client, { project, pipeline }, kind), [client, project, pipeline, kind]);
+  const { screen, state } = useScreen(
+    () => openTriggerList(client, { project, pipeline }, kind),
+    [client, project, pipeline, kind],
+  );
   useTriggerTarget(state?.items);
   const [connections, setConnections] = useState<ConnectionView[]>([]);
   const [draft, setDraft] = useState<GitHubSettings>();
   const review = !!reviewOrigin && Object.hasOwn(inputRules, "pr_url");
-  const reviewConnections = connections.filter(({ address, on, state }) => address === reviewOrigin && on && state !== "broken");
+  const reviewConnections = connections.filter(
+    ({ address, on, state }) => address === reviewOrigin && on && state !== "broken",
+  );
   const [newOff, setNewOff] = useState(false);
   const [editing, setEditing] = useState<TriggerView>();
   const [rotateDraft, setRotateDraft] = useState(false);
@@ -158,7 +215,11 @@ export function RepositoryTriggerSection({
     const item = state?.items?.find(({ id }) => id === target);
     if (!item && target !== kind) return;
     const draft = preparedDraft();
-    const parsed = programTriggerSave.safeParse({ ...(typeof draft === "object" && draft), id: item?.id, pipeline }).data;
+    const parsed = programTriggerSave.safeParse({
+      ...(typeof draft === "object" && draft),
+      id: item?.id,
+      pipeline,
+    }).data;
     if (!parsed || parsed.kind !== kind) return;
     opened.current = true;
     const { rotate, ...settings } = parsed.settings;
@@ -166,7 +227,11 @@ export function RepositoryTriggerSection({
     setRotateDraft(rotate === true);
     setEditing(item);
     setDraft(settings);
-    setLists({ branches: settings.filter.branches?.join(", ") ?? "", labels: settings.filter.labels?.join(", ") ?? "", authors: settings.filter.authors?.join(", ") ?? "" });
+    setLists({
+      branches: settings.filter.branches?.join(", ") ?? "",
+      labels: settings.filter.labels?.join(", ") ?? "",
+      authors: settings.filter.authors?.join(", ") ?? "",
+    });
   }, [kind, pipeline, state?.items]);
 
   function edit(item?: TriggerView) {
@@ -182,13 +247,32 @@ export function RepositoryTriggerSection({
     setAuthorProblem(false);
     setNewOff(!item && review);
     setEditing(item);
-    const actions = settings.filter.actions?.filter((action) => settings.filter.kinds.some((event) => gitlabActions[event].includes(action)));
-    setDraft(kind === "gitlab" ? { ...settings, filter: { ...settings.filter, actions: actions?.length ? actions : undefined } } : settings);
-    setLists({ branches: settings.filter.branches?.join(", ") ?? "", labels: settings.filter.labels?.join(", ") ?? "", authors: settings.filter.authors?.join(", ") ?? "" });
+    const actions = settings.filter.actions?.filter((action) =>
+      settings.filter.kinds.some((event) => gitlabActions[event].includes(action)),
+    );
+    setDraft(
+      kind === "gitlab"
+        ? {
+            ...settings,
+            filter: { ...settings.filter, actions: actions?.length ? actions : undefined },
+          }
+        : settings,
+    );
+    setLists({
+      branches: settings.filter.branches?.join(", ") ?? "",
+      labels: settings.filter.labels?.join(", ") ?? "",
+      authors: settings.filter.authors?.join(", ") ?? "",
+    });
   }
 
   async function save(settings: GitHubSettings, item?: TriggerView, rotate = false) {
-    const result = await screen?.save({ id: item?.id, pipeline, kind, on: item ? (rotateDraft ? !newOff : item.on) : !newOff, settings: { ...settings, rotate: rotate || rotateDraft } });
+    const result = await screen?.save({
+      id: item?.id,
+      pipeline,
+      kind,
+      on: item ? (rotateDraft ? !newOff : item.on) : !newOff,
+      settings: { ...settings, rotate: rotate || rotateDraft },
+    });
     if (result?.ok) {
       const { credential, ...item } = result.value;
       if (credential) setCredential({ item, value: credential });
@@ -198,11 +282,21 @@ export function RepositoryTriggerSection({
 
   const saving = state?.saving ?? false;
   return (
-    <section id={`pipeline-${kind}-trigger`} aria-label={name} className="card p-5 flex flex-col gap-4 mt-6 min-w-0" tabIndex={-1}>
+    <section
+      id={`pipeline-${kind}-trigger`}
+      aria-label={name}
+      className="card p-5 flex flex-col gap-4 mt-6 min-w-0"
+      tabIndex={-1}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-bold">{name}</h2>
         {!draft ? (
-          <button type="button" className={button} disabled={review && !reviewConnections.length} onClick={() => edit()}>
+          <button
+            type="button"
+            className={button}
+            disabled={review && !reviewConnections.length}
+            onClick={() => edit()}
+          >
             {review ? `Add ${name} review trigger (off)` : `Add ${name} trigger`}
           </button>
         ) : null}
@@ -215,7 +309,12 @@ export function RepositoryTriggerSection({
       <ProblemsList problems={state?.problems ?? []} />
       {credential ? (
         <div className="rounded-lg border p-3.5" style={border} role="status">
-          <Setup kind={kind} item={state?.items.find((item) => item.id === credential.item.id) ?? credential.item} secret={credential.value} done={() => setCredential(undefined)} />
+          <Setup
+            kind={kind}
+            item={state?.items.find((item) => item.id === credential.item.id) ?? credential.item}
+            secret={credential.value}
+            done={() => setCredential(undefined)}
+          />
         </div>
       ) : null}
       {draft ? (
@@ -228,25 +327,58 @@ export function RepositoryTriggerSection({
             const { branches, labels, authors } = lists;
             const list = (value: string) => (split(value).length ? split(value) : undefined);
             const ids = list(authors);
-            if (ids?.some((part) => !/^\d+$/.test(part) || !Number.isSafeInteger(Number(part)) || Number(part) <= 0)) {
+            if (
+              ids?.some(
+                (part) =>
+                  !/^\d+$/.test(part) || !Number.isSafeInteger(Number(part)) || Number(part) <= 0,
+              )
+            ) {
               setAuthorProblem(true);
               return;
             }
-            void save({ ...draft, filter: { ...draft.filter, branches: list(branches), labels: list(labels), authors: ids?.map(Number) } }, editing);
+            void save(
+              {
+                ...draft,
+                filter: {
+                  ...draft.filter,
+                  branches: list(branches),
+                  labels: list(labels),
+                  authors: ids?.map(Number),
+                },
+              },
+              editing,
+            );
           }}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="text-xs font-semibold">
               Name
-              <input className="input text-sm" required maxLength={100} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+              <input
+                className="input text-sm"
+                required
+                maxLength={100}
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
             </label>
             <label className="text-xs font-semibold">
               {provider.path}
-              <input className="input text-sm" required placeholder={provider.example} value={draft.repository} onChange={(e) => setDraft({ ...draft, repository: e.target.value })} />
+              <input
+                className="input text-sm"
+                required
+                placeholder={provider.example}
+                value={draft.repository}
+                onChange={(e) => setDraft({ ...draft, repository: e.target.value })}
+              />
             </label>
             <label className="text-xs font-semibold">
               {name} connection
-              <select className="input text-sm" required value={draft.connection} onChange={(e) => setDraft({ ...draft, connection: e.target.value })}>
+              <select
+                className="input text-sm"
+                required
+                value={draft.connection}
+                onChange={(e) => setDraft({ ...draft, connection: e.target.value })}
+              >
                 <option value="">Choose a connection</option>
                 {(review ? reviewConnections : connections).map((item) => (
                   <option value={item.name} key={item.id}>
@@ -265,13 +397,23 @@ export function RepositoryTriggerSection({
                     min={1}
                     max={10080}
                     required
-                    value={Number.isNaN(draft.holdAfterMinutes) ? "" : (draft.holdAfterMinutes ?? 60)}
-                    onChange={(e) => setDraft({ ...draft, holdAfterMinutes: e.target.valueAsNumber })}
+                    value={
+                      Number.isNaN(draft.holdAfterMinutes) ? "" : (draft.holdAfterMinutes ?? 60)
+                    }
+                    onChange={(e) =>
+                      setDraft({ ...draft, holdAfterMinutes: e.target.valueAsNumber })
+                    }
                   />
                 </label>
               )}
               <label className="flex items-center gap-2">
-                <input type="checkbox" checked={draft.holdAfterMinutes === "never"} onChange={(e) => setDraft({ ...draft, holdAfterMinutes: e.target.checked ? "never" : 60 })} />
+                <input
+                  type="checkbox"
+                  checked={draft.holdAfterMinutes === "never"}
+                  onChange={(e) =>
+                    setDraft({ ...draft, holdAfterMinutes: e.target.checked ? "never" : 60 })
+                  }
+                />
                 Never hold based on age
               </label>
             </div>
@@ -288,7 +430,11 @@ export function RepositoryTriggerSection({
                     setLists({ ...lists, [key]: e.target.value });
                   }}
                 />
-                {key === "authors" && authorProblem ? <span role="alert">Enter positive numeric {name} account IDs, separated by commas.</span> : null}
+                {key === "authors" && authorProblem ? (
+                  <span role="alert">
+                    Enter positive numeric {name} account IDs, separated by commas.
+                  </span>
+                ) : null}
               </label>
             ))}
             <label className="text-xs font-semibold">
@@ -297,7 +443,12 @@ export function RepositoryTriggerSection({
                 className="input text-sm"
                 placeholder="Optional, e.g. /review"
                 value={draft.filter.commentBeginsWith ?? ""}
-                onChange={(e) => setDraft({ ...draft, filter: { ...draft.filter, commentBeginsWith: e.target.value || undefined } })}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    filter: { ...draft.filter, commentBeginsWith: e.target.value || undefined },
+                  })
+                }
               />
             </label>
           </div>
@@ -311,13 +462,23 @@ export function RepositoryTriggerSection({
                     checked={draft.filter.kinds?.includes(kind) ?? false}
                     onChange={(e) => {
                       const current = draft.filter.kinds ?? [];
-                      const selected = e.target.checked ? [...current, kind] : current.filter((value) => value !== kind);
+                      const selected = e.target.checked
+                        ? [...current, kind]
+                        : current.filter((value) => value !== kind);
                       const filter = { ...draft.filter, kinds: selected };
                       if (name === "GitLab" && filter.actions) {
-                        // Keep what was chosen. An added event brings its main action, or it would start nothing.
-                        const actions = filter.actions.filter((action) => selected.some((event) => gitlabActions[event].includes(action)));
+                        // Keep what was chosen. An added event brings its main action, or it would
+                        // start nothing.
+                        const actions = filter.actions.filter((action) =>
+                          selected.some((event) => gitlabActions[event].includes(action)),
+                        );
                         const main = gitlabActions[kind][0];
-                        if (e.target.checked && main && !actions.some((action) => gitlabActions[kind].includes(action))) actions.push(main);
+                        if (
+                          e.target.checked &&
+                          main &&
+                          !actions.some((action) => gitlabActions[kind].includes(action))
+                        )
+                          actions.push(main);
                         filter.actions = actions.length ? actions : undefined;
                       }
                       setDraft({ ...draft, filter });
@@ -332,16 +493,31 @@ export function RepositoryTriggerSection({
             <legend className="text-xs font-semibold">Actions (leave empty for all)</legend>
             <div className="flex flex-wrap gap-x-3">
               {githubActions
-                .filter((action) => kind === "github" || draft.filter.kinds.some((event) => gitlabActions[event].includes(action)))
+                .filter(
+                  (action) =>
+                    kind === "github" ||
+                    draft.filter.kinds.some((event) => gitlabActions[event].includes(action)),
+                )
                 .map((action) => (
-                  <label className="flex items-center gap-1 min-h-[44px] text-xs capitalize" key={action}>
+                  <label
+                    className="flex items-center gap-1 min-h-[44px] text-xs capitalize"
+                    key={action}
+                  >
                     <input
                       type="checkbox"
                       checked={draft.filter.actions?.includes(action) ?? false}
                       onChange={(e) => {
                         const current = draft.filter.actions ?? [];
-                        const selected = e.target.checked ? [...current, action] : current.filter((value) => value !== action);
-                        setDraft({ ...draft, filter: { ...draft.filter, actions: selected.length ? selected : undefined } });
+                        const selected = e.target.checked
+                          ? [...current, action]
+                          : current.filter((value) => value !== action);
+                        setDraft({
+                          ...draft,
+                          filter: {
+                            ...draft.filter,
+                            actions: selected.length ? selected : undefined,
+                          },
+                        });
                       }}
                     />
                     {action}
@@ -357,9 +533,12 @@ export function RepositoryTriggerSection({
                   className="input text-sm font-mono"
                   value={draft.paths[name] ?? ""}
                   onChange={(e) => {
-                    const paths = Object.fromEntries(Object.entries(draft.paths).filter(([input]) => input !== name));
+                    const paths = Object.fromEntries(
+                      Object.entries(draft.paths).filter(([input]) => input !== name),
+                    );
                     const source = githubInputs.find((value) => value === e.target.value);
-                    if (source) Object.defineProperty(paths, name, { value: source, enumerable: true });
+                    if (source)
+                      Object.defineProperty(paths, name, { value: source, enumerable: true });
                     setDraft({ ...draft, paths });
                   }}
                 >
@@ -382,12 +561,25 @@ export function RepositoryTriggerSection({
         </form>
       ) : null}
       {state?.items.map((item) => (
-        <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-3 min-w-0 scroll-mt-20" style={border}>
+        <div
+          key={item.id}
+          id={`trigger-${item.id}`}
+          tabIndex={-1}
+          className="rounded-lg border p-3.5 space-y-3 min-w-0 scroll-mt-20"
+          style={border}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold text-sm break-all">{showHiddenChars(String(item.settings.name))}</h3>
+            <h3 className="font-semibold text-sm break-all">
+              {showHiddenChars(String(item.settings.name))}
+            </h3>
             <div className="flex flex-wrap gap-2">
               <label className="flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={item.on} disabled={saving} onChange={(e) => void screen?.switch(item.id, e.target.checked)} />
+                <input
+                  type="checkbox"
+                  checked={item.on}
+                  disabled={saving}
+                  onChange={(e) => void screen?.switch(item.id, e.target.checked)}
+                />
                 {item.on ? "On" : "Off"}
               </label>
               <button className={button} type="button" onClick={() => edit(item)}>
@@ -404,13 +596,21 @@ export function RepositoryTriggerSection({
               >
                 Make new secret
               </button>
-              <button className={`${button} btn-danger`} type="button" onClick={() => setDeleting(item)}>
+              <button
+                className={`${button} btn-danger`}
+                type="button"
+                onClick={() => setDeleting(item)}
+              >
                 Delete
               </button>
             </div>
           </div>
           {deleting?.id === item.id ? (
-            <div role="alertdialog" aria-label={`Confirm delete ${name} trigger`} className="flex flex-wrap gap-2 text-sm">
+            <div
+              role="alertdialog"
+              aria-label={`Confirm delete ${name} trigger`}
+              className="flex flex-wrap gap-2 text-sm"
+            >
               <p className="w-full">Delete this {name} trigger?</p>
               <button
                 className={`${button} btn-danger`}
@@ -429,31 +629,42 @@ export function RepositoryTriggerSection({
           ) : null}
           <details className="text-xs">
             <summary className="cursor-pointer py-2">
-              {item.connected ? "Connected" : "Set up webhook"} · {showHiddenChars(String(item.settings.repository))}
+              {item.connected ? "Connected" : "Set up webhook"} ·{" "}
+              {showHiddenChars(String(item.settings.repository))}
             </summary>
             <Setup kind={kind} item={item} />
           </details>
           <div className="space-y-2 text-xs">
             <p>
-              {item.recovery?.lastAt === undefined ? "Webhook history has not been checked yet." : `Last checked ${new Date(item.recovery.lastAt).toLocaleString()}.`} Messages fetched:{" "}
-              {item.recovery?.fetched ?? 0}.
+              {item.recovery?.lastAt === undefined
+                ? "Webhook history has not been checked yet."
+                : `Last checked ${new Date(item.recovery.lastAt).toLocaleString()}.`}{" "}
+              Messages fetched: {item.recovery?.fetched ?? 0}.
             </p>
             {item.recovery?.problem && <p role="status">{item.recovery.problem}</p>}
             {item.recovery?.missing && (
               <p role="status">
-                Webhook messages have been missing since {new Date(item.recovery.missing.since).toLocaleString()}.{item.recovery.missing.oversized && " A message was too large."}
+                Webhook messages have been missing since{" "}
+                {new Date(item.recovery.missing.since).toLocaleString()}.
+                {item.recovery.missing.oversized && " A message was too large."}
               </p>
             )}
             {item.recovery?.fetchedOnly && (
               <p role="status">
-                {name} couldn't deliver {item.recovery.fetchedOnly.count} {item.recovery.fetchedOnly.count === 1 ? "message" : "messages"} since {sinceWords(item.recovery.fetchedOnly.since)}. Runvo
-                fetched {item.recovery.fetchedOnly.count === 1 ? "it" : "them"}. {item.recovery.fetchedOnly.rejected ? "Check the webhook URL and secret." : "Check the public address."}
+                {name} couldn't deliver {item.recovery.fetchedOnly.count}{" "}
+                {item.recovery.fetchedOnly.count === 1 ? "message" : "messages"} since{" "}
+                {sinceWords(item.recovery.fetchedOnly.since)}. Runvo fetched{" "}
+                {item.recovery.fetchedOnly.count === 1 ? "it" : "them"}.{" "}
+                {item.recovery.fetchedOnly.rejected
+                  ? "Check the webhook URL and secret."
+                  : "Check the public address."}
               </p>
             )}
             {item.recovery?.gap && (
               <div role="status">
                 <p>
-                  Messages may be missing from {new Date(item.recovery.gap.from).toLocaleString()} to {new Date(item.recovery.gap.to).toLocaleString()}.
+                  Messages may be missing from {new Date(item.recovery.gap.from).toLocaleString()}{" "}
+                  to {new Date(item.recovery.gap.to).toLocaleString()}.
                 </p>
                 <button
                   className={button}
@@ -467,14 +678,24 @@ export function RepositoryTriggerSection({
                 </button>
               </div>
             )}
-            <button className={button} type="button" disabled={saving || !item.on || !item.address} onClick={() => void screen?.check(item.id)}>
+            <button
+              className={button}
+              type="button"
+              disabled={saving || !item.on || !item.address}
+              onClick={() => void screen?.check(item.id)}
+            >
               Check now
             </button>
           </div>
           {item.calls?.length ? (
             <ul aria-label={`Recent ${name} events`} className="space-y-2 text-xs">
               {item.calls.map((call) => (
-                <TriggerStart key={call.id} call={call} startLabel={kind === "gitlab" ? "Try again" : undefined} release={(start) => void screen?.release(call.id, start)} />
+                <TriggerStart
+                  key={call.id}
+                  call={call}
+                  startLabel={kind === "gitlab" ? "Try again" : undefined}
+                  release={(start) => void screen?.release(call.id, start)}
+                />
               ))}
             </ul>
           ) : null}

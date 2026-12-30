@@ -6,14 +6,30 @@ type Env = Record<string, string | undefined>;
 
 async function answers(address: string): Promise<boolean> {
   try {
-    const response = await fetch(new URL("/api/system.status", address), { redirect: "error", signal: AbortSignal.timeout(2000) });
+    const response = await fetch(new URL("/api/system.status", address), {
+      redirect: "error",
+      signal: AbortSignal.timeout(2000),
+    });
     if (response.status === 503 && response.headers.get("x-runvo-maintenance") === "1") return true;
     const status: unknown = await response.json();
     if (typeof status !== "object" || status === null) return false;
-    if (response.status === 423 && "ok" in status && status.ok === false && "problems" in status && Array.isArray(status.problems)) {
-      return status.problems.some((problem: unknown) => typeof problem === "object" && problem !== null && "code" in problem && problem.code === "locked");
+    if (
+      response.status === 423 &&
+      "ok" in status &&
+      status.ok === false &&
+      "problems" in status &&
+      Array.isArray(status.problems)
+    ) {
+      return status.problems.some(
+        (problem: unknown) =>
+          typeof problem === "object" &&
+          problem !== null &&
+          "code" in problem &&
+          problem.code === "locked",
+      );
     }
-    if (!response.ok || !("ok" in status) || status.ok !== true || !("value" in status)) return false;
+    if (!response.ok || !("ok" in status) || status.ok !== true || !("value" in status))
+      return false;
     const { value } = status;
     return (
       typeof value === "object" &&
@@ -32,18 +48,32 @@ async function answers(address: string): Promise<boolean> {
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The app's own Runvo: an ordinary installation, so that phones, webhooks and Telegram reach it as always. */
+/**
+ * The app's own Runvo: an ordinary installation, so that phones, webhooks and Telegram reach it as
+ * always.
+ */
 export function runvoIn(folder: string, env: Env = process.env) {
   const settings = resolve(folder, env.RUNVO_ENV_FILE ?? ".runvo.env");
-  const port = () => (existsSync(settings) ? /^RUNVO_PORT=(\d+)$/m.exec(readFileSync(settings, "utf8"))?.[1] : undefined);
+  const port = () =>
+    existsSync(settings)
+      ? /^RUNVO_PORT=(\d+)$/m.exec(readFileSync(settings, "utf8"))?.[1]
+      : undefined;
   const address = () => env.RUNVO_ADDRESS ?? `http://localhost:${port() ?? 8081}`;
 
   async function runStart(args: string[], commandEnv: Env, fallback: string) {
-    const program = Bun.spawn([join(folder, "start"), ...args], { cwd: folder, stdout: "ignore", stderr: "pipe", env: commandEnv });
+    const program = Bun.spawn([join(folder, "start"), ...args], {
+      cwd: folder,
+      stdout: "ignore",
+      stderr: "pipe",
+      env: commandEnv,
+    });
     const [said, code] = await Promise.all([new Response(program.stderr).text(), program.exited]);
     if (!code) return;
     const lines = said.trim().split("\n");
-    return (lines.length > 12 ? [...lines.slice(0, 6), "…", ...lines.slice(-6)] : lines).join("\n") || fallback;
+    return (
+      (lines.length > 12 ? [...lines.slice(0, 6), "…", ...lines.slice(-6)] : lines).join("\n") ||
+      fallback
+    );
   }
 
   return {
@@ -61,10 +91,16 @@ export function runvoIn(folder: string, env: Env = process.env) {
         if (env.RUNVO_ADDRESS) return `Nothing answers at ${env.RUNVO_ADDRESS}.`;
         if (!port()) return `There is no Runvo in this folder yet:\n${folder}`;
         const executable = Bun.which("docker", { PATH: env.PATH ?? "" });
-        if (!executable) return "Docker was not found on PATH. Install Docker, then open Runvo again.";
+        if (!executable)
+          return "Docker was not found on PATH. Install Docker, then open Runvo again.";
         const docker = Bun.spawn([executable, "info"], { env, stdout: "ignore", stderr: "ignore" });
-        if (await docker.exited) return "Docker isn't running, or you may not use it. Start Docker, then open Runvo again.";
-        const problem = await runStart([], { ...env, RUNVO_TS_WAIT_SECONDS: "2" }, "Runvo didn't start.");
+        if (await docker.exited)
+          return "Docker isn't running, or you may not use it. Start Docker, then open Runvo again.";
+        const problem = await runStart(
+          [],
+          { ...env, RUNVO_TS_WAIT_SECONDS: "2" },
+          "Runvo didn't start.",
+        );
         if (problem) return problem;
         for (let n = 0; n < 30; n++) {
           if (await answers(address())) return;
@@ -77,7 +113,8 @@ export function runvoIn(folder: string, env: Env = process.env) {
     },
     async stop() {
       try {
-        if (!env.RUNVO_ADDRESS && port()) return await runStart(["stop"], env, "Runvo didn't stop.");
+        if (!env.RUNVO_ADDRESS && port())
+          return await runStart(["stop"], env, "Runvo didn't stop.");
       } catch (error) {
         return `Runvo could not stop.\n${reason(error)}`;
       }

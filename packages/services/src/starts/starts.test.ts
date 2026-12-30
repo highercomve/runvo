@@ -1,6 +1,14 @@
 import { expect, test } from "bun:test";
 import type { ExecutionId, ProjectId } from "@runvo/core";
-import { addOwner, makeWorld, pipeline, request, savePipeline, script, who } from "../runs/world.test";
+import {
+  addOwner,
+  makeWorld,
+  pipeline,
+  request,
+  savePipeline,
+  script,
+  who,
+} from "../runs/world.test";
 import { trustedReposKey } from "./check";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -11,30 +19,44 @@ async function start(yaml: string, inputs = {}) {
   const program = world.live();
   const id = await savePipeline(program, yaml);
   const project = world.store.read((tx) => tx.table("pipelines").get(id)?.project) as ProjectId;
-  const now = (name = "one") => program.services.starts["start.now"](who, { pipeline: id, inputs }, request(name));
-  const get = (startId: string) => program.services.starts["start.get"](who, { id: startId }, request(`get-${startId}`));
+  const now = (name = "one") =>
+    program.services.starts["start.now"](who, { pipeline: id, inputs }, request(name));
+  const get = (startId: string) =>
+    program.services.starts["start.get"](who, { id: startId }, request(`get-${startId}`));
   const runs = () => world.store.read((tx) => tx.table("runs").find());
   const requests = () => world.store.read((tx) => tx.table("start_requests").find());
   return { ...world, services: program.services, id, project, now, get, runs, requests };
 }
 
-function configureRepo(store: ReturnType<typeof makeWorld>["store"], project: ProjectId, repos: string[]) {
+function configureRepo(
+  store: ReturnType<typeof makeWorld>["store"],
+  project: ProjectId,
+  repos: string[],
+) {
   store.change((tx) => {
     tx.table("settings").add({ id: trustedReposKey(project), value: repos });
   });
 }
 
 /** Runs queued `check_start`, `cleanup_check`, and `delete_check_file` jobs until none are left. */
-async function drainChecks(world: ReturnType<typeof makeWorld>, services: ReturnType<ReturnType<typeof makeWorld>["live"]>["services"], startId: string, maxTicks = 25) {
+async function drainChecks(
+  world: ReturnType<typeof makeWorld>,
+  services: ReturnType<ReturnType<typeof makeWorld>["live"]>["services"],
+  startId: string,
+  maxTicks = 25,
+) {
   for (let i = 0; i < maxTicks; i++) {
     const req = world.store.read((tx) => tx.table("start_requests").get(startId));
     if (req?.state === "checking") {
       await services.starts.check(startId);
       world.clock.pass(1000);
     }
-    const jobs = world.store.everything().jobs.filter((j) => j.job.do === "cleanup_check" || j.job.do === "delete_check_file");
+    const jobs = world.store
+      .everything()
+      .jobs.filter((j) => j.job.do === "cleanup_check" || j.job.do === "delete_check_file");
     for (const j of jobs) {
-      if (j.job.do === "cleanup_check") await world.runner.cleanup(j.job.execution, j.job.disposition, "nothing");
+      if (j.job.do === "cleanup_check")
+        await world.runner.cleanup(j.job.execution, j.job.disposition, "nothing");
       if (j.job.do === "delete_check_file") await world.runner.delete_files([j.job.file]);
       world.store.change((tx) => tx.jobs.done(j.id, j.lease));
     }
@@ -62,53 +84,102 @@ test("what the engine can't do yet is refused in words, and leaves nothing behin
   };
   for (const [words, yaml] of Object.entries(cases)) {
     const { now, runs, store } = await start(yaml);
-    expect(await now()).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining(words) }] });
+    expect(await now()).toMatchObject({
+      ok: false,
+      problems: [{ text: expect.stringContaining(words) }],
+    });
     expect(runs()).toEqual([]);
     expect(store.everything().claims).toEqual({});
   }
 });
 
 test("non-HTTPS repository URLs and URLs with credentials are refused", async () => {
-  const http = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "http://github.com/example/repo", ref: main }\n`);
-  expect(await http.now()).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("HTTPS") }] });
+  const http = await start(
+    `${pipeline(script("one"))}workspace: { connection: public, repo: "http://github.com/example/repo", ref: main }\n`,
+  );
+  expect(await http.now()).toMatchObject({
+    ok: false,
+    problems: [{ text: expect.stringContaining("HTTPS") }],
+  });
 
-  const creds = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "https://user:token@github.com/example/repo", ref: main }\n`);
-  expect(await creds.now()).toMatchObject({ ok: false, problems: [{ text: expect.stringContaining("credentials") }] });
+  const creds = await start(
+    `${pipeline(script("one"))}workspace: { connection: public, repo: "https://user:token@github.com/example/repo", ref: main }\n`,
+  );
+  expect(await creds.now()).toMatchObject({
+    ok: false,
+    problems: [{ text: expect.stringContaining("credentials") }],
+  });
 });
 
 test("wrong inputs and unknown pipelines are refused", async () => {
   const { now, services } = await start(pipeline(script("one")), { nobody: "asked" });
   expect(await now()).toMatchObject({ ok: false, problems: [{ text: 'Unknown input "nobody"' }] });
-  expect(await services.starts["start.now"](who, { pipeline: "no" as never, inputs: {} }, request("x"))).toMatchObject({ ok: false, problems: [{ code: "not_found" }] });
+  expect(
+    await services.starts["start.now"](who, { pipeline: "no" as never, inputs: {} }, request("x")),
+  ).toMatchObject({ ok: false, problems: [{ code: "not_found" }] });
 });
 
 test("a pause holds what nobody tapped, and a stranger's start is refused", async () => {
   const { now, services, store, id } = await start(pipeline(script("one")));
   await services.system["system.pause"](who, { on: true }, request("pause"));
   const origin = { starter: "owner" as const, code: { none: true as const }, text: [] };
-  const base = { pipeline: id, inputs: {}, by: who.actor, startKey: "schedule/1", origin, tapped: false };
-  expect(store.change((tx) => services.starts.request(tx, base))).toMatchObject({ ok: false, problems: [{ code: "paused" }] });
-  expect(store.change((tx) => services.starts.request(tx, { ...base, tapped: true, origin: { ...origin, starter: "stranger" } }))).toMatchObject({ ok: false });
+  const base = {
+    pipeline: id,
+    inputs: {},
+    by: who.actor,
+    startKey: "schedule/1",
+    origin,
+    tapped: false,
+  };
+  expect(store.change((tx) => services.starts.request(tx, base))).toMatchObject({
+    ok: false,
+    problems: [{ code: "paused" }],
+  });
+  expect(
+    store.change((tx) =>
+      services.starts.request(tx, {
+        ...base,
+        tapped: true,
+        origin: { ...origin, starter: "stranger" },
+      }),
+    ),
+  ).toMatchObject({ ok: false });
   expect(await now()).toMatchObject({ ok: true });
 });
 
 test("a pause during the check of the repository refuses the start of a key, not that of a person", async () => {
-  const world = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`);
+  const world = await start(
+    `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`,
+  );
   const project = world.project;
-  const key = { ...who, entry: "cli" as const, key: { id: "k", name: "Job", may: "read_and_run" as const, projects: "all" as const } };
+  const key = {
+    ...who,
+    entry: "cli" as const,
+    key: { id: "k", name: "Job", may: "read_and_run" as const, projects: "all" as const },
+  };
   configureRepo(world.store, project, [REPO]);
   const launch = world.runner.launch;
   world.runner.launch = async (spec) => {
     const answer = await launch(spec);
-    if (spec.kind === "source_check") world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
-    if (spec.kind === "source_check" || spec.kind === "checkout") world.runner.end(spec.execution, { success: true, output: "" });
+    if (spec.kind === "source_check")
+      world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+    if (spec.kind === "source_check" || spec.kind === "checkout")
+      world.runner.end(spec.execution, { success: true, output: "" });
     return answer;
   };
   await world.now("tap");
-  expect(await world.services.starts["start.now"](key, { pipeline: world.id, inputs: {} }, request("job"))).toEqual({ ok: true, value: { checking: "page:k:job" } });
+  expect(
+    await world.services.starts["start.now"](
+      key,
+      { pipeline: world.id, inputs: {} },
+      request("job"),
+    ),
+  ).toEqual({ ok: true, value: { checking: "page:k:job" } });
   await world.services.system["system.pause"](who, { on: true, project }, request("pause"));
   for (const id of ["page:tap", "page:k:job"]) await drainChecks(world, world.services, id);
-  expect(await world.get("page:k:job")).toMatchObject({ value: { state: "refused", problem: "Runvo was paused." } });
+  expect(await world.get("page:k:job")).toMatchObject({
+    value: { state: "refused", problem: "Runvo was paused." },
+  });
   expect(await world.get("page:tap")).toMatchObject({ value: { state: "started" } });
 });
 
@@ -121,7 +192,10 @@ test("unlisted repository is refused by trust rules and visible via start.get", 
   expect(await world.get("page:unlisted")).toEqual({ ok: true, value: { state: "checking" } });
   await drainChecks(world, world.services, "page:unlisted");
 
-  expect(await world.get("page:unlisted")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("trusted list") } });
+  expect(await world.get("page:unlisted")).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: expect.stringContaining("trusted list") },
+  });
   expect(world.runs()).toEqual([]);
 });
 
@@ -143,7 +217,11 @@ test("commit not on any branch (e.g. a fork commit) is refused by trust rules", 
   expect(await world.now("fork")).toEqual({ ok: true, value: { checking: "page:fork" } });
   await drainChecks(world, world.services, "page:fork");
 
-  expect(world.requests()[0]).toMatchObject({ state: "refused", commit: COMMIT, problem: expect.stringContaining("branch") });
+  expect(world.requests()[0]).toMatchObject({
+    state: "refused",
+    commit: COMMIT,
+    problem: expect.stringContaining("branch"),
+  });
   expect(world.runs()).toEqual([]);
 });
 
@@ -152,7 +230,13 @@ test("public repo start uses helper image, saves ids before launch, retries up t
   const world = await start(yaml);
   configureRepo(world.store, world.project, [REPO]);
 
-  const specs: { kind: string; image: string; hosts: unknown; commit?: string; execution: ExecutionId }[] = [];
+  const specs: {
+    kind: string;
+    image: string;
+    hosts: unknown;
+    commit?: string;
+    execution: ExecutionId;
+  }[] = [];
   let checkoutCount = 0;
   let lostOnce = false;
   const origLaunch = world.runner.launch;
@@ -161,14 +245,25 @@ test("public repo start uses helper image, saves ids before launch, retries up t
       lostOnce = true;
       throw new Error("connection lost");
     }
-    specs.push({ kind: spec.kind, image: spec.image, hosts: spec.hosts, commit: spec.env.RUNVO_GIT_COMMIT, execution: spec.execution });
+    specs.push({
+      kind: spec.kind,
+      image: spec.image,
+      hosts: spec.hosts,
+      commit: spec.env.RUNVO_GIT_COMMIT,
+      execution: spec.execution,
+    });
     const answer = await origLaunch(spec);
     if (spec.kind === "source_check") {
       world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
       world.runner.end(spec.execution, { success: true, output: "" });
     } else if (spec.kind === "checkout") {
       checkoutCount++;
-      world.runner.end(spec.execution, checkoutCount < 3 ? { success: false, output: "network flake" } : { success: true, output: "" });
+      world.runner.end(
+        spec.execution,
+        checkoutCount < 3
+          ? { success: false, output: "network flake" }
+          : { success: true, output: "" },
+      );
     }
     return answer;
   };
@@ -194,10 +289,19 @@ test("public repo start uses helper image, saves ids before launch, retries up t
   expect(req).toMatchObject({ state: "started", commit: COMMIT, repo: REPO });
   expect(req?.checkoutFile).toBeTruthy();
   expect(req?.run).toBeTruthy();
-  expect(await world.get("page:ok-repo")).toEqual({ ok: true, value: { state: "started", run: req?.run } });
+  expect(await world.get("page:ok-repo")).toEqual({
+    ok: true,
+    value: { state: "started", run: req?.run },
+  });
 
   const run = world.runs()[0];
-  expect(run).toMatchObject({ id: req?.run, commit: COMMIT, repo: REPO, checkoutFile: req?.checkoutFile, trust: "trusted" });
+  expect(run).toMatchObject({
+    id: req?.run,
+    commit: COMMIT,
+    repo: REPO,
+    checkoutFile: req?.checkoutFile,
+    trust: "trusted",
+  });
 });
 
 test("stop_everything and pipeline.delete end an ongoing check", async () => {
@@ -207,32 +311,68 @@ test("stop_everything and pipeline.delete end an ongoing check", async () => {
   expect(await world1.now("s1")).toEqual({ ok: true, value: { checking: "page:s1" } });
   await world1.services.system["system.stop_everything"](who, {}, request("stop-all"));
   await drainChecks(world1, world1.services, "page:s1");
-  expect(await world1.get("page:s1")).toMatchObject({ ok: true, value: { state: "refused", problem: "Stopped." } });
+  expect(await world1.get("page:s1")).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: "Stopped." },
+  });
 
   const world2 = await start(yaml);
   configureRepo(world2.store, world2.project, [REPO]);
   expect(await world2.now("s2")).toEqual({ ok: true, value: { checking: "page:s2" } });
   await world2.services.pipelines["pipeline.delete"](who, { id: world2.id }, request("del"));
   await drainChecks(world2, world2.services, "page:s2");
-  expect(await world2.get("page:s2")).toMatchObject({ ok: true, value: { state: "refused", problem: "The pipeline was deleted." } });
+  expect(await world2.get("page:s2")).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: "The pipeline was deleted." },
+  });
 });
 
 test("start.now refuses a stale version with changed_meanwhile, while a repeated tap keeps its first answer", async () => {
   const world = await start(pipeline(script("one")));
-  const first = await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 1 }, request("v1"));
+  const first = await world.services.starts["start.now"](
+    who,
+    { pipeline: world.id, inputs: {}, version: 1 },
+    request("v1"),
+  );
   expect(first.ok).toBe(true);
   // Save a second version of the pipeline.
-  const saved2 = await world.services.pipelines["pipeline.save"](who, { project: world.project, id: world.id, basedOn: 1, yaml: pipeline(script("two")) }, request("save2"));
+  const saved2 = await world.services.pipelines["pipeline.save"](
+    who,
+    { project: world.project, id: world.id, basedOn: 1, yaml: pipeline(script("two")) },
+    request("save2"),
+  );
   expect(saved2.ok).toBe(true);
   // Same request id still returns its first answer.
-  expect(await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 1 }, request("v1"))).toEqual(first);
+  expect(
+    await world.services.starts["start.now"](
+      who,
+      { pipeline: world.id, inputs: {}, version: 1 },
+      request("v1"),
+    ),
+  ).toEqual(first);
   // New request id with old version is refused.
-  expect(await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 1 }, request("v1-again"))).toMatchObject({
+  expect(
+    await world.services.starts["start.now"](
+      who,
+      { pipeline: world.id, inputs: {}, version: 1 },
+      request("v1-again"),
+    ),
+  ).toMatchObject({
     ok: false,
-    problems: [{ code: "changed_meanwhile", text: "This pipeline was changed meanwhile. Load it again." }],
+    problems: [
+      { code: "changed_meanwhile", text: "This pipeline was changed meanwhile. Load it again." },
+    ],
   });
   // New request id with latest version succeeds.
-  expect((await world.services.starts["start.now"](who, { pipeline: world.id, inputs: {}, version: 2 }, request("v2"))).ok).toBe(true);
+  expect(
+    (
+      await world.services.starts["start.now"](
+        who,
+        { pipeline: world.id, inputs: {}, version: 2 },
+        request("v2"),
+      )
+    ).ok,
+  ).toBe(true);
 });
 
 test("source_check retries up to 3 times and refuses mismatched commit for exact SHA", async () => {
@@ -260,7 +400,10 @@ test("source_check retries up to 3 times and refuses mismatched commit for exact
   expect(await world.now("mismatch")).toEqual({ ok: true, value: { checking: "page:mismatch" } });
   await drainChecks(world, world.services, "page:mismatch");
   expect(tries).toBe(3);
-  expect(await world.get("page:mismatch")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("does not match") } });
+  expect(await world.get("page:mismatch")).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: expect.stringContaining("does not match") },
+  });
 });
 
 test("a failed source check explains the missing branch", async () => {
@@ -276,10 +419,16 @@ test("a failed source check explains the missing branch", async () => {
     }
     return answer;
   };
-  expect(await world.now("missing-ref")).toMatchObject({ ok: true, value: { checking: "page:missing-ref" } });
+  expect(await world.now("missing-ref")).toMatchObject({
+    ok: true,
+    value: { checking: "page:missing-ref" },
+  });
   await drainChecks(world, world.services, "page:missing-ref");
   const result = await world.get("page:missing-ref");
-  expect(result).toMatchObject({ ok: true, value: { state: "refused", problem: "There is no such branch or tag in the repository." } });
+  expect(result).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: "There is no such branch or tag in the repository." },
+  });
 });
 
 test("a check waiting for disk space says why and clears it when it starts", async () => {
@@ -288,10 +437,20 @@ test("a check waiting for disk space says why and clears it when it starts", asy
   configureRepo(world.store, world.project, [REPO]);
   let low = true;
   const launch = world.runner.launch;
-  world.runner.launch = async (spec) => (low ? { admitted: false, why: "disk_full", again: true } : launch(spec));
-  expect(await world.now("low-disk")).toMatchObject({ ok: true, value: { checking: "page:low-disk" } });
+  world.runner.launch = async (spec) =>
+    low ? { admitted: false, why: "disk_full", again: true } : launch(spec);
+  expect(await world.now("low-disk")).toMatchObject({
+    ok: true,
+    value: { checking: "page:low-disk" },
+  });
   await world.services.starts.check("page:low-disk");
-  expect(await world.get("page:low-disk")).toMatchObject({ ok: true, value: { state: "checking", reason: "The disk is nearly full. No new steps start until there is room." } });
+  expect(await world.get("page:low-disk")).toMatchObject({
+    ok: true,
+    value: {
+      state: "checking",
+      reason: "The disk is nearly full. No new steps start until there is room.",
+    },
+  });
   low = false;
   await world.services.starts.check("page:low-disk");
   expect(await world.get("page:low-disk")).toEqual({ ok: true, value: { state: "checking" } });
@@ -302,13 +461,22 @@ test("a check waiting for the outside address says what to do", async () => {
   const world = await start(yaml);
   configureRepo(world.store, world.project, [REPO]);
   world.runner.launch = async () => {
-    throw new Error("Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.");
+    throw new Error(
+      "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.",
+    );
   };
-  expect(await world.now("no-address")).toMatchObject({ ok: true, value: { checking: "page:no-address" } });
+  expect(await world.now("no-address")).toMatchObject({
+    ok: true,
+    value: { checking: "page:no-address" },
+  });
   await world.services.starts.check("page:no-address");
   expect(await world.get("page:no-address")).toMatchObject({
     ok: true,
-    value: { state: "checking", reason: "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it." },
+    value: {
+      state: "checking",
+      reason:
+        "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.",
+    },
   });
 });
 
@@ -319,23 +487,68 @@ test("mismatching execution id returned by runner locks the app and refuses star
 
   world.runner.launch = async () => ({
     admitted: true,
-    facts: { execution: "other-exec" as ExecutionId, state: "over", log: "lost", result: "lost", spool: "lost", cleaned: true },
+    facts: {
+      execution: "other-exec" as ExecutionId,
+      state: "over",
+      log: "lost",
+      result: "lost",
+      spool: "lost",
+      cleaned: true,
+    },
   });
 
-  expect(await world.now("other-exec")).toEqual({ ok: true, value: { checking: "page:other-exec" } });
+  expect(await world.now("other-exec")).toEqual({
+    ok: true,
+    value: { checking: "page:other-exec" },
+  });
   await drainChecks(world, world.services, "page:other-exec");
   expect(world.services.system.locked()).toContain("another execution");
-  expect(await world.get("page:other-exec")).toMatchObject({ ok: true, value: { state: "refused" } });
+  expect(await world.get("page:other-exec")).toMatchObject({
+    ok: true,
+    value: { state: "refused" },
+  });
 });
 
 test("project.trusted_repos get/set validates HTTPS owner/name and deduplicates", async () => {
   const world = await start(pipeline(script("one")));
-  expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g0"))).toEqual({ ok: true, value: { repos: [] } });
-  expect((await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["http://github.com/a/b"] }, request("s1"))).ok).toBe(false);
-  expect((await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["https://github.com/only-owner"] }, request("s2"))).ok).toBe(false);
-  const okSet = await world.services.projects["project.trusted_repos.set"](who, { project: world.project, repos: ["https://git.example/a/b", "https://git.example/a/b"] }, request("s3"));
+  expect(
+    await world.services.projects["project.trusted_repos.get"](
+      who,
+      { project: world.project },
+      request("g0"),
+    ),
+  ).toEqual({ ok: true, value: { repos: [] } });
+  expect(
+    (
+      await world.services.projects["project.trusted_repos.set"](
+        who,
+        { project: world.project, repos: ["http://github.com/a/b"] },
+        request("s1"),
+      )
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await world.services.projects["project.trusted_repos.set"](
+        who,
+        { project: world.project, repos: ["https://github.com/only-owner"] },
+        request("s2"),
+      )
+    ).ok,
+  ).toBe(false);
+  const okSet = await world.services.projects["project.trusted_repos.set"](
+    who,
+    { project: world.project, repos: ["https://git.example/a/b", "https://git.example/a/b"] },
+    request("s3"),
+  );
   expect(okSet).toEqual({ ok: true, value: { repos: ["https://git.example/a/b"] } });
-  expect(await world.services.projects["project.trusted_repos.get"](who, { project: world.project }, request("g1"))).toEqual({ ok: true, value: { repos: ["https://git.example/a/b"] } });
+  expect(
+    await world.services.projects["project.trusted_repos.get"](
+      who,
+      { project: world.project },
+      request("g1"),
+    ),
+  ).toEqual({ ok: true, value: { repos: ["https://git.example/a/b"] } });
 });
 
 test("restart_run on a checked pipeline returns checking id instead of not_found", async () => {
@@ -361,8 +574,16 @@ test("restart_run on a checked pipeline returns checking id instead of not_found
   expect(run).toBeTruthy();
   if (!run) return;
   // Mark run succeeded so restart_run is allowed.
-  world.store.change((tx) => tx.table("runs").replace(run, { ...run, state: "succeeded", facts: { ...run.facts, state: "succeeded" } }));
-  const pressed = await world.services.runs["run.press"](who, { id: run.id, button: "restart_run", basis: String(run.facts.basis) }, request("again1"));
+  world.store.change((tx) =>
+    tx
+      .table("runs")
+      .replace(run, { ...run, state: "succeeded", facts: { ...run.facts, state: "succeeded" } }),
+  );
+  const pressed = await world.services.runs["run.press"](
+    who,
+    { id: run.id, button: "restart_run", basis: String(run.facts.basis) },
+    request("again1"),
+  );
   expect(pressed.ok).toBe(true);
   if (pressed.ok) expect(pressed.value.checking).toBe("again:again1");
 });
@@ -384,28 +605,47 @@ test("repo start with concurrency skip checks key after checkout, refuses via st
     return answer;
   };
 
-  expect(await world.now("first-repo")).toEqual({ ok: true, value: { checking: "page:first-repo" } });
+  expect(await world.now("first-repo")).toEqual({
+    ok: true,
+    value: { checking: "page:first-repo" },
+  });
   await drainChecks(world, world.services, "page:first-repo");
   expect(world.runs()).toHaveLength(1);
 
-  expect(await world.now("second-repo")).toEqual({ ok: true, value: { checking: "page:second-repo" } });
+  expect(await world.now("second-repo")).toEqual({
+    ok: true,
+    value: { checking: "page:second-repo" },
+  });
   await drainChecks(world, world.services, "page:second-repo");
   expect(world.runs()).toHaveLength(1);
-  expect(await world.get("page:second-repo")).toMatchObject({ ok: true, value: { state: "refused", problem: expect.stringContaining("Skipped") } });
+  expect(await world.get("page:second-repo")).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: expect.stringContaining("Skipped") },
+  });
   const secondReq = world.store.read((tx) => tx.table("start_requests").get("page:second-repo"));
   expect(secondReq?.checkoutFile).toBeTruthy();
-  expect(world.runner.asked.some((a) => a.request === "delete_files" && JSON.stringify(a.what).includes(secondReq?.checkoutFile ?? ""))).toBe(true);
+  expect(
+    world.runner.asked.some(
+      (a) =>
+        a.request === "delete_files" &&
+        JSON.stringify(a.what).includes(secondReq?.checkoutFile ?? ""),
+    ),
+  ).toBe(true);
 });
 
 test("the ordinary repository check creates a run linked to the idea only when it succeeds", async () => {
-  const world = await start(`${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`);
+  const world = await start(
+    `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`,
+  );
   addOwner(world);
   configureRepo(world.store, world.project, [REPO]);
   const launch = world.runner.launch;
   world.runner.launch = async (spec) => {
     const answer = await launch(spec);
-    if (spec.kind === "source_check") world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
-    if (spec.kind === "source_check" || spec.kind === "checkout") world.runner.end(spec.execution, { success: true, output: "" });
+    if (spec.kind === "source_check")
+      world.runner.say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: true }));
+    if (spec.kind === "source_check" || spec.kind === "checkout")
+      world.runner.end(spec.execution, { success: true, output: "" });
     return answer;
   };
   const knowledge = world.services.knowledge;
@@ -419,7 +659,13 @@ test("the ordinary repository check creates a run linked to the idea only when i
     request("save-idea"),
   );
   if (!saved.ok) throw new Error("Idea was not saved.");
-  expect(await knowledge["knowledge.idea_start"](who, { id: saved.value.id, pipeline: world.id, version: 1, inputs: {} }, request("build-it"))).toEqual({
+  expect(
+    await knowledge["knowledge.idea_start"](
+      who,
+      { id: saved.value.id, pipeline: world.id, version: 1, inputs: {} },
+      request("build-it"),
+    ),
+  ).toEqual({
     ok: true,
     value: { checking: "idea:build-it" },
   });
@@ -427,7 +673,9 @@ test("the ordinary repository check creates a run linked to the idea only when i
   await drainChecks(world, world.services, "idea:build-it");
   const run = world.runs()[0];
   expect(run).toMatchObject({ commit: COMMIT, by: who.actor, trust: "trusted" });
-  expect(await knowledge["knowledge.ideas"](who, { project: world.project }, request("board"))).toMatchObject({
+  expect(
+    await knowledge["knowledge.ideas"](who, { project: world.project }, request("board")),
+  ).toMatchObject({
     ok: true,
     value: [{ id: saved.value.id, column: "building", runs: [{ id: run?.id }] }],
   });

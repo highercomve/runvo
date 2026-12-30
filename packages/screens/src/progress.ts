@@ -19,34 +19,54 @@ type RunProgress = {
   note?: string;
 };
 
-const isDone = ({ state, continuedAnyway }: api.StepLine) => state === "succeeded" || state === "skipped" || Boolean(continuedAnyway);
+const isDone = ({ state, continuedAnyway }: api.StepLine) =>
+  state === "succeeded" || state === "skipped" || Boolean(continuedAnyway);
 
-export const isRunOver = ({ state }: api.RunLine) => state !== "queued" && state !== "running" && state !== "waiting";
+export const isRunOver = ({ state }: api.RunLine) =>
+  state !== "queued" && state !== "running" && state !== "waiting";
 
 /** The runs that are over, the one that ended last first. */
-export const endedRuns = (runs: api.RunLine[]): api.RunLine[] => runs.filter(isRunOver).sort((a, b) => (b.end ?? b.begin) - (a.end ?? a.begin));
+export const endedRuns = (runs: api.RunLine[]): api.RunLine[] =>
+  runs.filter(isRunOver).sort((a, b) => (b.end ?? b.begin) - (a.end ?? a.begin));
 
 /** So long without news from an agent is worth a word. */
 const LONG_SILENCE = 2 * 60_000;
 
 /** What an agent did last, in words, and whether it is long since anything came from it. */
-export function describeDoing({ title, kind, at }: NonNullable<api.StepLine["doing"]>, now: c.Time): { text: string; silent: boolean } {
-  return { text: kind === "command" ? `Command: ${title}` : title, silent: at !== undefined && now - at >= LONG_SILENCE };
+export function describeDoing(
+  { title, kind, at }: NonNullable<api.StepLine["doing"]>,
+  now: c.Time,
+): { text: string; silent: boolean } {
+  return {
+    text: kind === "command" ? `Command: ${title}` : title,
+    silent: at !== undefined && now - at >= LONG_SILENCE,
+  };
 }
 
 const brokenOf = ({ state, progress }: api.RunLine) =>
-  state === "failed" || state === "interrupted" ? progress.find((step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway) : undefined;
+  state === "failed" || state === "interrupted"
+    ? progress.find(
+        (step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway,
+      )
+    : undefined;
 
-const allowedFailures = (progress: api.StepLine[]) => progress.filter((step) => step.continuedAnyway && !step.fixResult);
+const allowedFailures = (progress: api.StepLine[]) =>
+  progress.filter((step) => step.continuedAnyway && !step.fixResult);
 
 function noteOf(run: api.RunLine): string | undefined {
   const { state, progress } = run;
-  const allowed = allowedFailures(progress).map(({ name, words }) => (words === undefined ? name : `${name} (${failureText({ words })})`));
-  if (state === "succeeded") return allowed.length ? `${allowed.join(", ")} failed, and the run went on` : undefined;
+  const allowed = allowedFailures(progress).map(({ name, words }) =>
+    words === undefined ? name : `${name} (${failureText({ words })})`,
+  );
+  if (state === "succeeded")
+    return allowed.length ? `${allowed.join(", ")} failed, and the run went on` : undefined;
   const stopped = progress.find((step) => step.state === "stopped");
   if (state === "stopped") return stopped && `Stopped at ${stopped.name}`;
   const broken = brokenOf(run);
-  return broken && `${broken.name}: ${failureText(broken) ?? (broken.state === "lost" ? "It is unclear how it ended." : "It failed.")}`;
+  return (
+    broken &&
+    `${broken.name}: ${failureText(broken) ?? (broken.state === "lost" ? "It is unclear how it ended." : "It failed.")}`
+  );
 }
 
 /** What a list shows of a run: how far it is, what works now, what it asks and where it broke. */
@@ -58,13 +78,22 @@ export function runProgress(run: api.RunLine): RunProgress {
     else columns.push({ name: step.group ?? step.name, steps: [step] });
   }
   const next = columns.find(({ steps }) => steps.every(({ state }) => state === "waiting"));
-  const broken = run.state === "succeeded" ? allowedFailures(run.progress) : [brokenOf(run)].filter((step) => step !== undefined);
+  const broken =
+    run.state === "succeeded"
+      ? allowedFailures(run.progress)
+      : [brokenOf(run)].filter((step) => step !== undefined);
   const note = isRunOver(run) ? noteOf(run) : undefined;
   return {
     columns,
     done: run.progress.filter(isDone).length,
     total: run.progress.length,
-    active: run.progress.filter(({ state }) => state === "starting" || state === "running" || state === "waiting_input" || state === "collecting"),
+    active: run.progress.filter(
+      ({ state }) =>
+        state === "starting" ||
+        state === "running" ||
+        state === "waiting_input" ||
+        state === "collecting",
+    ),
     asking: run.progress.filter(({ ask }) => ask),
     ...(next && { next: next.steps.map(({ name }) => name).join(", ") }),
     broken: broken.map(({ name }) => name),
@@ -73,7 +102,11 @@ export function runProgress(run: api.RunLine): RunProgress {
 }
 
 /** The runs that aren't over, the ones that need the owner first. */
-export function liveRuns(runs: api.RunLine[]): { asking: api.RunLine[]; working: api.RunLine[]; inLine: api.RunLine[] } {
+export function liveRuns(runs: api.RunLine[]): {
+  asking: api.RunLine[];
+  working: api.RunLine[];
+  inLine: api.RunLine[];
+} {
   const live = runs.filter((run) => !isRunOver(run));
   const asks = (run: api.RunLine) => run.progress.some(({ ask }) => ask);
   return {
@@ -86,6 +119,10 @@ export function liveRuns(runs: api.RunLine[]): { asking: api.RunLine[]; working:
 /** "1 waiting for you, 2 running, 1 in line" */
 export function describeLive(runs: api.RunLine[]): string {
   const { asking, working, inLine } = liveRuns(runs);
-  const parts = [asking.length && `${asking.length} waiting for you`, working.length && `${working.length} running`, inLine.length && `${inLine.length} in line`];
+  const parts = [
+    asking.length && `${asking.length} waiting for you`,
+    working.length && `${working.length} running`,
+    inLine.length && `${inLine.length} in line`,
+  ];
   return parts.filter(Boolean).join(", ") || "Nothing is running";
 }

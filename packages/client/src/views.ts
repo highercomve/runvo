@@ -1,4 +1,10 @@
-import { type LiveEvent, type OpenConversation, type Operations, type Topic, topics } from "@runvo/api";
+import {
+  type LiveEvent,
+  type OpenConversation,
+  type Operations,
+  type Topic,
+  topics,
+} from "@runvo/api";
 import type { Action, Problem } from "@runvo/core";
 import { QueryClient, QueryObserver, type QueryObserverResult } from "@tanstack/query-core";
 import type { Calls, Loaded, Views } from "./interfaces";
@@ -22,7 +28,13 @@ function topicOf(action: Action, input: object): Topic {
 
 /** Which answers an event makes old, by the start of the action's name. */
 const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
-  projects: ["project.", "notification.webhook_list", "knowledge.search", "knowledge.ideas", "agent.saved"],
+  projects: [
+    "project.",
+    "notification.webhook_list",
+    "knowledge.search",
+    "knowledge.ideas",
+    "agent.saved",
+  ],
   pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
   agents: ["agent.", "run.get", "chat.settings", "chat.get"],
   chat: ["chat.list", "chat.get", "chat.secret_inbox", "inbox.list", "system.status"],
@@ -33,13 +45,20 @@ const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   knowledge: ["knowledge."],
   system: ["system.", "chat.get", "notification.webhook_list", "notification.telegram_status"],
 };
+
 function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
   const starts = (...names: string[]) => names.some((name) => action.startsWith(name));
-  const about = (field: string, id: string) => typeof input === "object" && input !== null && field in input && Object.values(input).includes(id);
+  const about = (field: string, id: string) =>
+    typeof input === "object" &&
+    input !== null &&
+    field in input &&
+    Object.values(input).includes(id);
   switch (event.is) {
     case "run":
       return (
-        (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") ||
+        (action === "run.get" || action === "run.files" || action === "run.given"
+          ? about("id", event.run.id)
+          : action === "run.list") ||
         starts("project.", "pipeline.list", "pipeline.get", "inbox.list", "chat.get") ||
         (action === "knowledge.ideas" && !!event.run.idea) ||
         (action === "knowledge.idea_compare" && about("pipeline", event.run.pipeline))
@@ -49,30 +68,58 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
     case "activity":
       return action === "run.activity" && about("attempt", event.attempt);
     case "asks":
-      return starts("inbox.", "project.", "start.", "knowledge.idea_compare", "chat.get", "chat.list", "system.status");
+      return starts(
+        "inbox.",
+        "project.",
+        "start.",
+        "knowledge.idea_compare",
+        "chat.get",
+        "chat.list",
+        "system.status",
+      );
     case "message":
       return starts("chat.");
     // Put into the open conversation itself.
     case "reply":
       return false;
     case "changed":
-      return starts(...AREAS[event.what]) || (action === "project.setup" && ["pipelines", "agents", "tools", "triggers", "connections", "system"].includes(event.what));
+      return (
+        starts(...AREAS[event.what]) ||
+        (action === "project.setup" &&
+          ["pipelines", "agents", "tools", "triggers", "connections", "system"].includes(
+            event.what,
+          ))
+      );
     case "start_over":
       return true;
   }
 }
 
 export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveLine>) {
-  const queries = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY, gcTime: 0, networkMode: "always" } } });
-  /** Made old while being asked: asked once more afterwards, so that a busy log can't starve its own view. */
+  const queries = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        staleTime: Number.POSITIVE_INFINITY,
+        gcTime: 0,
+        networkMode: "always",
+      },
+    },
+  });
+  /**
+   * Made old while being asked: asked once more afterwards, so that a busy log can't starve its own
+   * view.
+   */
   const again = new Set<string>();
-  const renew = (hash: string) => void queries.invalidateQueries({ predicate: (query) => query.queryHash === hash });
+  const renew = (hash: string) =>
+    void queries.invalidateQueries({ predicate: (query) => query.queryHash === hash });
   queries.getQueryCache().subscribe(({ query }) => {
     if (query.state.fetchStatus === "idle" && again.delete(query.queryHash)) renew(query.queryHash);
   });
   const renewWhere = (old: (action: string, input: unknown, failed: boolean) => boolean) => {
     for (const query of queries.getQueryCache().getAll()) {
-      if (!old(String(query.queryKey[0]), query.queryKey[1], query.state.status === "error")) continue;
+      if (!old(String(query.queryKey[0]), query.queryKey[1], query.state.status === "error"))
+        continue;
       renewNowOrAfter(query);
     }
   };
@@ -81,17 +128,31 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
     else again.add(query.queryHash);
   };
 
-  /** Puts one part of a reply into the open conversation, so that a long one isn't loaded again for every word. */
+  /**
+   * Puts one part of a reply into the open conversation, so that a long one isn't loaded again for
+   * every word.
+   */
   function putReply({ conversation, message, index, part }: Extract<LiveEvent, { is: "reply" }>) {
-    for (const query of queries.getQueryCache().findAll({ queryKey: ["chat.get", { id: conversation }], exact: true })) {
+    for (const query of queries
+      .getQueryCache()
+      .findAll({ queryKey: ["chat.get", { id: conversation }], exact: true })) {
       const old = queries.getQueryData<OpenConversation>(query.queryKey);
       const reply = old?.messages.find(({ id }) => id === message)?.reply ?? [];
       // What is on its way may be older than this part, and a gap means that something was missed.
-      if (!old?.messages.some(({ id }) => id === message) || query.state.fetchStatus !== "idle" || index > reply.length) renewNowOrAfter(query);
+      if (
+        !old?.messages.some(({ id }) => id === message) ||
+        query.state.fetchStatus !== "idle" ||
+        index > reply.length
+      )
+        renewNowOrAfter(query);
       else
         queries.setQueryData<OpenConversation>(query.queryKey, {
           ...old,
-          messages: old.messages.map((one) => (one.id === message ? { ...one, reply: [...reply.slice(0, index), part, ...reply.slice(index + 1)] } : one)),
+          messages: old.messages.map((one) =>
+            one.id === message
+              ? { ...one, reply: [...reply.slice(0, index), part, ...reply.slice(index + 1)] }
+              : one,
+          ),
         });
     }
   }
@@ -100,7 +161,9 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
     type Out = Operations[A]["out"];
     const observer = new QueryObserver<Out, Refused>(queries, {
       queryKey: [action, input],
-      ...(action === "trigger.list" && "kind" in input && (input.kind === "github" || input.kind === "gitlab") && { refetchInterval: 30_000 }),
+      ...(action === "trigger.list" &&
+        "kind" in input &&
+        (input.kind === "github" || input.kind === "gitlab") && { refetchInterval: 30_000 }),
       queryFn: async () => {
         const result = await call(action, input);
         if (!result.ok) throw new Refused(result.problems);
@@ -115,9 +178,14 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
       const lost = error?.problems[0]?.code === "unavailable";
       let next: Loaded<Out> = { is: "loading" };
       if (error && !(lost && data !== undefined)) next = { is: "failed", problems: error.problems };
-      else if (data !== undefined) next = { is: "ready", value: data, old: lost || live.behind(topic) };
+      else if (data !== undefined)
+        next = { is: "ready", value: data, old: lost || live.behind(topic) };
       const now = view.now();
-      const same = now.is === next.is && (now.is !== "ready" || next.is !== "ready" || (now.value === next.value && now.old === next.old));
+      const same =
+        now.is === next.is &&
+        (now.is !== "ready" ||
+          next.is !== "ready" ||
+          (now.value === next.value && now.old === next.old));
       if (!same) view.set(next);
     };
     const reread = () => read(observer.getCurrentResult());
@@ -144,7 +212,10 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
 
   return {
     watch,
-    renew: (event: LiveEvent) => (event.is === "reply" ? putReply(event) : renewWhere((action, input) => madeOld(event, action, input))),
+    renew: (event: LiveEvent) =>
+      event.is === "reply"
+        ? putReply(event)
+        : renewWhere((action, input) => madeOld(event, action, input)),
     retryFailed: () => renewWhere((_action, _input, failed) => failed),
     /** Another person, or nobody: nothing that was loaded may be shown. */
     forget: () => void queries.resetQueries(),

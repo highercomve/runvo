@@ -1,7 +1,11 @@
 import type { ProviderId } from "../types/events";
 
 export function providerId(value: unknown): value is ProviderId {
-  return typeof value === "number" ? Number.isSafeInteger(value) && value > 0 : typeof value === "string" && /^[1-9]\d{15,24}$/.test(value) && !Number.isSafeInteger(Number(value));
+  return typeof value === "number"
+    ? Number.isSafeInteger(value) && value > 0
+    : typeof value === "string" &&
+        /^[1-9]\d{15,24}$/.test(value) &&
+        !Number.isSafeInteger(Number(value));
 }
 
 /** Keep the original digits of JSON numbers that JavaScript cannot represent exactly. */
@@ -14,7 +18,10 @@ export function exactJson(text: string, numberStrings?: WeakMap<object, Set<stri
         ?.replace(/\D/g, "")
         .replace(/^0+|0+$/g, "") ?? "";
     const needsString =
-      !Number.isFinite(value) || (value === 0 && digits.length > 0) || (Number.isInteger(value) && !Number.isSafeInteger(value)) || (digits.length > 15 && String(value) !== context.source);
+      !Number.isFinite(value) ||
+      (value === 0 && digits.length > 0) ||
+      (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
+      (digits.length > 15 && String(value) !== context.source);
     if (!needsString) return value;
     if (numberStrings) {
       const keys = numberStrings.get(this) ?? new Set<string>();

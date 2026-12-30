@@ -33,25 +33,45 @@ function header(headers: unknown, key: string) {
 export function deliveryOf(kind: EventProvider, value: unknown) {
   const item = record(value);
   const headers = item.request_headers;
-  const key = kind === "github" ? item.guid : (header(headers, "webhook-id") ?? header(headers, "idempotency-key"));
-  const at = timeOf(kind === "github" ? item.delivered_at : (item.created_at ?? header(item.response_headers, "date")));
+  const key =
+    kind === "github"
+      ? item.guid
+      : (header(headers, "webhook-id") ?? header(headers, "idempotency-key"));
+  const at = timeOf(
+    kind === "github"
+      ? item.delivered_at
+      : (item.created_at ?? header(item.response_headers, "date")),
+  );
   const status = Number(kind === "github" ? item.status_code : item.response_status);
   const body = record(item.request_data);
   return {
     at,
     id: /^[1-9]\d{0,24}$/.test(String(item.id)) ? String(item.id) : undefined,
     key: typeof key === "string" && /^[\w-]{1,128}$/.test(key) ? key : undefined,
-    event: kind === "github" && typeof item.event === "string" && /^[a-z_]{1,100}$/.test(item.event) ? item.event : undefined,
+    event:
+      kind === "github" && typeof item.event === "string" && /^[a-z_]{1,100}$/.test(item.event)
+        ? item.event
+        : undefined,
     failed: !(status >= 200 && status < 300),
     oversized: status === 413,
     rejected: status === 401 || status === 403,
     retried: kind === "github" && item.redelivery === true,
-    missing: kind === "gitlab" && (body.oversize === true || body.non_object === true || (item.response_status === "internal error" && !Object.keys(body).length)),
+    missing:
+      kind === "gitlab" &&
+      (body.oversize === true ||
+        body.non_object === true ||
+        (item.response_status === "internal error" && !Object.keys(body).length)),
   };
 }
 
 function webhookBody(value: unknown, headers: unknown) {
-  if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.keys(value).length) return;
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    !Object.keys(value).length
+  )
+    return;
   const length = header(headers, "content-length");
   if (typeof length === "string" && Number(length) > WEBHOOK_BODY_LIMIT) return "oversized";
   // Lossless parsing kept these digits in strings, but the provider sent JSON numbers.
@@ -64,7 +84,13 @@ function webhookBody(value: unknown, headers: unknown) {
   return record(value);
 }
 
-export function githubMessage(value: unknown, id: string, event: string | undefined, hookId: number, address: string) {
+export function githubMessage(
+  value: unknown,
+  id: string,
+  event: string | undefined,
+  hookId: number,
+  address: string,
+) {
   const delivery = record(value);
   const request = record(delivery.request);
   const key = header(request.headers, "x-github-delivery");
@@ -81,8 +107,19 @@ export function githubMessage(value: unknown, id: string, event: string | undefi
     return "mismatch";
   const body = webhookBody(request.payload, request.headers);
   if (!body || body === "oversized") return body;
-  if (String(delivery.id) !== id || typeof key !== "string" || typeof name !== "string" || !/^[a-z_]{1,100}$/.test(name)) return "mismatch";
-  return { key, headers: { "x-github-delivery": key, "x-github-event": name }, body, ...deliveryStatus("github", delivery) };
+  if (
+    String(delivery.id) !== id ||
+    typeof key !== "string" ||
+    typeof name !== "string" ||
+    !/^[a-z_]{1,100}$/.test(name)
+  )
+    return "mismatch";
+  return {
+    key,
+    headers: { "x-github-delivery": key, "x-github-event": name },
+    body,
+    ...deliveryStatus("github", delivery),
+  };
 }
 
 export function gitlabMessage(value: unknown, key: string, address: string) {
@@ -90,11 +127,19 @@ export function gitlabMessage(value: unknown, key: string, address: string) {
   const primary = header(item.request_headers, "webhook-id");
   const fallback = header(item.request_headers, "idempotency-key");
   const name = header(item.request_headers, "x-gitlab-event");
-  if ((item.url !== undefined && item.url !== address) || (primary !== undefined && fallback !== undefined && primary !== fallback)) return "mismatch";
+  if (
+    (item.url !== undefined && item.url !== address) ||
+    (primary !== undefined && fallback !== undefined && primary !== fallback)
+  )
+    return "mismatch";
   const body = webhookBody(item.request_data, item.request_headers);
   if (!body || body === "oversized") return body;
   if ((primary ?? fallback) !== key || typeof name !== "string" || !name) return;
-  const headers = { "x-gitlab-event": name, ...(primary !== undefined && { "webhook-id": primary }), ...(fallback !== undefined && { "idempotency-key": fallback }) };
+  const headers = {
+    "x-gitlab-event": name,
+    ...(primary !== undefined && { "webhook-id": primary }),
+    ...(fallback !== undefined && { "idempotency-key": fallback }),
+  };
   return { key, headers, body, ...deliveryStatus("gitlab", item) };
 }
 
@@ -108,20 +153,42 @@ export function hookScopes(kind: EventProvider, address: string, repository: str
   const path = repository.split("/");
   return [
     `${address}/api/v4/projects/${encodeURIComponent(repository)}/hooks`,
-    ...path.slice(1).map((_, i) => `${address}/api/v4/groups/${encodeURIComponent(path.slice(0, path.length - i - 1).join("/"))}/hooks`),
+    ...path
+      .slice(1)
+      .map(
+        (_, i) =>
+          `${address}/api/v4/groups/${encodeURIComponent(path.slice(0, path.length - i - 1).join("/"))}/hooks`,
+      ),
   ];
 }
 
 function retryTime(headers: Headers, now: number) {
   const retry = headers.get("retry-after");
-  const reset = headers.get("x-ratelimit-remaining") === "0" ? headers.get("x-ratelimit-reset") : headers.get("ratelimit-remaining") === "0" ? headers.get("ratelimit-reset") : null;
+  const reset =
+    headers.get("x-ratelimit-remaining") === "0"
+      ? headers.get("x-ratelimit-reset")
+      : headers.get("ratelimit-remaining") === "0"
+        ? headers.get("ratelimit-reset")
+        : null;
   if (retry === null && reset === null) return undefined;
-  const after = retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
+  const after =
+    retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
   const end = reset === null ? 0 : Number(reset) * 1000;
-  return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
+  return Math.max(
+    now + 1000,
+    after ?? now + MINUTE,
+    Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE,
+  );
 }
 
-export function recoveryProvider(send: WebhookHistory, kind: EventProvider, token: string, before: () => void, clock: () => number, limit: (until: number) => void) {
+export function recoveryProvider(
+  send: WebhookHistory,
+  kind: EventProvider,
+  token: string,
+  before: () => void,
+  clock: () => number,
+  limit: (until: number) => void,
+) {
   async function request(url: string, method: "GET" | "POST" = "GET", deliveryDetail = false) {
     before();
     try {
@@ -173,7 +240,8 @@ export function recoveryProvider(send: WebhookHistory, kind: EventProvider, toke
       if (seen.has(url.href)) throw new CheckStopped("unavailable");
       seen.add(url.href);
       const answer = await request(url.href);
-      if (!Array.isArray(answer.data)) throw new CheckStopped(answer.status === 404 ? "missing" : "unavailable");
+      if (!Array.isArray(answer.data))
+        throw new CheckStopped(answer.status === 404 ? "missing" : "unavailable");
       yield answer.data as unknown[];
       const next = answer.headers.get("link")?.match(/<([^>]+)>\s*;\s*rel="next"/i)?.[1];
       const page = kind === "gitlab" ? answer.headers.get("x-next-page") : null;
@@ -182,11 +250,17 @@ export function recoveryProvider(send: WebhookHistory, kind: EventProvider, toke
         url.searchParams.set("page", page);
       } else if (next) {
         const found: URL | null = URL.parse(next, url);
-        // GitHub names the repository by its number there: /repositories/1/hooks/… for /repos/owner/name/hooks/….
+        // GitHub names the repository by its number there: /repositories/1/hooks/… for
+        // /repos/owner/name/hooks/….
         const tail = first.pathname.slice(first.pathname.lastIndexOf("/hooks"));
         const same =
-          found && (found.pathname === first.pathname || (kind === "github" && /^(?:\/api\/v3)?\/repositories\/\d+$/.test(found.pathname.slice(0, -tail.length)) && found.pathname.endsWith(tail)));
-        if (!found || found.origin !== first.origin || !same || found.username || found.password) throw new CheckStopped("unavailable");
+          found &&
+          (found.pathname === first.pathname ||
+            (kind === "github" &&
+              /^(?:\/api\/v3)?\/repositories\/\d+$/.test(found.pathname.slice(0, -tail.length)) &&
+              found.pathname.endsWith(tail)));
+        if (!found || found.origin !== first.origin || !same || found.username || found.password)
+          throw new CheckStopped("unavailable");
         url = found;
       } else {
         url = undefined;

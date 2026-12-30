@@ -1,5 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Said, StartOptions } from "../interfaces";
@@ -11,7 +18,11 @@ const clean: (() => void)[] = [];
 afterEach(() => {
   for (const one of clean.splice(0).reverse()) one();
 });
-async function talk(more: Partial<StartOptions> = {}, home = mkdtempSync(join(tmpdir(), "runvo-claude-"))) {
+
+async function talk(
+  more: Partial<StartOptions> = {},
+  home = mkdtempSync(join(tmpdir(), "runvo-claude-")),
+) {
   const heard: Said[] = [];
   const started = await claude.start({
     agent: "claude",
@@ -19,8 +30,21 @@ async function talk(more: Partial<StartOptions> = {}, home = mkdtempSync(join(tm
     folder: home,
     tools: { name: "runvo", command: ["cat"] },
     spawn(command, { env }) {
-      const real = command[0] === "claude" ? [process.execPath, fake, ...command.slice(1).map((one) => (one.startsWith('{"mcpServers"') ? "{}" : one))] : command;
-      const started = Bun.spawn(real, { cwd: home, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: home } });
+      const real =
+        command[0] === "claude"
+          ? [
+              process.execPath,
+              fake,
+              ...command.slice(1).map((one) => (one.startsWith('{"mcpServers"') ? "{}" : one)),
+            ]
+          : command;
+      const started = Bun.spawn(real, {
+        cwd: home,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, ...env, CLAUDE_CONFIG_DIR: home },
+      });
       clean.push(() => started.kill("SIGKILL"));
       return {
         write: (text) => {
@@ -61,7 +85,12 @@ async function talk(more: Partial<StartOptions> = {}, home = mkdtempSync(join(tm
 test("starts with only our settings, tells its session and model, and answers", async () => {
   const { turn, ready, home, shown } = await talk({ model: "opus", effort: "high" });
   expect(ready).toEqual({ is: "ready", session: expect.any(String), model: "opus" });
-  expect(await turn("think Let me see\nsay Hello")).toMatchObject({ is: "turn_ended", how: "normal", text: "Hello", calls: { total: 0, open: [], failed: [] } });
+  expect(await turn("think Let me see\nsay Hello")).toMatchObject({
+    is: "turn_ended",
+    how: "normal",
+    text: "Hello",
+    calls: { total: 0, open: [], failed: [] },
+  });
   expect(shown().map((one) => [one.kind, one.title])).toEqual([
     ["thinking", "Let me see"],
     ["message", "Hello"],
@@ -69,7 +98,12 @@ test("starts with only our settings, tells its session and model, and answers", 
   ]);
   const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
   const after = (name: string) => args[args.indexOf(name) + 1];
-  expect([after("--setting-sources"), after("--model"), after("--effort"), args.includes("--strict-mcp-config")]).toEqual(["", "opus", "high", true]);
+  expect([
+    after("--setting-sources"),
+    after("--model"),
+    after("--effort"),
+    args.includes("--strict-mcp-config"),
+  ]).toEqual(["", "opus", "high", true]);
   expect(after("--disallowedTools")?.split(",")).toContain("AskUserQuestion");
 });
 
@@ -91,11 +125,18 @@ test("a call is shown while it runs and when it ends, and a failed one is named 
 
 test("each problem of the provider is told apart, although all say success", async () => {
   const { turn } = await talk();
-  expect(await turn("quota")).toMatchObject({ how: "quota", until: 1900000000_000, reason: "You've hit your 5-hour limit" });
+  expect(await turn("quota")).toMatchObject({
+    how: "quota",
+    until: 1900000000_000,
+    reason: "You've hit your 5-hour limit",
+  });
   const noReset = await turn("quota-no-reset");
   expect(noReset.how).toBe("quota");
   expect(noReset.until).toBeUndefined();
-  expect(await turn("busy")).toMatchObject({ how: "error", reason: "Server is temporarily limiting requests" });
+  expect(await turn("busy")).toMatchObject({
+    how: "error",
+    reason: "Server is temporarily limiting requests",
+  });
   expect(await turn("sign-in")).toMatchObject({ how: "sign_in" });
   expect(await turn("no-login")).toMatchObject({ how: "sign_in" });
   expect(await turn("say Fine")).toMatchObject({ how: "normal" });
@@ -124,7 +165,10 @@ test("a permission waits for its own decision; an allowed command is settled onl
 test("a permission shows every field, and one too large to show whole is refused without asking", async () => {
   const { session, until, turn, heard, shown } = await talk({ permissions: "ask" });
   const input = { command: "ls", description: "Lists files", run_in_background: true };
-  await session.send(`use ${JSON.stringify({ name: "Bash", input })}\nuse ${JSON.stringify({ name: "Write", input: { file_path: "/a", content: "x".repeat(32_000) } })}`, "first");
+  await session.send(
+    `use ${JSON.stringify({ name: "Bash", input })}\nuse ${JSON.stringify({ name: "Write", input: { file_path: "/a", content: "x".repeat(32_000) } })}`,
+    "first",
+  );
   const one = await until("asks");
   expect(one.text).toStartWith("ls\n");
   for (const part of ["Lists files", '"run_in_background": true']) expect(one.text).toContain(part);
@@ -134,20 +178,40 @@ test("a permission shows every field, and one too large to show whole is refused
   await session.decide(two.ask, true);
   await until("turn_ended");
   // Two bytes for each letter: only the bytes are too many.
-  const end = await turn(`use ${JSON.stringify({ name: "Write", input: { file_path: "/a", content: "ä".repeat(16_400) } })}\nsay Done`);
-  expect(end).toMatchObject({ how: "normal", text: "Done", calls: { total: 1, open: [], failed: [] } });
+  const end = await turn(
+    `use ${JSON.stringify({ name: "Write", input: { file_path: "/a", content: "ä".repeat(16_400) } })}\nsay Done`,
+  );
+  expect(end).toMatchObject({
+    how: "normal",
+    text: "Done",
+    calls: { total: 1, open: [], failed: [] },
+  });
   expect(heard.filter((said) => said.is === "asks")).toHaveLength(2);
-  expect(shown().findLast((one) => one.kind === "permission")).toMatchObject({ status: "failed", result: expect.stringContaining("too large to show") });
+  expect(shown().findLast((one) => one.kind === "permission")).toMatchObject({
+    status: "failed",
+    result: expect.stringContaining("too large to show"),
+  });
   // The CLI was told why.
-  expect(shown().findLast((one) => one.kind === "file_edit")).toMatchObject({ status: "failed", result: expect.stringContaining("too large to show") });
+  expect(shown().findLast((one) => one.kind === "file_edit")).toMatchObject({
+    status: "failed",
+    result: expect.stringContaining("too large to show"),
+  });
 });
 
 test("Claude can read approved memory paths with permissions set to ask", async () => {
-  const { session, turn, heard, until } = await talk({ permissions: "ask", memoryIndex: "Approved memories" });
+  const { session, turn, heard, until } = await talk({
+    permissions: "ask",
+    memoryIndex: "Approved memories",
+  });
   const path = "/runvo/memories/global/01900000-0000-7000-8000-000000000999.md";
-  expect(await turn(`use ${JSON.stringify({ name: "Read", input: { file_path: path } })}\nsay Read`)).toMatchObject({ how: "normal", text: "Read" });
+  expect(
+    await turn(`use ${JSON.stringify({ name: "Read", input: { file_path: path } })}\nsay Read`),
+  ).toMatchObject({ how: "normal", text: "Read" });
   expect(heard.filter(({ is }) => is === "asks")).toEqual([]);
-  await session.send(`use ${JSON.stringify({ name: "Write", input: { file_path: path, content: "Changed" } })}`, "write");
+  await session.send(
+    `use ${JSON.stringify({ name: "Write", input: { file_path: path, content: "Changed" } })}`,
+    "write",
+  );
   const asked = await until("asks");
   expect(asked).toMatchObject({ kind: "permission" });
   await session.decide(asked.ask, false);
@@ -157,7 +221,10 @@ test("Claude can read approved memory paths with permissions set to ask", async 
 
 test("what you allowed isn't settled when the CLI takes its request back; what nobody answered is", async () => {
   const { session, until, heard } = await talk({ permissions: "ask" });
-  await session.send("start sleep 0.5\nsleep 200\ncancel\nwait\nstart echo never\nsleep 100\ncancel\nsay Done", "first");
+  await session.send(
+    "start sleep 0.5\nsleep 200\ncancel\nwait\nstart echo never\nsleep 100\ncancel\nsay Done",
+    "first",
+  );
   const one = await until("asks");
   expect(await session.decide(one.ask, true)).toEqual({ taken: true });
   await until("settled");
@@ -177,7 +244,11 @@ test("an interrupted turn names the call without a result, closes its permission
   await session.decide(one.ask, true);
   await session.interrupt();
   expect((await until("settled")).ask).toBe(two.ask);
-  expect(await until("turn_ended")).toMatchObject({ how: "error", reason: "It was interrupted.", calls: { total: 2, open: ["sleep 20", "sleep 21"] } });
+  expect(await until("turn_ended")).toMatchObject({
+    how: "error",
+    reason: "It was interrupted.",
+    calls: { total: 2, open: ["sleep 20", "sleep 21"] },
+  });
   expect(await session.decide(two.ask, true)).toEqual({ taken: false });
   expect(await turn("say Again")).toMatchObject({ how: "normal", text: "Again" });
 });
@@ -192,7 +263,12 @@ test("what it doesn't know is shown as unknown and stops nothing", async () => {
     shown()
       .filter((one) => one.kind === "unknown")
       .map((one) => one.title),
-  ).toEqual(["Claude Code: brand_new", "Claude Code said something that can't be read", "Claude Code said something that can't be read", "Claude Code: hologram"]);
+  ).toEqual([
+    "Claude Code: brand_new",
+    "Claude Code said something that can't be read",
+    "Claude Code said something that can't be read",
+    "Claude Code: hologram",
+  ]);
 });
 
 test("a long result is cut at 32 KB, with a mark", async () => {
@@ -219,9 +295,17 @@ test("a turn that nobody asked for is told, and a message that comes during it g
 test("when the CLI ends in a turn, nothing claims an end; a conversation that is missing says why", async () => {
   const { turn, session, shown } = await talk();
   await expect(turn("die")).rejects.toThrow("It ended without");
-  expect(shown().at(-1)).toMatchObject({ kind: "error", status: "failed", title: "Claude Code ended in the middle of its work (code 7)." });
-  expect(await session.decide((await import("@runvo/core")).id<"ask">().parse(Bun.randomUUIDv7()), true)).toEqual({ taken: false });
-  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow("saved conversation is missing");
+  expect(shown().at(-1)).toMatchObject({
+    kind: "error",
+    status: "failed",
+    title: "Claude Code ended in the middle of its work (code 7).",
+  });
+  expect(
+    await session.decide((await import("@runvo/core")).id<"ask">().parse(Bun.randomUUIDv7()), true),
+  ).toEqual({ taken: false });
+  await expect(talk({ session: crypto.randomUUID() })).rejects.toThrow(
+    "saved conversation is missing",
+  );
 });
 
 test("the end of the CLI is noticed although something holds its output open", async () => {
@@ -233,13 +317,27 @@ test("the end of the CLI is noticed although something holds its output open", a
 
 test("a line that never seems to end is cut, and the next ones are read", async () => {
   const { turn, shown } = await talk();
-  expect(await turn("long 20\nsay Still here")).toMatchObject({ how: "normal", text: "Still here" });
-  expect(shown().find((one) => one.kind === "unknown")?.title).toBe("Claude Code said something that can't be read");
+  expect(await turn("long 20\nsay Still here")).toMatchObject({
+    how: "normal",
+    text: "Still here",
+  });
+  expect(shown().find((one) => one.kind === "unknown")?.title).toBe(
+    "Claude Code said something that can't be read",
+  );
   let longest = 0;
-  for await (const line of linesOf(pieces(["a\nb", "c\n", ...Array.from({ length: 20 }, () => "x".repeat(1024 * 1024)), "y\nend"]))) longest = Math.max(longest, line.length);
+  for await (const line of linesOf(
+    pieces(["a\nb", "c\n", ...Array.from({ length: 20 }, () => "x".repeat(1024 * 1024)), "y\nend"]),
+  ))
+    longest = Math.max(longest, line.length);
   expect(longest).toBeLessThan(17 * 1024 * 1024);
-  expect(await Array.fromAsync(linesOf(pieces(["a\nb", "c\n\nd", "e"])))).toEqual(["a", "bc", "", "de"]);
+  expect(await Array.fromAsync(linesOf(pieces(["a\nb", "c\n\nd", "e"])))).toEqual([
+    "a",
+    "bc",
+    "",
+    "de",
+  ]);
 });
+
 async function* pieces(all: string[]) {
   for (const one of all) yield Buffer.from(one);
 }
@@ -277,18 +375,27 @@ test("checks all handed messages, ended turns and the last tool result before re
   const last = lines.at(-1) ?? "";
   const one = { message: "one", ended: true };
   const two = { message: "two", ended: true };
-  const resume = (turns = [one, two]) => talk({ session, sessionCheck: { turns, call } }, first.home);
+  const resume = (turns = [one, two]) =>
+    talk({ session, sessionCheck: { turns, call } }, first.home);
   await (await resume()).session.close();
 
   writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
   await expect(resume()).rejects.toThrow("saved conversation is missing");
   await (await resume([one, { ...two, ended: false }])).session.close();
   appendFileSync(file, last.slice(0, -4));
-  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow("saved conversation is missing");
+  await expect(resume([one, { ...two, ended: false }])).rejects.toThrow(
+    "saved conversation is missing",
+  );
 
-  writeFileSync(file, `${lines.filter((line) => !line.includes('"content":"say One"')).join("\n")}\n`);
+  writeFileSync(
+    file,
+    `${lines.filter((line) => !line.includes('"content":"say One"')).join("\n")}\n`,
+  );
   await expect(resume()).rejects.toThrow("saved conversation is missing");
-  writeFileSync(file, `${lines.filter((line) => !line.includes('"type":"tool_result"')).join("\n")}\n`);
+  writeFileSync(
+    file,
+    `${lines.filter((line) => !line.includes('"type":"tool_result"')).join("\n")}\n`,
+  );
   await expect(resume()).rejects.toThrow("saved conversation is missing");
 
   // A later turn's end cannot stand in for the first turn's missing end.
@@ -308,7 +415,10 @@ test("resumes a conversation over 100 MB", async () => {
   for (let i = 0; i < 105; i++) appendFileSync(file, chunk);
   appendFileSync(file, `","type":"progress"}\n${lines.slice(1).join("\n")}\n`);
   expect(await first.session.saved("one")).toBe(true);
-  const resumed = await talk({ session, sessionCheck: { turns: [{ message: "one", ended: true }] } }, first.home);
+  const resumed = await talk(
+    { session, sessionCheck: { turns: [{ message: "one", ended: true }] } },
+    first.home,
+  );
   await resumed.session.close();
 });
 
@@ -335,20 +445,30 @@ test("an empty reply after a tool result can be checkpointed and followed by ano
   ).session.close();
 });
 
-test.each(["think hidden thought", "max first part"])("the final reply is required after %s", async (before) => {
-  const first = await talk();
-  const end = await first.turn(`${before}\nsay Final answer`, "one");
-  const session = first.ready.session;
-  const file = join(first.home, "projects", "-w", `${session}.jsonl`);
-  expect(await first.session.saved("one")).toBe(true);
-  await first.session.close();
-  const resume = () => talk({ session, sessionCheck: { turns: [{ message: "one", ended: true, nativeTurn: end.nativeTurn }] } }, first.home);
-  await (await resume()).session.close();
-  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
-  writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
-  expect(await first.session.saved("one")).toBe(false);
-  await expect(resume()).rejects.toThrow("saved conversation is missing");
-});
+test.each(["think hidden thought", "max first part"])(
+  "the final reply is required after %s",
+  async (before) => {
+    const first = await talk();
+    const end = await first.turn(`${before}\nsay Final answer`, "one");
+    const session = first.ready.session;
+    const file = join(first.home, "projects", "-w", `${session}.jsonl`);
+    expect(await first.session.saved("one")).toBe(true);
+    await first.session.close();
+    const resume = () =>
+      talk(
+        {
+          session,
+          sessionCheck: { turns: [{ message: "one", ended: true, nativeTurn: end.nativeTurn }] },
+        },
+        first.home,
+      );
+    await (await resume()).session.close();
+    const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+    writeFileSync(file, `${lines.slice(0, -1).join("\n")}\n`);
+    expect(await first.session.saved("one")).toBe(false);
+    await expect(resume()).rejects.toThrow("saved conversation is missing");
+  },
+);
 
 test("a turn with no message must match its own reply and a subagent result must be in its transcript", async () => {
   const first = await talk();
@@ -394,7 +514,9 @@ test("the explainer disables Claude web search and only allows local read tools"
   const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
   expect(args).toContain("--disable-slash-commands");
   expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
-  expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]));
+  expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(
+    expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]),
+  );
   await session.close();
 });
 
@@ -413,7 +535,9 @@ test("the learner starts Claude without any tools", async () => {
   await turn("say Done");
   const args: string[] = JSON.parse(readFileSync(join(home, "projects", "starts"), "utf8"));
   expect(args[args.indexOf("--tools") + 1]).toBe("");
-  expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]));
+  expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toEqual(
+    expect.arrayContaining(["WebSearch", "WebFetch", "mcp__*"]),
+  );
   await session.close();
 });
 
@@ -424,13 +548,20 @@ test("Claude streams main-agent text and completes the same activity", async () 
     await turn(
       [
         raw({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
-        raw({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Partial" } }),
+        raw({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Partial" },
+        }),
         "say Partial reply",
       ].join("\n"),
     ),
   ).toMatchObject({ how: "normal", text: "Partial reply" });
   const replies = shown().filter(({ kind }) => kind === "message");
-  expect(replies).toEqual([expect.objectContaining({ status: "running", result: "Partial" }), expect.objectContaining({ id: replies[0]?.id, status: "done", result: "Partial reply" })]);
+  expect(replies).toEqual([
+    expect.objectContaining({ status: "running", result: "Partial" }),
+    expect.objectContaining({ id: replies[0]?.id, status: "done", result: "Partial reply" }),
+  ]);
 });
 
 test("streamed text completes its own activity when the answer began with thinking, and an empty block leaves nothing behind", async () => {
@@ -438,7 +569,9 @@ test("streamed text completes its own activity when the answer began with thinki
   const raw = (event: object) => `raw ${JSON.stringify({ type: "stream_event", event })}`;
   const text = (index: number, text: string) => [
     raw({ type: "content_block_start", index, content_block: { type: "text" } }),
-    ...(text ? [raw({ type: "content_block_delta", index, delta: { type: "text_delta", text } })] : []),
+    ...(text
+      ? [raw({ type: "content_block_delta", index, delta: { type: "text_delta", text } })]
+      : []),
   ];
   await turn(
     [
@@ -465,14 +598,53 @@ test("streamed text completes its own activity when the answer began with thinki
 test("what the main agent leaves in the background runs until the CLI tells its end, also after the turn", async () => {
   const { turn, shown } = await talk({ main: true, tools: undefined });
   const raw = (event: object) => `raw ${JSON.stringify(event)}`;
-  const use = raw({ type: "assistant", message: { content: [{ type: "tool_use", id: "bg", name: "Bash", input: { command: "bun dev", run_in_background: true } }] } });
-  const result = raw({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bg", content: "Command running in background with ID: b1" }] } });
+  const use = raw({
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id: "bg",
+          name: "Bash",
+          input: { command: "bun dev", run_in_background: true },
+        },
+      ],
+    },
+  });
+  const result = raw({
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "bg",
+          content: "Command running in background with ID: b1",
+        },
+      ],
+    },
+  });
   const ended = await turn([use, result, "say It runs."].join("\n"));
   expect(ended.calls).toEqual({ total: 1, open: [], failed: [] });
   const last = () => shown().findLast(({ id }) => id === "bg");
-  expect(last()).toMatchObject({ status: "running", result: "Command running in background with ID: b1" });
-  await turn(raw({ type: "system", subtype: "task_notification", task_id: "b1", tool_use_id: "bg", status: "failed", summary: "It ended (exit code 1)" }));
-  expect(last()).toMatchObject({ status: "failed", result: "It ended (exit code 1)", end: expect.any(Number) });
+  expect(last()).toMatchObject({
+    status: "running",
+    result: "Command running in background with ID: b1",
+  });
+  await turn(
+    raw({
+      type: "system",
+      subtype: "task_notification",
+      task_id: "b1",
+      tool_use_id: "bg",
+      status: "failed",
+      summary: "It ended (exit code 1)",
+    }),
+  );
+  expect(last()).toMatchObject({
+    status: "failed",
+    result: "It ended (exit code 1)",
+    end: expect.any(Number),
+  });
 });
 
 test("a saved session goes on with another model and effort, and pictures are given as image blocks", async () => {
@@ -487,8 +659,15 @@ test("a saved session goes on with another model and effort, and pictures are gi
       .split("\n")[1] ?? "[]",
   );
   const after = (name: string) => args[args.indexOf(name) + 1];
-  expect([after("--resume"), after("--model"), after("--effort"), args.includes("--session-id")]).toEqual([ready.session, "sonnet", "low", false]);
-  await next.session.send("say Seen", "look", [{ path: "a.png", type: "image/png", bytes: Buffer.from("picture") }]);
+  expect([
+    after("--resume"),
+    after("--model"),
+    after("--effort"),
+    args.includes("--session-id"),
+  ]).toEqual([ready.session, "sonnet", "low", false]);
+  await next.session.send("say Seen", "look", [
+    { path: "a.png", type: "image/png", bytes: Buffer.from("picture") },
+  ]);
   await next.until("turn_ended");
   expect(
     JSON.parse(
@@ -498,6 +677,13 @@ test("a saved session goes on with another model and effort, and pictures are gi
     ),
   ).toEqual([
     { type: "text", text: "say Seen" },
-    { type: "image", source: { type: "base64", media_type: "image/png", data: Buffer.from("picture").toString("base64") } },
+    {
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: "image/png",
+        data: Buffer.from("picture").toString("base64"),
+      },
+    },
   ]);
 });

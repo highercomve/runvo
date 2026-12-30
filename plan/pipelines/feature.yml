@@ -1,30 +1,49 @@
-# Builds one feature of Runvo with Runvo: the subscription with the most left writes it, three others review it (Claude, Antigravity and Codex), and it ends as a pull request.
+# Builds one feature of Runvo with Runvo: the subscription with the most left writes it, three
+# others review it (Claude, Antigravity and Codex), and it ends as a pull request.
 # Needs a secret GITHUB_TOKEN that may write contents and pull requests of this one repository.
+
 version: 1
 name: Build a feature
 title: "${{ inputs.title }}"
+
 inputs:
-  branch: { type: string, required: true }
-  title: { type: string, required: true }
-  task: { type: string, required: true }
+  branch:
+    type: string
+    required: true
+  title:
+    type: string
+    required: true
+  task:
+    type: string
+    required: true
+
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
   ref: main
+
 steps:
   - id: commit
     type: script
     workspace: read_only
     image: "node:24"
     run: git rev-parse HEAD | tr -d "\n" > "$RUNVO_OUTPUT"
+
   - id: install
     type: script
     image: "node:24"
-    reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
+    reuse:
+      files:
+        - bun.lock
+        - package.json
+        - "packages/*/package.json"
+        - "apps/*/package.json"
+        - tests/fakes/package.json
     run: |
       set -eu
       npm install --loglevel error --prefix /tmp/bun bun@1.5.0
       /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
+
   - id: build
     type: agent
     pick_from: building
@@ -41,6 +60,7 @@ steps:
       Run `bun run fix`, `bun run check` and the tests of the folders you changed.
       Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something.
       End with a short report: what changed, what you tested, what is open.
+
   # Without a change there is nothing to review, and "fix" would build it with nobody looking.
   - id: changed
     type: script
@@ -56,6 +76,7 @@ steps:
         printf 'The agent changed nothing. It said:\n%s\n' "$REPORT" >&2
         exit 1
       fi
+
   - id: council
     parallel:
       - id: correctness
@@ -67,6 +88,7 @@ steps:
           The task was: ${{ inputs.task }}
           Look for wrong behavior: missing cases, races, crashes at a bad moment, tests that can't fail.
           Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
+
       - id: security
         type: agent
         agent: agy
@@ -78,6 +100,7 @@ steps:
           The task was: ${{ inputs.task }}
           Look for security problems: secrets in logs or errors, missing checks of who may do something, input that is trusted too early.
           Report only what you have checked in the code: file and line, what goes wrong and when. Say "Nothing found" if so.
+
       - id: simplicity
         type: agent
         agent: codex
@@ -89,6 +112,7 @@ steps:
           The task was: ${{ inputs.task }}
           Look for code that isn't needed, code that exists already elsewhere, broken layer rules and texts a person wouldn't understand.
           Report only what you have checked in the code: file and line, what is wrong and what to do instead. Say "Nothing found" if so.
+
   - id: fix
     type: agent
     pick_from: building
@@ -109,8 +133,15 @@ steps:
       Security (${{ steps.security.status }}): ${{ steps.security.output }}
 
       Simplicity (${{ steps.simplicity.status }}): ${{ steps.simplicity.output }}
+
   - id: checks
-    fix: { pick_from: building, rounds: 2, prompt: "Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't commit. Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk, also not to measure something." }
+    fix:
+      pick_from: building
+      rounds: 2
+      prompt: >-
+        Never change LAWS.md, LAWS.lock, lawgate.json, tests/laws or plan/model. Don't
+        commit. Run tests with TMPDIR=/dev/shm. Never copy or write gigabytes to the disk,
+        also not to measure something.
     parallel:
       - id: types
         type: script
@@ -118,41 +149,51 @@ steps:
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun run check
+
       - id: rules
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: TMPDIR=/dev/shm bun test --timeout 120000 packages/core packages/db packages/screens tests/models
+
       - id: services
         type: script
         image: "node:24"
         continue_on_error: true
         retry: 1
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: |
           set -e
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
           export PATH="/tmp/bun/node_modules/.bin:$PATH"
           TMPDIR=/dev/shm bun test --timeout 120000 packages/services plan/pipelines
+
       - id: programs
         type: script
         image: "oven/bun:1.5.0"
         continue_on_error: true
         retry: 1
-        resources: { memory: 4g }
+        resources:
+          memory: 4g
         run: |
           set -e
           TMPDIR=/dev/shm bun test --timeout 120000 packages/agents apps/setup apps/cli apps/server apps/shim
           bun test tests/setup/update.test.ts
-  # The change leaves the agents' folder as a patch. The step with the token never runs git in a folder that an agent could change.
+
+  # The change leaves the agents' folder as a patch. The step with the token never runs git in a
+  # folder that an agent could change.
   - id: patch
     type: script
     image: "node:24"
-    env: { BASE: "${{ steps.commit.output }}" }
+    env:
+      BASE: "${{ steps.commit.output }}"
     run: |
       set -eu
       git rev-parse --verify --quiet "$BASE^{commit}"
@@ -165,6 +206,7 @@ steps:
       test -s /tmp/change.patch || { echo "The agent changed nothing." >&2; exit 1; }
       find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       mv /tmp/change.patch change.patch
+
   - id: pull_request
     type: script
     workspace: read_only

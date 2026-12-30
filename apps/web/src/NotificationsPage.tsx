@@ -1,5 +1,12 @@
 import type { Client } from "@runvo/client";
-import { type Problem, type ProjectId, type Result, type TelegramNotice, type TelegramPreferences, telegramNotices } from "@runvo/core";
+import {
+  type Problem,
+  type ProjectId,
+  type Result,
+  type TelegramNotice,
+  type TelegramPreferences,
+  telegramNotices,
+} from "@runvo/core";
 import { type Device, showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
@@ -13,7 +20,15 @@ const labels: Record<TelegramNotice, string> = {
   succeeded: "Run succeeded",
 };
 
-export function NotificationsPage({ client, device, onHome }: { client: Client; device: Device; onHome: () => void }) {
+export function NotificationsPage({
+  client,
+  device,
+  onHome,
+}: {
+  client: Client;
+  device: Device;
+  onHome: () => void;
+}) {
   const telegram = useWatch(() => client.watch("notification.telegram_status", {}), [client]);
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
   const status = telegram.is === "ready" ? telegram.value : undefined;
@@ -44,7 +59,13 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
     if (!picked) return;
     const replacement = token.trim();
     void act(
-      () => client.call("notification.telegram_save", { projects: picked.projects, notices: picked.notices, protect: picked.protect, ...(replacement && { token: replacement }) }),
+      () =>
+        client.call("notification.telegram_save", {
+          projects: picked.projects,
+          notices: picked.notices,
+          protect: picked.protect,
+          ...(replacement && { token: replacement }),
+        }),
       () => {
         setDraft(undefined);
         setToken("");
@@ -55,12 +76,20 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
   }
 
   function change(patch: Partial<TelegramPreferences>) {
-    if (picked) setDraft({ projects: picked.projects, notices: picked.notices, protect: picked.protect, ...patch });
+    if (picked)
+      setDraft({
+        projects: picked.projects,
+        notices: picked.notices,
+        protect: picked.protect,
+        ...patch,
+      });
   }
 
   function projectChanged(id: ProjectId, on: boolean) {
     if (!picked || picked.projects === "all") return;
-    change({ projects: on ? [...picked.projects, id] : picked.projects.filter((item) => item !== id) });
+    change({
+      projects: on ? [...picked.projects, id] : picked.projects.filter((item) => item !== id),
+    });
   }
 
   return (
@@ -94,8 +123,18 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
               {status.delivery && <p role="status">{status.delivery}</p>}
               <form className="space-y-3" onSubmit={save}>
                 <label className="block space-y-1">
-                  <span className="block text-sm">{status.saved ? "Replace bot token" : "Bot token"}</span>
-                  <input className="input w-full min-w-0" type="password" autoComplete="off" spellCheck={false} value={token} onChange={(event) => setToken(event.target.value)} disabled={busy} />
+                  <span className="block text-sm">
+                    {status.saved ? "Replace bot token" : "Bot token"}
+                  </span>
+                  <input
+                    className="input w-full min-w-0"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={token}
+                    onChange={(event) => setToken(event.target.value)}
+                    disabled={busy}
+                  />
                 </label>
                 <fieldset className="space-y-1" disabled={busy}>
                   <legend className="font-medium">Send a message when</legend>
@@ -104,7 +143,13 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                       <input
                         type="checkbox"
                         checked={picked.notices.includes(kind)}
-                        onChange={(event) => change({ notices: event.target.checked ? [...picked.notices, kind] : picked.notices.filter((notice) => notice !== kind) })}
+                        onChange={(event) =>
+                          change({
+                            notices: event.target.checked
+                              ? [...picked.notices, kind]
+                              : picked.notices.filter((notice) => notice !== kind),
+                          })
+                        }
                       />
                       {labels[kind]}
                     </label>
@@ -113,28 +158,46 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                 <fieldset className="space-y-1" disabled={busy}>
                   <legend className="font-medium">Projects</legend>
                   <label className="flex min-h-8 items-center gap-2">
-                    <input type="checkbox" checked={picked.projects === "all"} onChange={(event) => change({ projects: event.target.checked ? "all" : [] })} />
+                    <input
+                      type="checkbox"
+                      checked={picked.projects === "all"}
+                      onChange={(event) => change({ projects: event.target.checked ? "all" : [] })}
+                    />
                     All projects
                   </label>
                   {picked.projects !== "all" &&
                     projects.is === "ready" &&
                     projects.value.map(({ id, name }) => (
                       <label key={id} className="flex min-h-8 items-center gap-2 break-all">
-                        <input type="checkbox" checked={picked.projects.includes(id)} onChange={(event) => projectChanged(id, event.target.checked)} />
+                        <input
+                          type="checkbox"
+                          checked={picked.projects.includes(id)}
+                          onChange={(event) => projectChanged(id, event.target.checked)}
+                        />
                         {showHiddenChars(name)}
                       </label>
                     ))}
                 </fieldset>
                 <div>
                   <label className="flex min-h-8 items-center gap-2">
-                    <input type="checkbox" disabled={busy} checked={picked.protect !== false} onChange={(event) => change({ protect: event.target.checked })} />
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={picked.protect !== false}
+                      onChange={(event) => change({ protect: event.target.checked })}
+                    />
                     Protect messages
                   </label>
                   <p className="text-sm" style={{ color: "var(--muted)" }}>
-                    Telegram then blocks screenshots, copying and forwarding. A change applies to new messages.
+                    Telegram then blocks screenshots, copying and forwarding. A change applies to
+                    new messages.
                   </p>
                 </div>
-                <button className="btn btn-primary min-h-11" type="submit" disabled={busy || (!token.trim() && !draft)}>
+                <button
+                  className="btn btn-primary min-h-11"
+                  type="submit"
+                  disabled={busy || (!token.trim() && !draft)}
+                >
                   Save Telegram settings
                 </button>
               </form>
@@ -147,7 +210,12 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                     onClick={() =>
                       void act(
                         () => client.call("notification.telegram_test", {}),
-                        ({ name, sent }) => setNote(sent ? "Sent a test message to your Telegram." : `${showHiddenChars(name)} works, but no account is linked yet, so nothing is sent.`),
+                        ({ name, sent }) =>
+                          setNote(
+                            sent
+                              ? "Sent a test message to your Telegram."
+                              : `${showHiddenChars(name)} works, but no account is linked yet, so nothing is sent.`,
+                          ),
                       )
                     }
                   >
@@ -221,7 +289,8 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                   </button>
                   {pairing && (
                     <p role="status">
-                      Send <code className="select-all">{pairing}</code> to your bot within 10 minutes.
+                      Send <code className="select-all">{pairing}</code> to your bot within 10
+                      minutes.
                     </p>
                   )}
                 </div>

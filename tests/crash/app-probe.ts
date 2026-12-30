@@ -6,6 +6,7 @@ if (!database || !request || !reply) throw new Error("Missing app probe paths.")
 using db = new Database(database);
 db.exec("CREATE TABLE IF NOT EXISTS c2_probe (value INTEGER NOT NULL)");
 db.exec("INSERT INTO c2_probe VALUES (0)");
+
 for (;;) {
   if (readFileSync(request, "utf8").trim() !== "commit") continue;
   try {

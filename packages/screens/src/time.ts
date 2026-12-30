@@ -9,7 +9,11 @@ export type TimerApi = {
  * Schedules `onDue` for `until`, stepping in chunks under the 24.8-day `setTimeout` limit.
  * Returns a cancel function.
  */
-export function scheduleAt(until: number | undefined, onDue: () => void, timers: TimerApi): () => void {
+export function scheduleAt(
+  until: number | undefined,
+  onDue: () => void,
+  timers: TimerApi,
+): () => void {
   if (until === undefined) return () => {};
   let cancelStep = () => {};
   let cancelled = false;

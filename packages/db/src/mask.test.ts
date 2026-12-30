@@ -26,7 +26,9 @@ test("raw, JSON, base64, base64url, hex, URL and compact forms are hidden", () =
 });
 
 test("a 6000-line secret has a bounded matcher and masks each long line", () => {
-  const value = Array.from({ length: 6000 }, (_, i) => `line-${String(i).padStart(6, "0")}`).join("\n");
+  const value = Array.from({ length: 6000 }, (_, i) => `line-${String(i).padStart(6, "0")}`).join(
+    "\n",
+  );
   const mask = makeMask([value]);
   expect(mask.text(`before ${value} after`)).not.toContain("line-005999");
   expect(mask.text("line-000123")).toBe("*".repeat(11));
@@ -34,10 +36,15 @@ test("a 6000-line secret has a bounded matcher and masks each long line", () => 
 
 test("Python JSON Unicode escapes and base64 of JSON are hidden", () => {
   const value = "päss秘密";
-  const json = JSON.stringify(value).replace(/[^\x20-\x7E]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const json = JSON.stringify(value).replace(
+    /[^\x20-\x7E]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
   const mask = makeMask([value]);
   expect(mask.text(json)).not.toContain(json);
-  expect(mask.text(Buffer.from(json).toString("base64"))).not.toContain(Buffer.from(json).toString("base64"));
+  expect(mask.text(Buffer.from(json).toString("base64"))).not.toContain(
+    Buffer.from(json).toString("base64"),
+  );
 });
 
 test("a piece is given away as soon as no secret can begin in it", () => {
@@ -89,7 +96,9 @@ test("a value that a program broke into lines is hidden, and the line ends stay"
   const value = "a-long-token-".repeat(7);
   const wrapped = Buffer.from(value).toString("base64").replace(/.{76}/g, "$&\n");
   expect(wrapped.split("\n").length).toBe(2);
-  expect(makeMask([value]).text(`it is\r\n${wrapped}\n`)).toBe(`it is\r\n${wrapped.replace(/[^\n]/g, "*")}\n`);
+  expect(makeMask([value]).text(`it is\r\n${wrapped}\n`)).toBe(
+    `it is\r\n${wrapped.replace(/[^\n]/g, "*")}\n`,
+  );
 });
 
 test("a short secret that is printed very often costs no more than its text", () => {
@@ -107,7 +116,12 @@ test("vault JSON masks extracted fields and their encoded forms", () => {
   const token = `fixture+" ${crypto.randomUUID()}`;
   const code = 42_764_913;
   const mask = makeMask([JSON.stringify({ TOKEN: token, CODE: code })]);
-  const forms = [token, encodeURIComponent(token), Buffer.from(token).toString("base64"), String(code)];
+  const forms = [
+    token,
+    encodeURIComponent(token),
+    Buffer.from(token).toString("base64"),
+    String(code),
+  ];
   for (const form of forms) expect(mask.text(form)).toBe("*".repeat(form.length));
 });
 

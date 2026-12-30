@@ -32,8 +32,16 @@ import {
 import { openNotifications } from "./notifications";
 
 test("a usage limit offers Try again and Stop through the work limit buttons", () => {
-  expect(workLimitButtons({ choices: ["Try again", "Stop"] })).toEqual({ goOn: "Try again", stop: "Stop", accepted: "Retry scheduled." });
-  expect(workLimitButtons({})).toEqual({ goOn: "Go on", stop: "Stop", accepted: "Allowed more work." });
+  expect(workLimitButtons({ choices: ["Try again", "Stop"] })).toEqual({
+    goOn: "Try again",
+    stop: "Stop",
+    accepted: "Retry scheduled.",
+  });
+  expect(workLimitButtons({})).toEqual({
+    goOn: "Go on",
+    stop: "Stop",
+    accepted: "Allowed more work.",
+  });
 });
 
 const fakeDevice = (): Device => {
@@ -56,7 +64,8 @@ test("a test push on a forgotten device refreshes its status", async () => {
   let unsubscribed = false;
   const client = fakeClient({
     "notification.prepare": () => ok({ publicKey: "public" }),
-    "notification.enable": () => refuse("not_allowed", "Turn off notifications on another device first."),
+    "notification.enable": () =>
+      refuse("not_allowed", "Turn off notifications on another device first."),
     "notification.status": () => ok({ enabled, standby: false }),
     "notification.test": () => {
       enabled = false;
@@ -69,7 +78,11 @@ test("a test push on a forgotten device refreshes its status", async () => {
     blocked: () => undefined,
     subscribed: async () => true,
     askPermission: async () => true,
-    subscribe: async () => ({ endpoint: "https://fcm.googleapis.com/send", p256dh: "public", auth: "fixture" }),
+    subscribe: async () => ({
+      endpoint: "https://fcm.googleapis.com/send",
+      p256dh: "public",
+      auth: "fixture",
+    }),
     unsubscribe: async () => {
       unsubscribed = true;
     },
@@ -78,11 +91,22 @@ test("a test push on a forgotten device refreshes its status", async () => {
   await flush();
   expect(screen.now()).toMatchObject({ enabled: true });
   await screen.testPush();
-  expect(screen.now()).toMatchObject({ enabled: false, saved: false, problem: "Turn on notifications on this device first." });
-  expect(client.asked.map(({ action }) => action)).toEqual(["notification.status", "notification.test", "notification.status"]);
+  expect(screen.now()).toMatchObject({
+    enabled: false,
+    saved: false,
+    problem: "Turn on notifications on this device first.",
+  });
+  expect(client.asked.map(({ action }) => action)).toEqual([
+    "notification.status",
+    "notification.test",
+    "notification.status",
+  ]);
   await screen.enable();
   expect(unsubscribed).toBe(true);
-  expect(screen.now()).toMatchObject({ enabled: false, problem: "Turn off notifications on another device first." });
+  expect(screen.now()).toMatchObject({
+    enabled: false,
+    problem: "Turn off notifications on another device first.",
+  });
   screen.close();
 });
 
@@ -116,7 +140,11 @@ test("words names lost as unclear and explains buttons that rerun steps", () => 
   expect(words.state("succeeded")).toEqual({ label: "Done", tone: "good" });
   expect(words.state("failed")).toEqual({ label: "Failed", tone: "bad" });
 
-  const restart = words.button({ name: "restart_step", step: "prepare", runsAgain: ["prepare", "test"] });
+  const restart = words.button({
+    name: "restart_step",
+    step: "prepare",
+    runsAgain: ["prepare", "test"],
+  });
   expect(restart.label).toBe("Restart prepare");
   expect(restart.explains).toContain("prepare");
   expect(restart.explains).toContain("test");
@@ -149,19 +177,26 @@ test("openHome loads projects, tracks live asks, pauses, stops everything, and s
         problems: [{ code: "unavailable", text: "The disk is nearly full." }],
       }),
     "system.pause": () => (failPause ? refuse("not_allowed", "Cannot pause right now.") : ok(null)),
-    "system.stop_everything": () => (failStop ? refuse("unavailable", "Runner offline.") : ok(null)),
+    "system.stop_everything": () =>
+      failStop ? refuse("unavailable", "Runner offline.") : ok(null),
   });
 
   const home = openHome(client, fakeDevice(), null);
   await flush();
 
-  expect(home.now().projects).toEqual({ is: "ready", value: [{ id: p1, name: "Website", paused: false, running: 1, asks: 2 }], old: false });
+  expect(home.now().projects).toEqual({
+    is: "ready",
+    value: [{ id: p1, name: "Website", paused: false, running: 1, asks: 2 }],
+    old: false,
+  });
   expect(home.now().openAsks).toBe(2);
   expect(home.now().runningCount).toBe(1);
   expect(home.now().paused).toBe("Maintenance");
   expect(home.now().pauseInfo).toEqual({ note: "Maintenance" });
   expect(home.now().locked).toBe("Restore the runner database.");
-  expect(home.now().statusProblems).toEqual([{ code: "unavailable", text: "The disk is nearly full." }]);
+  expect(home.now().statusProblems).toEqual([
+    { code: "unavailable", text: "The disk is nearly full." },
+  ]);
   expect(home.now().connection).toBe("connected");
   expect(home.now().problems).toEqual([]);
 
@@ -217,7 +252,10 @@ test("openRun follows the busy step until a person picks one, and keeps confirm 
   expect(screen.now().picked).toBe("publish");
 
   // Publish ends and nothing else is busy -> it stays
-  current = { ...current, steps: [step0, { ...step1, state: "succeeded" }, { ...step2, state: "failed" }] };
+  current = {
+    ...current,
+    steps: [step0, { ...step1, state: "succeeded" }, { ...step2, state: "failed" }],
+  };
   client.tell({ number: 2, is: "run", run: current });
   await flush();
   expect(screen.now().picked).toBe("publish");
@@ -249,7 +287,12 @@ test("openRun follows the busy step until a person picks one, and keeps confirm 
   // confirm(true) MUST send basis 8 (captured when confirm opened), NOT 9
   const res = await screen.confirm(true);
   expect(res.ok).toBe(false);
-  expect(client.asked.filter((a) => a.action === "run.press")).toEqual([{ action: "run.press", input: { id: current.id, button: "restart_step", step: "prepare", basis: "8" } }]);
+  expect(client.asked.filter((a) => a.action === "run.press")).toEqual([
+    {
+      action: "run.press",
+      input: { id: current.id, button: "restart_step", step: "prepare", basis: "8" },
+    },
+  ]);
   expect(screen.now().confirm).toBeUndefined();
   expect(screen.now().problems).toEqual([{ code: "changed_meanwhile", text: "The run moved on." }]);
 
@@ -268,7 +311,8 @@ test("openRun sends stop_run directly when runsAgain is empty and puts refusal i
   let fail = true;
   const client = fakeClient({
     "run.get": () => ok(run),
-    "run.press": () => (fail ? refuse("unavailable", "Runner busy.") : ok({ ...run, state: "stopped", basis: "8" })),
+    "run.press": () =>
+      fail ? refuse("unavailable", "Runner busy.") : ok({ ...run, state: "stopped", basis: "8" }),
   });
 
   const screen = openRun(client, fakeDevice(), run.id as RunId);
@@ -296,12 +340,16 @@ test("Try now sends the rendered basis after a refresh and shows a late refusal"
   let run = sampleRun({ basis: "quota-1", buttons: [tryNow] });
   const client = fakeClient({
     "run.get": () => ok(run),
-    "run.press": ({ basis }) => (basis === run.basis ? ok(run) : refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.")),
+    "run.press": ({ basis }) =>
+      basis === run.basis
+        ? ok(run)
+        : refuse("changed_meanwhile", "The run changed. Check it again before choosing an action."),
   });
   const screen = openRun(client, fakeDevice(), run.id);
   await flush();
   const rendered = screen.now().run;
-  if (rendered.is !== "ready" || !rendered.value.buttons[0]) throw new Error("Missing Try now button");
+  if (rendered.is !== "ready" || !rendered.value.buttons[0])
+    throw new Error("Missing Try now button");
   const button = rendered.value.buttons[0];
   expect(words.button(button).label).toBe("Try now");
   run = { ...run, basis: "quota-2", buttons: [{ ...tryNow }] };
@@ -310,8 +358,18 @@ test("Try now sends the rendered basis after a refresh and shows a late refusal"
   screen.press(button, rendered.value.basis);
   await flush();
   expect(screen.now().confirm).toBeUndefined();
-  expect(client.asked.filter((a) => a.action === "run.press")).toEqual([{ action: "run.press", input: { id: run.id, button: "try_now", step: "prepare", basis: "quota-1" } }]);
-  expect(screen.now().problems).toEqual([{ code: "changed_meanwhile", text: "The run changed. Check it again before choosing an action." }]);
+  expect(client.asked.filter((a) => a.action === "run.press")).toEqual([
+    {
+      action: "run.press",
+      input: { id: run.id, button: "try_now", step: "prepare", basis: "quota-1" },
+    },
+  ]);
+  expect(screen.now().problems).toEqual([
+    {
+      code: "changed_meanwhile",
+      text: "The run changed. Check it again before choosing an action.",
+    },
+  ]);
   screen.close();
 });
 
@@ -412,8 +470,18 @@ test("openLog caps at 20,000 lines when Follow is on and off, and keeps followin
   const log = openLog(client, fakeDevice(), execution);
   await flush();
 
-  const batch1 = Array.from({ length: 12_000 }, (_, i) => ({ position: i, at: i, stream: "out" as const, text: `l${i}` }));
-  const batch2 = Array.from({ length: 10_000 }, (_, i) => ({ position: 12_000 + i, at: 12_000 + i, stream: "out" as const, text: `l${12_000 + i}` }));
+  const batch1 = Array.from({ length: 12_000 }, (_, i) => ({
+    position: i,
+    at: i,
+    stream: "out" as const,
+    text: `l${i}`,
+  }));
+  const batch2 = Array.from({ length: 10_000 }, (_, i) => ({
+    position: 12_000 + i,
+    at: 12_000 + i,
+    stream: "out" as const,
+    text: `l${12_000 + i}`,
+  }));
   client.tell({ number: 1, is: "log", execution, lines: batch1 });
   client.tell({ number: 2, is: "log", execution, lines: batch2 });
 
@@ -423,7 +491,12 @@ test("openLog caps at 20,000 lines when Follow is on and off, and keeps followin
 
   // Follow off: still capped at 20,000 without shifting the top lines being read
   log.follow(false);
-  client.tell({ number: 3, is: "log", execution, lines: [{ position: 22_000, at: 22_000, stream: "out", text: "l22000" }] });
+  client.tell({
+    number: 3,
+    is: "log",
+    execution,
+    lines: [{ position: 22_000, at: 22_000, stream: "out", text: "l22000" }],
+  });
   expect(log.now().lines).toHaveLength(20_000);
   expect(log.now().lines[0]?.position).toBe(2_000);
 
@@ -467,7 +540,13 @@ test("openPipeline tracks dirty state, gates start on saved YAML, and surfaces w
         version: 3,
         yaml: sampleYaml,
         images: [],
-        savedInputs: [{ name: "release", values: { branch: "release", retries: 3, deploy: true }, complete: true }],
+        savedInputs: [
+          {
+            name: "release",
+            values: { branch: "release", retries: 3, deploy: true },
+            complete: true,
+          },
+        ],
       }),
     "pipeline.check": () => ok({ problems: [] }),
     "pipeline.save": (input) =>
@@ -539,7 +618,10 @@ steps:
   expect(drawn.problems).toEqual([]);
   expect(drawn.drawing?.rows.length).toBe(2);
   expect(drawn.drawing?.rows[0]?.group).toBe("checks");
-  expect(drawn.drawing?.rows[0]?.steps.map((s) => s.name)).toEqual(["lint_and_format_check", "unit_tests_suite"]);
+  expect(drawn.drawing?.rows[0]?.steps.map((s) => s.name)).toEqual([
+    "lint_and_format_check",
+    "unit_tests_suite",
+  ]);
   expect(drawn.drawing?.rows[1]?.steps.map((s) => s.name)).toEqual(["deploy"]);
 
   const badYaml = drawPipelineYaml("not: [valid");
@@ -555,55 +637,169 @@ steps:
           id: "checks",
           fail_fast: true,
           parallel: [
-            { id: "lint_and_format_check", type: "script" as const, image: "oven/bun:1", run: "bun run check" },
-            { id: "unit_tests_suite", type: "script" as const, image: "oven/bun:1", run: "bun test", continue_on_error: true },
+            {
+              id: "lint_and_format_check",
+              type: "script" as const,
+              image: "oven/bun:1",
+              run: "bun run check",
+            },
+            {
+              id: "unit_tests_suite",
+              type: "script" as const,
+              image: "oven/bun:1",
+              run: "bun test",
+              continue_on_error: true,
+            },
           ],
         },
         { id: "deploy", type: "script" as const, image: "oven/bun:1", run: "./deploy.sh" },
       ],
     },
     steps: [
-      { step: { id: "lint_and_format_check", type: "script" as const, image: "oven/bun:1", run: "bun run check" }, after: [], group: "checks" },
-      { step: { id: "unit_tests_suite", type: "script" as const, image: "oven/bun:1", run: "bun test", continue_on_error: true }, after: [], group: "checks" },
-      { step: { id: "deploy", type: "script" as const, image: "oven/bun:1", run: "./deploy.sh" }, after: ["lint_and_format_check", "unit_tests_suite"] },
+      {
+        step: {
+          id: "lint_and_format_check",
+          type: "script" as const,
+          image: "oven/bun:1",
+          run: "bun run check",
+        },
+        after: [],
+        group: "checks",
+      },
+      {
+        step: {
+          id: "unit_tests_suite",
+          type: "script" as const,
+          image: "oven/bun:1",
+          run: "bun test",
+          continue_on_error: true,
+        },
+        after: [],
+        group: "checks",
+      },
+      {
+        step: { id: "deploy", type: "script" as const, image: "oven/bun:1", run: "./deploy.sh" },
+        after: ["lint_and_format_check", "unit_tests_suite"],
+      },
     ],
   };
 
   const blockedMap = new Map([
-    ["lint_and_format_check", { name: "lint_and_format_check", state: "lost" as const, continuedAnyway: false, executions: [] }],
-    ["unit_tests_suite", { name: "unit_tests_suite", state: "failed" as const, continuedAnyway: false, executions: [] }],
+    [
+      "lint_and_format_check",
+      {
+        name: "lint_and_format_check",
+        state: "lost" as const,
+        continuedAnyway: false,
+        executions: [],
+      },
+    ],
+    [
+      "unit_tests_suite",
+      {
+        name: "unit_tests_suite",
+        state: "failed" as const,
+        continuedAnyway: false,
+        executions: [],
+      },
+    ],
   ]);
-  const blocked = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], blockedMap, compiled);
+  const blocked = summarizeGroup(
+    ["lint_and_format_check", "unit_tests_suite"],
+    blockedMap,
+    compiled,
+  );
   expect(blocked.failFast).toBe(true);
   expect(blocked.barrier).toBe("blocked");
   expect(blocked.blockedBy).toEqual(["lint_and_format_check"]);
   expect(blocked.barrierText).toContain("lint_and_format_check");
 
   const continuedMap = new Map([
-    ["lint_and_format_check", { name: "lint_and_format_check", state: "lost" as const, continuedAnyway: true, executions: [] }],
-    ["unit_tests_suite", { name: "unit_tests_suite", state: "running" as const, continuedAnyway: false, executions: [] }],
+    [
+      "lint_and_format_check",
+      {
+        name: "lint_and_format_check",
+        state: "lost" as const,
+        continuedAnyway: true,
+        executions: [],
+      },
+    ],
+    [
+      "unit_tests_suite",
+      {
+        name: "unit_tests_suite",
+        state: "running" as const,
+        continuedAnyway: false,
+        executions: [],
+      },
+    ],
   ]);
-  const active = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], continuedMap, compiled);
+  const active = summarizeGroup(
+    ["lint_and_format_check", "unit_tests_suite"],
+    continuedMap,
+    compiled,
+  );
   expect(active.barrier).toBe("waiting");
   expect(active.blockedBy).toEqual([]);
 
   const skippedMap = new Map([
-    ["lint_and_format_check", { name: "lint_and_format_check", state: "skipped" as const, continuedAnyway: false, executions: [] }],
-    ["unit_tests_suite", { name: "unit_tests_suite", state: "skipped" as const, continuedAnyway: false, executions: [] }],
+    [
+      "lint_and_format_check",
+      {
+        name: "lint_and_format_check",
+        state: "skipped" as const,
+        continuedAnyway: false,
+        executions: [],
+      },
+    ],
+    [
+      "unit_tests_suite",
+      {
+        name: "unit_tests_suite",
+        state: "skipped" as const,
+        continuedAnyway: false,
+        executions: [],
+      },
+    ],
   ]);
-  const allSkipped = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], skippedMap, compiled);
+  const allSkipped = summarizeGroup(
+    ["lint_and_format_check", "unit_tests_suite"],
+    skippedMap,
+    compiled,
+  );
   expect(allSkipped.barrier).toBe("skipped");
 
-  const overridden = summarizeGroup(["lint_and_format_check", "unit_tests_suite"], skippedMap, compiled, { state: "succeeded", reason: "From server" });
+  const overridden = summarizeGroup(
+    ["lint_and_format_check", "unit_tests_suite"],
+    skippedMap,
+    compiled,
+    { state: "succeeded", reason: "From server" },
+  );
   expect(overridden.state).toBe("succeeded");
   expect(overridden.reason).toBe("From server");
 
-  expect(describeRunsAgain(["lint_and_format_check", "deploy"], compiled)).toEqual(["lint_and_format_check (in checks)", "deploy"]);
-  const explained = explainButton({ name: "restart_step", step: "lint_and_format_check", runsAgain: ["lint_and_format_check", "deploy"] }, compiled);
+  expect(describeRunsAgain(["lint_and_format_check", "deploy"], compiled)).toEqual([
+    "lint_and_format_check (in checks)",
+    "deploy",
+  ]);
+  const explained = explainButton(
+    {
+      name: "restart_step",
+      step: "lint_and_format_check",
+      runsAgain: ["lint_and_format_check", "deploy"],
+    },
+    compiled,
+  );
   expect(explained.explains).toContain("lint_and_format_check (in checks)");
   expect(explained.explains).toContain("deploy");
 
-  const skip = describeSkip({ name: "deploy", state: "skipped", continuedAnyway: false, executions: [], when: { run: false, saw: { "steps.review.output.verdict": "PASS" } } });
+  const skip = describeSkip({
+    name: "deploy",
+    state: "skipped",
+    continuedAnyway: false,
+    executions: [],
+    when: { run: false, saw: { "steps.review.output.verdict": "PASS" } },
+  });
   expect(skip.summary).toContain("condition did not match");
   expect(skip.seen).toEqual([{ key: "steps.review.output.verdict", value: "PASS" }]);
 
@@ -616,8 +812,12 @@ steps:
   expect(artifactPreviewKind({ name: "photo.jpg", preview: "image" })).toBe("image");
   expect(artifactPreviewKind({ name: "photo.webp", preview: "image" })).toBe("image");
   expect(artifactPreviewKind({ name: "anim.gif", preview: "image" })).toBe("none");
-  expect(artifactPreviewKind({ name: "output.log", preview: "text", size: MAX_TEXT_PREVIEW_BYTES })).toBe("text");
-  expect(artifactPreviewKind({ name: "huge.log", preview: "text", size: MAX_TEXT_PREVIEW_BYTES + 1 })).toBe("none");
+  expect(
+    artifactPreviewKind({ name: "output.log", preview: "text", size: MAX_TEXT_PREVIEW_BYTES }),
+  ).toBe("text");
+  expect(
+    artifactPreviewKind({ name: "huge.log", preview: "text", size: MAX_TEXT_PREVIEW_BYTES + 1 }),
+  ).toBe("none");
   expect(artifactPreviewKind({ name: "archive.tar.gz", preview: "none" })).toBe("none");
 
   expect(formatBytes(0)).toBe("0 B");
@@ -678,7 +878,10 @@ test("openPipelineView sends displayed version on start, flags changed_meanwhile
         savedInputs: [],
       }),
     "pipeline.check": () => ok({ problems: [] }),
-    "start.now": () => (mode === "conflict" ? refuse("changed_meanwhile", "This pipeline was changed elsewhere.") : ok({ checking: "chk-1" })),
+    "start.now": () =>
+      mode === "conflict"
+        ? refuse("changed_meanwhile", "This pipeline was changed elsewhere.")
+        : ok({ checking: "chk-1" }),
   });
 
   const screen = openPipelineView(
@@ -695,7 +898,11 @@ test("openPipelineView sends displayed version on start, flags changed_meanwhile
   expect(conflictRes.ok).toBe(false);
   expect(screen.now().changedMeanwhile).toBe(true);
   const startCall = client.asked.find((a) => a.action === "start.now");
-  expect(startCall?.input).toEqual({ pipeline: pipeId, version: 4, inputs: { branch: "main", retries: 2, deploy: false } });
+  expect(startCall?.input).toEqual({
+    pipeline: pipeId,
+    version: 4,
+    inputs: { branch: "main", retries: 2, deploy: false },
+  });
 
   mode = "checking";
   const checkRes = await screen.start();
@@ -705,7 +912,9 @@ test("openPipelineView sends displayed version on start, flags changed_meanwhile
 });
 
 test("review text marks unusual spaces, tabs and ANSI bytes while keeping its lines", () => {
-  expect(showReviewText("a\u00a0\u2800\t\n\u001b[31mb")).toBe("a[U+00A0][U+2800][U+0009]\n[U+001B][31mb");
+  expect(showReviewText("a\u00a0\u2800\t\n\u001b[31mb")).toBe(
+    "a[U+00A0][U+2800][U+0009]\n[U+001B][31mb",
+  );
 });
 
 test("showHiddenChars makes bidi, zero-width and control chars visible, keeps tab/newline, omits ANSI colours", () => {
@@ -714,8 +923,12 @@ test("showHiddenChars makes bidi, zero-width and control chars visible, keeps ta
   expect(showHiddenChars("hi\u202Eworld")).toBe("hi[U+202E]world");
   expect(showHiddenChars("\u202A\u202B\u202C\u202D")).toBe("[U+202A][U+202B][U+202C][U+202D]");
   expect(showHiddenChars("\u2066\u2067\u2068\u2069")).toBe("[U+2066][U+2067][U+2068][U+2069]");
-  expect(showHiddenChars("\u200B\u200C\u200D\u200E\u200F\uFEFF")).toBe("[U+200B][U+200C][U+200D][U+200E][U+200F][U+FEFF]");
-  expect(showHiddenChars("\u0000\u0007\u001b\u0085\u009b")).toBe("[U+0000][U+0007][U+001B][U+0085][U+009B]");
+  expect(showHiddenChars("\u200B\u200C\u200D\u200E\u200F\uFEFF")).toBe(
+    "[U+200B][U+200C][U+200D][U+200E][U+200F][U+FEFF]",
+  );
+  expect(showHiddenChars("\u0000\u0007\u001b\u0085\u009b")).toBe(
+    "[U+0000][U+0007][U+001B][U+0085][U+009B]",
+  );
 });
 
 test("starter pipeline uses alpine with RUNVO_OUTPUT/RUNVO_ARTIFACTS and Save only enables when dirty", async () => {
@@ -787,9 +1000,15 @@ test("openRunView requires confirmation saying step may already have done someth
 
 test("showHiddenChars catches full Unicode ignorable/bidi/format set, allows emoji variation selector, and findHiddenChars reports lines", () => {
   expect(showHiddenChars("\u061C\u00AD\u2028\u2029")).toBe("[U+061C][U+00AD][U+2028][U+2029]");
-  expect(showHiddenChars("\u2060\u2061\u2062\u2063\u2064")).toBe("[U+2060][U+2061][U+2062][U+2063][U+2064]");
-  expect(showHiddenChars("\u206A\u206B\u206C\u206D\u206E\u206F")).toBe("[U+206A][U+206B][U+206C][U+206D][U+206E][U+206F]");
-  expect(showHiddenChars("\u180E\u115F\u3164\uFFF9\uFFFA\uFFFB")).toBe("[U+180E][U+115F][U+3164][U+FFF9][U+FFFA][U+FFFB]");
+  expect(showHiddenChars("\u2060\u2061\u2062\u2063\u2064")).toBe(
+    "[U+2060][U+2061][U+2062][U+2063][U+2064]",
+  );
+  expect(showHiddenChars("\u206A\u206B\u206C\u206D\u206E\u206F")).toBe(
+    "[U+206A][U+206B][U+206C][U+206D][U+206E][U+206F]",
+  );
+  expect(showHiddenChars("\u180E\u115F\u3164\uFFF9\uFFFA\uFFFB")).toBe(
+    "[U+180E][U+115F][U+3164][U+FFF9][U+FFFA][U+FFFB]",
+  );
   expect(showHiddenChars("\u{E0001}")).toBe("[U+E0001]");
   // Variation selector directly after an emoji may stay hidden; standalone is shown.
   expect(showHiddenChars("👍\uFE0F")).toBe("👍\uFE0F");
@@ -806,13 +1025,35 @@ test("openPipelineView remembers sent YAML so text typed during save stays dirty
   let resolveSave: (() => void) | undefined;
 
   const baseClient = fakeClient({
-    "pipeline.get": () => ok({ id: pipeId, project, name: "Build the site", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] }),
+    "pipeline.get": () =>
+      ok({
+        id: pipeId,
+        project,
+        name: "Build the site",
+        on: true,
+        version: 1,
+        yaml: sampleYaml,
+        images: [],
+        savedInputs: [],
+      }),
     "pipeline.check": () => ok({ problems: [] }),
-    "pipeline.save": () => ok({ id: pipeId, project, name: "Build the site", on: true, version: 2, images: [], savedInputs: [] }),
+    "pipeline.save": () =>
+      ok({
+        id: pipeId,
+        project,
+        name: "Build the site",
+        on: true,
+        version: 2,
+        images: [],
+        savedInputs: [],
+      }),
   });
   const client = {
     ...baseClient,
-    async call<A extends Parameters<typeof baseClient.call>[0]>(action: A, input: Parameters<typeof baseClient.call<A>>[1]) {
+    async call<A extends Parameters<typeof baseClient.call>[0]>(
+      action: A,
+      input: Parameters<typeof baseClient.call<A>>[1],
+    ) {
       if (action === "pipeline.save") {
         await new Promise<void>((resolve) => {
           resolveSave = resolve;
@@ -852,11 +1093,15 @@ test("openRunView gives Stop its own double-tap guard and forwards checking id f
 
   const baseClient = fakeClient({
     "run.get": () => ok(current),
-    "run.press": (input) => (input.button === "restart_run" ? ok({ ...current, checking: "chk-restart" }) : ok(current)),
+    "run.press": (input) =>
+      input.button === "restart_run" ? ok({ ...current, checking: "chk-restart" }) : ok(current),
   });
   const client = {
     ...baseClient,
-    async call<A extends Parameters<typeof baseClient.call>[0]>(action: A, input: Parameters<typeof baseClient.call<A>>[1]) {
+    async call<A extends Parameters<typeof baseClient.call>[0]>(
+      action: A,
+      input: Parameters<typeof baseClient.call<A>>[1],
+    ) {
       if (action === "run.press") {
         const button = (input as { button: string }).button;
         calls.push(button);
@@ -870,7 +1115,9 @@ test("openRunView gives Stop its own double-tap guard and forwards checking id f
     },
   };
 
-  const screen = openRunView(client, fakeDevice(), current.id, { onChecking: (id) => checkingIds.push(id) });
+  const screen = openRunView(client, fakeDevice(), current.id, {
+    onChecking: (id) => checkingIds.push(id),
+  });
   await flush();
 
   screen.press({ name: "restart_run", runsAgain: [] }, current.basis);
@@ -920,7 +1167,10 @@ test("openTrustedRepos loads, adds, removes, rejects duplicates, shows server er
 
   rejectNext = undefined;
   expect(await screen.add("https://github.com/runvo/other")).toBe(true);
-  expect(screen.now().repos).toEqual(["https://github.com/runvo/demo", "https://github.com/runvo/other"]);
+  expect(screen.now().repos).toEqual([
+    "https://github.com/runvo/demo",
+    "https://github.com/runvo/other",
+  ]);
 
   // Another tab changes the list -> live "projects" event reloads it cleanly
   stored = ["https://github.com/runvo/from-other-tab"];
@@ -938,15 +1188,42 @@ test("openTrustedRepos loads, adds, removes, rejects duplicates, shows server er
 test("openPipeline saves and deletes named input sets without making the YAML dirty", async () => {
   const id = "01890000-0000-7000-8000-000000000088" as PipelineId;
   const project = "01890000-0000-7000-8000-000000000010" as ProjectId;
-  const yaml = "version: 1\nname: Deploy\ninputs:\n  env:\n    type: string\n    required: true\nsteps:\n  - id: run\n    type: script\n    image: alpine:3\n    run: echo hi\n";
-  let saved: { name: string; values: Record<string, string | number | boolean>; complete: boolean }[] = [];
+  const yaml =
+    "version: 1\nname: Deploy\ninputs:\n  env:\n    type: string\n    required: true\nsteps:\n  - id: run\n    type: script\n    image: alpine:3\n    run: echo hi\n";
+  let saved: {
+    name: string;
+    values: Record<string, string | number | boolean>;
+    complete: boolean;
+  }[] = [];
   const client = fakeClient({
-    "pipeline.get": () => ok({ id, project, name: "Deploy", on: true, version: 1, yaml, images: [], savedInputs: saved }),
+    "pipeline.get": () =>
+      ok({
+        id,
+        project,
+        name: "Deploy",
+        on: true,
+        version: 1,
+        yaml,
+        images: [],
+        savedInputs: saved,
+      }),
     "pipeline.check": () => ok({ problems: [] }),
     "pipeline.save_inputs": (input) => {
       if (input.values === null) saved = saved.filter((s) => s.name !== input.name);
-      else saved = [...saved.filter((s) => s.name !== input.name), { name: input.name, values: input.values, complete: true }];
-      return ok({ id, project, name: "Deploy", on: true, version: 1, images: [], savedInputs: saved });
+      else
+        saved = [
+          ...saved.filter((s) => s.name !== input.name),
+          { name: input.name, values: input.values, complete: true },
+        ];
+      return ok({
+        id,
+        project,
+        name: "Deploy",
+        on: true,
+        version: 1,
+        images: [],
+        savedInputs: saved,
+      });
     },
   });
 
@@ -954,7 +1231,9 @@ test("openPipeline saves and deletes named input sets without making the YAML di
   await flush();
   screen.setInput("env", "staging");
   expect((await screen.saveInputs("stage")).ok).toBe(true);
-  expect(screen.now().savedInputs).toEqual([{ name: "stage", values: { env: "staging" }, complete: true }]);
+  expect(screen.now().savedInputs).toEqual([
+    { name: "stage", values: { env: "staging" }, complete: true },
+  ]);
   expect(screen.now().dirty).toBe(false);
   expect(screen.now().version).toBe(1);
 

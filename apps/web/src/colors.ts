@@ -2,6 +2,7 @@ import type { LanguageFn } from "highlight.js";
 import { useEffect, useState } from "react";
 
 type Load = () => Promise<{ default: LanguageFn }>;
+
 /** Each comes with a file of its own, only once a text in it is shown. */
 const LANGUAGES: Record<string, Load> = {
   typescript: () => import("highlight.js/lib/languages/typescript"),
@@ -21,8 +22,14 @@ const LANGUAGES: Record<string, Load> = {
   ruby: () => import("highlight.js/lib/languages/ruby"),
   php: () => import("highlight.js/lib/languages/php"),
 };
+
 const NAMES: Record<string, string> = {
-  ...Object.fromEntries(["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "javascript"].map((name) => [name, "typescript"])),
+  ...Object.fromEntries(
+    ["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "javascript"].map((name) => [
+      name,
+      "typescript",
+    ]),
+  ),
   ...Object.fromEntries(["sh", "shell", "zsh", "console"].map((name) => [name, "bash"])),
   ...Object.fromEntries(["html", "svg", "vue"].map((name) => [name, "xml"])),
   ...Object.fromEntries(["c", "h", "cc", "hpp", "c++"].map((name) => [name, "cpp"])),
@@ -36,6 +43,7 @@ const NAMES: Record<string, string> = {
   docker: "dockerfile",
   rb: "ruby",
 };
+
 /** What the many names of the library are for the eye. */
 const TONES: [RegExp, string][] = [
   [/comment|quote|doctag/, "note"],
@@ -45,6 +53,7 @@ const TONES: [RegExp, string][] = [
   [/title|function|built_in|section|name/, "name"],
   [/attr|property|type|class|variable|params/, "kind"],
 ];
+
 /** Very long lines and texts stay plain: the library would work on them for seconds. */
 const LONGEST_LINE = 2000;
 const LONGEST = 60_000;
@@ -82,7 +91,11 @@ async function load(language: string): Promise<Colors | undefined> {
 /** The coloured lines of a text, or nothing as long as it is to be shown plain. */
 export function useColors(language: string | undefined, text: string): ColorSpan[][] | undefined {
   const name = language?.toLowerCase() ?? "";
-  const known = Object.hasOwn(NAMES, name) ? NAMES[name] : Object.hasOwn(LANGUAGES, name) ? name : undefined;
+  const known = Object.hasOwn(NAMES, name)
+    ? NAMES[name]
+    : Object.hasOwn(LANGUAGES, name)
+      ? name
+      : undefined;
   const [, setLoaded] = useState(known !== undefined && ready.has(known));
   useEffect(() => {
     if (!known || ready.has(known)) return;
@@ -99,6 +112,11 @@ export function useColors(language: string | undefined, text: string): ColorSpan
     };
   }, [known]);
   const colors = known && ready.get(known);
-  if (!colors || text.length > LONGEST || text.split("\n").some((line) => line.length > LONGEST_LINE)) return undefined;
+  if (
+    !colors ||
+    text.length > LONGEST ||
+    text.split("\n").some((line) => line.length > LONGEST_LINE)
+  )
+    return undefined;
   return colors(text);
 }

@@ -1,13 +1,27 @@
 import { type ReactNode, useId, useState } from "react";
 
-export function StepTabs({ kind, activity, log, given }: { kind: "agent" | "script"; activity?: ReactNode; log: ReactNode; given: ReactNode }) {
+export function StepTabs({
+  kind,
+  activity,
+  log,
+  given,
+}: {
+  kind: "agent" | "script";
+  activity?: ReactNode;
+  log: ReactNode;
+  given: ReactNode;
+}) {
   const id = useId();
   const tabs = kind === "agent" ? ["Activity", "Raw log", "Given"] : ["Raw log", "Given"];
   const panels = kind === "agent" ? [activity, log, given] : [log, given];
   const [selected, select] = useState(0);
   return (
     <div className="min-w-0 space-y-3">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={kind === "agent" ? "Agent step view" : "Script step view"}>
+      <div
+        className="flex flex-wrap gap-2"
+        role="tablist"
+        aria-label={kind === "agent" ? "Agent step view" : "Script step view"}
+      >
         {tabs.map((name, index) => (
           <button
             key={name}
@@ -20,7 +34,12 @@ export function StepTabs({ kind, activity, log, given }: { kind: "agent" | "scri
             className={`btn text-xs min-h-11 sm:min-h-[34px] ${selected === index ? "btn-primary" : ""}`}
             onClick={() => select(index)}
             onKeyDown={(event) => {
-              const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+              const next = {
+                ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                ArrowRight: (index + 1) % tabs.length,
+                Home: 0,
+                End: tabs.length - 1,
+              }[event.key];
               if (next === undefined) return;
               event.preventDefault();
               select(next);
@@ -32,8 +51,16 @@ export function StepTabs({ kind, activity, log, given }: { kind: "agent" | "scri
         ))}
       </div>
       {panels.map((panel, index) => (
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Some tab panels have only text and need a keyboard stop.
-        <div key={tabs[index]} id={`${id}-panel-${index}`} role="tabpanel" aria-labelledby={`${id}-tab-${index}`} tabIndex={0} hidden={selected !== index} className="min-w-0">
+        <div
+          key={tabs[index]}
+          id={`${id}-panel-${index}`}
+          role="tabpanel"
+          aria-labelledby={`${id}-tab-${index}`}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Some tab panels have only text and need a keyboard stop.
+          tabIndex={0}
+          hidden={selected !== index}
+          className="min-w-0"
+        >
           {selected === index ? panel : null}
         </div>
       ))}

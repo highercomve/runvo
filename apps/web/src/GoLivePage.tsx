@@ -7,7 +7,11 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 
 export function GoLivePage({ client, onHome }: { client: Client; onHome: () => void }) {
-  const [view, setView] = useState<{ is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: StandbyView }>({ is: "loading" });
+  const [view, setView] = useState<
+    | { is: "loading" }
+    | { is: "failed"; problems: c.Problem[] }
+    | { is: "ready"; value: StandbyView }
+  >({ is: "loading" });
   const [confirmed, setConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [problems, setProblems] = useState<c.Problem[]>([]);
@@ -49,7 +53,15 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
           Backups
         </Link>
         {done ? (
-          <div role="status" className="rounded-lg border px-4 py-3 text-sm flex flex-col gap-2" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
+          <div
+            role="status"
+            className="rounded-lg border px-4 py-3 text-sm flex flex-col gap-2"
+            style={{
+              backgroundColor: "var(--good-soft)",
+              borderColor: "var(--good)",
+              color: "var(--good)",
+            }}
+          >
             <p className="font-semibold">This installation is live.</p>
             <p>Schedules now continue from now. Live claim: {showHiddenChars(done.claimed)}.</p>
             <div>
@@ -80,18 +92,31 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
             <div
               role="status"
               className="rounded-lg border px-4 py-3 text-sm flex flex-col gap-1"
-              style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+              style={{
+                backgroundColor: "var(--asks-soft)",
+                borderColor: "var(--asks)",
+                color: "var(--asks-ink)",
+              }}
             >
               <p className="font-semibold">This is a restored copy.</p>
               <p>
                 Nothing runs until you go live.
-                {view.value.backupAt !== undefined ? ` Backup from ${new Date(view.value.backupAt).toLocaleString()}.` : ""}
+                {view.value.backupAt !== undefined
+                  ? ` Backup from ${new Date(view.value.backupAt).toLocaleString()}.`
+                  : ""}
               </p>
               <p>Sign in to the main agent again on the Agents page to continue chatting.</p>
-              {view.value.recoveryMissing ? <p className="font-medium">Restored without the recovery key. Secrets and connections must be entered again.</p> : null}
+              {view.value.recoveryMissing ? (
+                <p className="font-medium">
+                  Restored without the recovery key. Secrets and connections must be entered again.
+                </p>
+              ) : null}
             </div>
 
-            <section className="card p-4 flex flex-col gap-2" aria-labelledby="missed-schedules-heading">
+            <section
+              className="card p-4 flex flex-col gap-2"
+              aria-labelledby="missed-schedules-heading"
+            >
               <h2 id="missed-schedules-heading" className="text-base font-semibold">
                 Missed schedules ({view.value.missedSchedules.length})
               </h2>
@@ -102,9 +127,17 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
               ) : (
                 <ul className="list-none p-0 flex flex-col gap-2">
                   {view.value.missedSchedules.map((sched) => (
-                    <li key={sched.id} className="text-sm flex flex-wrap justify-between gap-2 border-b pb-2 last:border-b-0 last:pb-0" style={{ borderColor: "var(--line)" }}>
-                      <span className="font-medium break-words">{sched.name ? showHiddenChars(sched.name) : showHiddenChars(sched.id)}</span>
-                      <span style={{ color: "var(--muted)" }}>Missed {new Date(sched.nextAt).toLocaleString()}</span>
+                    <li
+                      key={sched.id}
+                      className="text-sm flex flex-wrap justify-between gap-2 border-b pb-2 last:border-b-0 last:pb-0"
+                      style={{ borderColor: "var(--line)" }}
+                    >
+                      <span className="font-medium break-words">
+                        {sched.name ? showHiddenChars(sched.name) : showHiddenChars(sched.id)}
+                      </span>
+                      <span style={{ color: "var(--muted)" }}>
+                        Missed {new Date(sched.nextAt).toLocaleString()}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -127,13 +160,20 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
                   {view.value.offSecrets.map((s) => (
                     <li key={`s-${s.id}`} className="text-sm flex flex-wrap justify-between gap-2">
                       <span>Secret: {showHiddenChars(s.name)}</span>
-                      <span style={{ color: "var(--muted)" }}>{s.problem ? showHiddenChars(s.problem) : "Off"}</span>
+                      <span style={{ color: "var(--muted)" }}>
+                        {s.problem ? showHiddenChars(s.problem) : "Off"}
+                      </span>
                     </li>
                   ))}
                   {view.value.offConnections.map((conn) => (
-                    <li key={`c-${conn.id}`} className="text-sm flex flex-wrap justify-between gap-2">
+                    <li
+                      key={`c-${conn.id}`}
+                      className="text-sm flex flex-wrap justify-between gap-2"
+                    >
                       <span>Connection: {showHiddenChars(conn.name)}</span>
-                      <span style={{ color: "var(--muted)" }}>{conn.problem ? showHiddenChars(conn.problem) : "Off"}</span>
+                      <span style={{ color: "var(--muted)" }}>
+                        {conn.problem ? showHiddenChars(conn.problem) : "Off"}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -153,7 +193,11 @@ export function GoLivePage({ client, onHome }: { client: Client; onHome: () => v
                 <span>I confirm that the original installation is off for good.</span>
               </label>
               <div>
-                <button type="submit" className="btn btn-primary min-h-[44px] px-5" disabled={!confirmed || submitting}>
+                <button
+                  type="submit"
+                  className="btn btn-primary min-h-[44px] px-5"
+                  disabled={!confirmed || submitting}
+                >
                   {submitting ? "Going live..." : "Go live"}
                 </button>
               </div>

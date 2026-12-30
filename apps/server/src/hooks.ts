@@ -42,12 +42,18 @@ function readBody(req: IncomingMessage, out: ServerResponse): Promise<Buffer | u
   });
 }
 
-const proofBytes = (text: string | undefined) => (text && /^[0-9a-f]{64}$/i.test(text) ? Buffer.from(text, "hex") : Buffer.alloc(32));
+const proofBytes = (text: string | undefined) =>
+  text && /^[0-9a-f]{64}$/i.test(text) ? Buffer.from(text, "hex") : Buffer.alloc(32);
 
 export async function serveHooks(
-  triggers: Pick<Services["triggers"], "hasHttp" | "http"> & Partial<Pick<Services["triggers"], "repositoryHook" | "repository">>,
+  triggers: Pick<Services["triggers"], "hasHttp" | "http"> &
+    Partial<Pick<Services["triggers"], "repositoryHook" | "repository">>,
   clock: Clock,
-  { hostname, port, funnelPeer }: { hostname: string; port: number; funnelPeer?: (peer: string) => boolean },
+  {
+    hostname,
+    port,
+    funnelPeer,
+  }: { hostname: string; port: number; funnelPeer?: (peer: string) => boolean },
 ) {
   type Bucket = { until: number; count: number; open: number };
   const senders = new Map<string, Bucket>();
@@ -70,21 +76,31 @@ export async function serveHooks(
   sweep.unref();
 
   async function handle(req: IncomingMessage, out: ServerResponse) {
-    const match = req.method === "POST" ? /^\/hooks\/([^/?]{1,100})(?:\?.*)?$/.exec(req.url ?? "") : null;
+    const match =
+      req.method === "POST" ? /^\/hooks\/([^/?]{1,100})(?:\?.*)?$/.exec(req.url ?? "") : null;
     if (!match?.[1]) return reply(out, 404, "Not found.");
     const now = clock.now();
     const peer = req.socket.remoteAddress ?? "";
     // Tailscale replaces X-Forwarded-For with a single address. An unexpected chain is ambiguous.
     const forwarded = req.headers["x-forwarded-for"];
     const fromFunnel = req.headers["tailscale-funnel-request"] === "?1" && funnelPeer?.(peer);
-    const sender = bucket(senders, fromFunnel && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer, now);
-    if (sender.open >= SENDER.open || sender.count >= SENDER.rate) return reply(out, 429, "Too many web calls.");
+    const sender = bucket(
+      senders,
+      fromFunnel && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer,
+      now,
+    );
+    if (sender.open >= SENDER.open || sender.count >= SENDER.rate)
+      return reply(out, 429, "Too many web calls.");
     const path = match[1].toLowerCase();
     const target = triggerId.safeParse(path);
     // Unknown paths share a fixed set of buckets, separate from saved triggers.
-    const hookKey = target.success && triggers.hasHttp(target.data) ? path : createHash("sha256").update(path).digest("hex").slice(0, 2);
+    const hookKey =
+      target.success && triggers.hasHttp(target.data)
+        ? path
+        : createHash("sha256").update(path).digest("hex").slice(0, 2);
     const hook = bucket(hooks, hookKey, now);
-    if (hook.open >= TRIGGER.open || hook.count >= TRIGGER.rate) return reply(out, 429, "Too many web calls.");
+    if (hook.open >= TRIGGER.open || hook.count >= TRIGGER.rate)
+      return reply(out, 429, "Too many web calls.");
     sender.count++;
     hook.count++;
     sender.open++;
@@ -95,13 +111,21 @@ export async function serveHooks(
       const kind = target.success ? triggers.repositoryHook?.(target.data) : undefined;
       if (target.success && kind) {
         const signature = req.headers["x-hub-signature-256"];
-        const signed = typeof signature === "string" ? /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1] : undefined;
+        const signed =
+          typeof signature === "string"
+            ? /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1]
+            : undefined;
         const header = req.headers["x-gitlab-token"];
-        const token = typeof header === "string" && /^[0-9a-f]{64}$/.test(header) ? header : undefined;
+        const token =
+          typeof header === "string" && /^[0-9a-f]{64}$/.test(header) ? header : undefined;
         const start = await triggers.repository?.(kind, target.data, req.headers, raw, (secret) =>
           kind === "gitlab"
-            ? timingSafeEqual(token ? Buffer.from(token) : Buffer.alloc(64), Buffer.from(secret)) && token !== undefined
-            : timingSafeEqual(proofBytes(signed), createHmac("sha256", secret).update(raw).digest()) && signed !== undefined,
+            ? timingSafeEqual(token ? Buffer.from(token) : Buffer.alloc(64), Buffer.from(secret)) &&
+              token !== undefined
+            : timingSafeEqual(
+                proofBytes(signed),
+                createHmac("sha256", secret).update(raw).digest(),
+              ) && signed !== undefined,
         );
         if (!start) return reply(out, 401, refused);
         return reply(out, 202, JSON.stringify({ id: start }), "application/json");
@@ -109,9 +133,13 @@ export async function serveHooks(
       const authorization = req.headers.authorization;
       const signature = req.headers["x-runvo-signature"];
       const token = /^Bearer ([0-9a-f]{64})$/i.exec(authorization ?? "")?.[1];
-      const signed = typeof signature === "string" ? /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1] : undefined;
+      const signed =
+        typeof signature === "string" ? /^sha256=([0-9a-f]{64})$/i.exec(signature)?.[1] : undefined;
       const key = req.headers["idempotency-key"];
-      const delivery = typeof key === "string" && key.trim() ? createHash("sha256").update(key).digest("hex") : undefined;
+      const delivery =
+        typeof key === "string" && key.trim()
+          ? createHash("sha256").update(key).digest("hex")
+          : undefined;
       const start = triggers.http(
         target.data ?? unknown,
         delivery,
@@ -119,10 +147,17 @@ export async function serveHooks(
         (mode, secret) => {
           const expected = createHmac("sha256", secret).update(raw).digest();
           const hmac = timingSafeEqual(proofBytes(signed), expected) && signed !== undefined;
-          const bearer = timingSafeEqual(token ? Buffer.from(token) : Buffer.alloc(64), Buffer.from(secret)) && token !== undefined;
+          const bearer =
+            timingSafeEqual(token ? Buffer.from(token) : Buffer.alloc(64), Buffer.from(secret)) &&
+            token !== undefined;
           return target.success && (mode === "hmac" ? hmac : bearer);
         },
-        [authorization, token, typeof signature === "string" ? signature : undefined, signed].filter((value): value is string => Boolean(value)),
+        [
+          authorization,
+          token,
+          typeof signature === "string" ? signature : undefined,
+          signed,
+        ].filter((value): value is string => Boolean(value)),
       );
       if (!start) return reply(out, 401, refused);
       reply(out, 202, JSON.stringify({ id: start }), "application/json");
@@ -144,7 +179,8 @@ export async function serveHooks(
   server.on("connection", (socket) => {
     const sender = socket.remoteAddress ?? "";
     const open = sockets.get(sender) ?? 0;
-    if (open >= (funnelPeer?.(sender) ? TRIGGER.open * 8 : SENDER.open)) return void socket.destroy();
+    if (open >= (funnelPeer?.(sender) ? TRIGGER.open * 8 : SENDER.open))
+      return void socket.destroy();
     sockets.set(sender, open + 1);
     socket.once("close", () => {
       const remaining = (sockets.get(sender) ?? 1) - 1;
@@ -153,7 +189,9 @@ export async function serveHooks(
     });
   });
   server.on("clientError", (_error, socket) => socket.destroy());
-  server.on("upgrade", (_req, socket) => socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
+  server.on("upgrade", (_req, socket) =>
+    socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"),
+  );
   await new Promise<void>((ready, fail) => {
     server.once("error", fail);
     server.listen(port, hostname, () => {

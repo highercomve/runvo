@@ -7,6 +7,7 @@ export function parse(line: string): unknown {
     return undefined;
   }
 }
+
 /** One JSON value per line. Whoever sends a longer line is cut off. */
 export function readLines(socket: Socket, largest: number, got: (value: unknown) => void): void {
   let pieces: Buffer[] = [];

@@ -9,7 +9,8 @@ test("Build a feature publishes the numeric PR input for Validate a pull request
   const validate = pipelineText.read(await Bun.file(join(import.meta.dir, "validate.yml")).text());
   if (!feature.ok || !validate.ok) throw new Error("Invalid pipeline YAML");
   const step = feature.value.steps.at(-1);
-  if (!step || !("type" in step) || step.type !== "script") throw new Error("Expected a final script");
+  if (!step || !("type" in step) || step.type !== "script")
+    throw new Error("Expected a final script");
   const js = /node -e '([^']+)' < \/tmp\/answer\.json\s*$/.exec(step.run)?.[1];
   if (!js) throw new Error("Expected the pull request output command");
   const folder = mkdtempSync(join(tmpdir(), "runvo-feature-"));
@@ -25,7 +26,10 @@ test("Build a feature publishes the numeric PR input for Validate a pull request
     expect(answer.stdout.toString().trim()).toBe(url);
     const fields = await Bun.file(output).json();
     expect(fields).toEqual({ url, number: 42 });
-    expect(pipelineText.inputs(validate.value, { pull_request: fields.number })).toMatchObject({ ok: true, value: { pull_request: 42, merge: true } });
+    expect(pipelineText.inputs(validate.value, { pull_request: fields.number })).toMatchObject({
+      ok: true,
+      value: { pull_request: 42, merge: true },
+    });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

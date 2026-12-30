@@ -9,7 +9,18 @@ test("a running Runvo stays visible after launch, tray reopen and second launch"
   const folder = mkdtempSync(join(tmpdir(), "runvo-window-"));
   using server = Bun.serve({
     port: 0,
-    fetch: () => Response.json({ ok: true, value: { version: "0.1.0", api: 1, needsSetUp: true, signedIn: false, problems: [], recoveryConfirmed: false } }),
+    fetch: () =>
+      Response.json({
+        ok: true,
+        value: {
+          version: "0.1.0",
+          api: 1,
+          needsSetUp: true,
+          signedIn: false,
+          problems: [],
+          recoveryConfirmed: false,
+        },
+      }),
   });
   const address = `http://localhost:${server.port}`;
   const oldAddress = process.env.RUNVO_ADDRESS;

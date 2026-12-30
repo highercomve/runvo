@@ -1,6 +1,11 @@
 import type { Origin, Trust, TrustRules } from "../types";
 
-const TRUSTED_STARTERS: readonly Origin["starter"][] = ["owner", "trusted_author", "authenticated", "chat_rule"];
+const TRUSTED_STARTERS: readonly Origin["starter"][] = [
+  "owner",
+  "trusted_author",
+  "authenticated",
+  "chat_rule",
+];
 
 function checkStarter(starter: Origin["starter"]): string | undefined {
   if (TRUSTED_STARTERS.includes(starter)) return undefined;
@@ -37,4 +42,11 @@ function decide(origin: Origin): { trust: Trust; because: string } {
 }
 
 export const trustRules: TrustRules = { of: decide };
-export { isCommitSha, isValidGitRef, parseRepoUrl, parseSourceCheckResult, type RepoUrl, type SourceCheckResult } from "./repo";
+export {
+  isCommitSha,
+  isValidGitRef,
+  parseRepoUrl,
+  parseSourceCheckResult,
+  type RepoUrl,
+  type SourceCheckResult,
+} from "./repo";

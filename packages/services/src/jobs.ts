@@ -3,7 +3,10 @@ import { prepareImage, sendAllowedImages } from "./pipelines";
 import { cleanupCheck, deleteCheckFile } from "./starts/check";
 import { lockRunner } from "./system";
 
-/** The jobs that `System`, `Pipelines` and `Starts` work on. `undefined`: the job is somebody else's. */
+/**
+ * The jobs that `System`, `Pipelines` and `Starts` work on. `undefined`: the job is somebody
+ * else's.
+ */
 export const jobsOfServices =
   (ports: Pick<Ports, "store" | "backend" | "clock">) =>
   (job: Job["job"]): Promise<void> | undefined => {

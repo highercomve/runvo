@@ -1,10 +1,24 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { pipelineText } from "@runvo/core";
-import { type Device, drawPipelineYaml, isRepoListedError, openPipelineView, showHiddenChars } from "@runvo/screens";
+import {
+  type Device,
+  drawPipelineYaml,
+  isRepoListedError,
+  openPipelineView,
+  showHiddenChars,
+} from "@runvo/screens";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckingBanner, DrawingView, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, useStartChecking } from "./components";
+import {
+  CheckingBanner,
+  DrawingView,
+  PageShell,
+  ProblemsList,
+  ProjectName,
+  ProjectPauseBanner,
+  useStartChecking,
+} from "./components";
 import { PipelineProposals } from "./PipelineProposals";
 import { RepositoryTriggerSection } from "./RepositoryTriggerSection";
 import { RunTriggersSection } from "./RunTriggersSection";
@@ -101,7 +115,9 @@ export function PipelinePage({
   const reviewOrigins = useMemo(() => {
     if (exampleOffer !== "pull_request" || !state?.yaml) return {};
     const parsed = pipelineText.read(state.yaml);
-    const address = parsed.ok ? parsed.value.steps.find((step) => step.id === "address") : undefined;
+    const address = parsed.ok
+      ? parsed.value.steps.find((step) => step.id === "address")
+      : undefined;
     if (!address || !("type" in address) || address.type !== "script") return {};
     const { GITHUB_HOST, GITLAB_HOST } = address.env ?? {};
     return {
@@ -135,20 +151,34 @@ export function PipelinePage({
         breadcrumbs={
           <>
             <span>/</span>
-            <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
+            <button
+              type="button"
+              onClick={() => confirmLeave(onBackToProject)}
+              className="cursor-pointer hover:underline"
+            >
               <ProjectName client={client} id={projectId} />
             </button>
           </>
         }
         right={
-          <button type="button" className="btn text-sm" onClick={() => confirmLeave(onBackToProject)}>
+          <button
+            type="button"
+            className="btn text-sm"
+            onClick={() => confirmLeave(onBackToProject)}
+          >
             Back
           </button>
         }
       >
         <div className="space-y-4" role="status" aria-busy="true" aria-label="Loading pipeline">
-          <div className="h-8 w-48 rounded-md animate-pulse" style={{ backgroundColor: "var(--surface-alt)" }} />
-          <div className="h-[340px] w-full rounded-xl animate-pulse" style={{ backgroundColor: "var(--surface-alt)" }} />
+          <div
+            className="h-8 w-48 rounded-md animate-pulse"
+            style={{ backgroundColor: "var(--surface-alt)" }}
+          />
+          <div
+            className="h-[340px] w-full rounded-xl animate-pulse"
+            style={{ backgroundColor: "var(--surface-alt)" }}
+          />
         </div>
       </PageShell>
     );
@@ -174,7 +204,12 @@ export function PipelinePage({
   const inputEntries = Object.entries(state.inputRules);
 
   const handleDelete = async (id: c.PipelineId) => {
-    if (!window.confirm(`Delete "${showHiddenChars(state.name)}"? Its triggers, schedules and saved inputs go too. Its past runs stay. This can't be undone.`)) return;
+    if (
+      !window.confirm(
+        `Delete "${showHiddenChars(state.name)}"? Its triggers, schedules and saved inputs go too. Its past runs stay. This can't be undone.`,
+      )
+    )
+      return;
     setDeleting(true);
     setDeleteProblems([]);
     try {
@@ -216,7 +251,11 @@ export function PipelinePage({
       breadcrumbs={
         <>
           <span>/</span>
-          <button type="button" onClick={() => confirmLeave(onBackToProject)} className="cursor-pointer hover:underline">
+          <button
+            type="button"
+            onClick={() => confirmLeave(onBackToProject)}
+            className="cursor-pointer hover:underline"
+          >
             <ProjectName client={client} id={projectId} />
           </button>
           <span>/</span>
@@ -253,7 +292,12 @@ export function PipelinePage({
               </button>
             ) : null}
             {pipelineId ? (
-              <button type="button" className="btn btn-danger" disabled={deleting} onClick={() => void handleDelete(pipelineId)}>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={deleting}
+                onClick={() => void handleDelete(pipelineId)}
+              >
                 Delete
               </button>
             ) : null}
@@ -264,7 +308,15 @@ export function PipelinePage({
         <PipelineProposals client={client} pipeline={pipelineId} />
 
         {shownSavedNote ? (
-          <div role="status" className="rounded-lg border px-3 py-2 text-sm font-medium" style={{ backgroundColor: "var(--good-soft)", borderColor: "var(--good)", color: "var(--good)" }}>
+          <div
+            role="status"
+            className="rounded-lg border px-3 py-2 text-sm font-medium"
+            style={{
+              backgroundColor: "var(--good-soft)",
+              borderColor: "var(--good)",
+              color: "var(--good)",
+            }}
+          >
             {shownSavedNote}
             {exampleOffer === "weekly" ? (
               <a className="ml-2 underline" href="#pipeline-schedules">
@@ -289,7 +341,15 @@ export function PipelinePage({
         ) : null}
 
         {state.waitsFor ? (
-          <div role="status" className="rounded-lg border px-3 py-2 text-sm font-semibold" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <div
+            role="status"
+            className="rounded-lg border px-3 py-2 text-sm font-semibold"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             Waiting for your approval before it starts
           </div>
         ) : null}
@@ -302,7 +362,11 @@ export function PipelinePage({
           error={startCheck.error}
           action={
             startCheck.error && isRepoListedError(startCheck.error) && onOpenTrustedRepos ? (
-              <button type="button" className="btn text-xs py-1 px-2.5 shrink-0" onClick={() => confirmLeave(onOpenTrustedRepos)}>
+              <button
+                type="button"
+                className="btn text-xs py-1 px-2.5 shrink-0"
+                onClick={() => confirmLeave(onOpenTrustedRepos)}
+              >
                 Manage trusted repositories
               </button>
             ) : undefined
@@ -315,10 +379,18 @@ export function PipelinePage({
           <div
             role="alert"
             className="rounded-lg border px-3 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2"
-            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
           >
             <span className="font-semibold">This pipeline was changed elsewhere.</span>
-            <button type="button" className="btn text-xs py-1 px-2.5" onClick={handleLoadNewVersion}>
+            <button
+              type="button"
+              className="btn text-xs py-1 px-2.5"
+              onClick={handleLoadNewVersion}
+            >
               Load new version
             </button>
           </div>
@@ -357,17 +429,31 @@ export function PipelinePage({
               <fieldset className="space-y-2 border-0 p-0 mb-4 min-w-0" aria-label="Saved inputs">
                 <div className="flex flex-wrap gap-1.5">
                   {state.savedInputs.map((preset) => (
-                    <div key={preset.name} className="inline-flex items-center rounded-lg border overflow-hidden" style={{ borderColor: preset.complete ? "var(--line)" : "var(--asks)" }}>
+                    <div
+                      key={preset.name}
+                      className="inline-flex items-center rounded-lg border overflow-hidden"
+                      style={{ borderColor: preset.complete ? "var(--line)" : "var(--asks)" }}
+                    >
                       <button
                         type="button"
                         className="px-2.5 py-1 text-xs font-medium min-h-[44px] sm:min-h-[32px] cursor-pointer hover:opacity-85 flex items-center gap-1.5"
                         style={{ backgroundColor: "var(--surface)", color: "var(--ink)" }}
                         onClick={() => screen?.pickPreset(preset.name)}
-                        aria-label={preset.complete ? `Use saved inputs ${preset.name}` : `Use saved inputs ${preset.name} (incomplete)`}
+                        aria-label={
+                          preset.complete
+                            ? `Use saved inputs ${preset.name}`
+                            : `Use saved inputs ${preset.name} (incomplete)`
+                        }
                       >
                         <span>{showHiddenChars(preset.name)}</span>
                         {!preset.complete ? (
-                          <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded" style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)" }}>
+                          <span
+                            className="text-[11px] font-semibold px-1.5 py-0.5 rounded"
+                            style={{
+                              backgroundColor: "var(--asks-soft)",
+                              color: "var(--asks-ink)",
+                            }}
+                          >
                             Incomplete
                           </span>
                         ) : null}
@@ -375,7 +461,11 @@ export function PipelinePage({
                       <button
                         type="button"
                         className="px-2 py-1 text-xs min-h-[44px] sm:min-h-[32px] border-l cursor-pointer hover:opacity-85"
-                        style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)", color: "var(--muted)" }}
+                        style={{
+                          borderColor: "var(--line)",
+                          backgroundColor: "var(--surface-alt)",
+                          color: "var(--muted)",
+                        }}
                         disabled={state.savingInputs}
                         aria-label={`Delete saved inputs ${preset.name}`}
                         onClick={() => setConfirmDeletePreset(preset.name)}
@@ -409,7 +499,11 @@ export function PipelinePage({
                       >
                         Delete
                       </button>
-                      <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]" onClick={() => setConfirmDeletePreset(undefined)}>
+                      <button
+                        type="button"
+                        className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]"
+                        onClick={() => setConfirmDeletePreset(undefined)}
+                      >
                         Cancel
                       </button>
                     </div>
@@ -426,10 +520,19 @@ export function PipelinePage({
               <div className="space-y-3">
                 {inputEntries.map(([key, rule]) => {
                   const id = `input-${key}`;
-                  const value = state.inputValues[key] ?? (rule.type === "boolean" ? Boolean(rule.default) : rule.default !== undefined ? String(rule.default) : "");
+                  const value =
+                    state.inputValues[key] ??
+                    (rule.type === "boolean"
+                      ? Boolean(rule.default)
+                      : rule.default !== undefined
+                        ? String(rule.default)
+                        : "");
                   return (
                     <div key={key} className="space-y-1">
-                      <label htmlFor={id} className="flex items-center justify-between text-sm font-semibold">
+                      <label
+                        htmlFor={id}
+                        className="flex items-center justify-between text-sm font-semibold"
+                      >
                         <span>
                           {key}
                           {rule.required ? (
@@ -444,7 +547,13 @@ export function PipelinePage({
                       </label>
                       {rule.type === "boolean" ? (
                         <label className="flex items-center gap-2 text-sm min-h-[44px] sm:min-h-[36px] cursor-pointer">
-                          <input id={id} type="checkbox" className="w-5 h-5" checked={Boolean(value)} onChange={(e) => screen?.setInput(key, e.target.checked)} />
+                          <input
+                            id={id}
+                            type="checkbox"
+                            className="w-5 h-5"
+                            checked={Boolean(value)}
+                            onChange={(e) => screen?.setInput(key, e.target.checked)}
+                          />
                           <span>{value ? "On" : "Off"}</span>
                         </label>
                       ) : (
@@ -453,7 +562,9 @@ export function PipelinePage({
                           type={rule.type === "number" ? "number" : "text"}
                           className="input text-sm"
                           required={rule.required}
-                          placeholder={rule.default !== undefined ? String(rule.default) : undefined}
+                          placeholder={
+                            rule.default !== undefined ? String(rule.default) : undefined
+                          }
                           value={String(value)}
                           onChange={(e) => screen?.setInput(key, e.target.value)}
                         />
@@ -493,7 +604,11 @@ export function PipelinePage({
                     disabled={state.savingInputs}
                   />
                   <div className="flex flex-wrap gap-2">
-                    <button type="submit" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]" disabled={state.savingInputs || !saveAsName.trim()}>
+                    <button
+                      type="submit"
+                      className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]"
+                      disabled={state.savingInputs || !saveAsName.trim()}
+                    >
                       {state.savingInputs ? "Saving..." : "Save"}
                     </button>
                     <button
@@ -509,7 +624,12 @@ export function PipelinePage({
                   </div>
                 </form>
               ) : (
-                <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]" onClick={() => setShowSaveAs(true)} disabled={state.savingInputs}>
+                <button
+                  type="button"
+                  className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px]"
+                  onClick={() => setShowSaveAs(true)}
+                  disabled={state.savingInputs}
+                >
                   Save these inputs as…
                 </button>
               )
@@ -521,14 +641,43 @@ export function PipelinePage({
               </div>
             ) : null}
 
-            <button type="button" className="btn btn-primary w-full" onClick={() => void handleStart()} disabled={checking || (!startCheck.waitingStopped && !state.canStart)}>
-              {checking ? "Checking the code…" : startCheck.waitingStopped ? "Look again" : state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
+            <button
+              type="button"
+              className="btn btn-primary w-full"
+              onClick={() => void handleStart()}
+              disabled={checking || (!startCheck.waitingStopped && !state.canStart)}
+            >
+              {checking
+                ? "Checking the code…"
+                : startCheck.waitingStopped
+                  ? "Look again"
+                  : state.starting
+                    ? "Starting..."
+                    : state.dirty
+                      ? "Save first"
+                      : "Start run"}
             </button>
           </section>
         </div>
 
-        {state.pipelineId ? <RunTriggersSection key={`run-triggers:${state.pipelineId}`} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
-        {state.pipelineId ? <WebCallsSection key={state.pipelineId} client={client} project={projectId} pipeline={state.pipelineId} inputRules={state.inputRules} /> : null}
+        {state.pipelineId ? (
+          <RunTriggersSection
+            key={`run-triggers:${state.pipelineId}`}
+            client={client}
+            project={projectId}
+            pipeline={state.pipelineId}
+            inputRules={state.inputRules}
+          />
+        ) : null}
+        {state.pipelineId ? (
+          <WebCallsSection
+            key={state.pipelineId}
+            client={client}
+            project={projectId}
+            pipeline={state.pipelineId}
+            inputRules={state.inputRules}
+          />
+        ) : null}
         {state.pipelineId ? (
           <>
             <RepositoryTriggerSection

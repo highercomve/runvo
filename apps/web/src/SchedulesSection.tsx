@@ -1,6 +1,18 @@
 import type { Client } from "@runvo/client";
-import { type InputRule, nextScheduleTimes, type PipelineId, type ProjectId, type Value } from "@runvo/core";
-import { describeSchedule, formatScheduleTime, openSchedules, type ScheduleMode, showHiddenChars } from "@runvo/screens";
+import {
+  type InputRule,
+  nextScheduleTimes,
+  type PipelineId,
+  type ProjectId,
+  type Value,
+} from "@runvo/core";
+import {
+  describeSchedule,
+  formatScheduleTime,
+  openSchedules,
+  type ScheduleMode,
+  showHiddenChars,
+} from "@runvo/screens";
 import { useEffect, useState } from "react";
 import { ProblemsList, useTriggerTarget } from "./components";
 import { useScreen } from "./useScreen";
@@ -40,7 +52,11 @@ export function SchedulesSection({
   hasConcurrencyKey?: boolean;
   offerWeekly?: boolean;
 }) {
-  const { screen, state } = useScreen(() => openSchedules(client, { project: projectId, pipeline: pipelineId, inputRules, savedInputs }), [client, projectId, pipelineId, inputRules, savedInputs]);
+  const { screen, state } = useScreen(
+    () =>
+      openSchedules(client, { project: projectId, pipeline: pipelineId, inputRules, savedInputs }),
+    [client, projectId, pipelineId, inputRules, savedInputs],
+  );
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   useEffect(() => {
@@ -59,7 +75,12 @@ export function SchedulesSection({
   const showMissingSaved = editing?.saved ? !savedInputNames.includes(editing.saved) : false;
 
   return (
-    <section id="pipeline-schedules" className="card p-5 flex flex-col gap-4 mt-6" aria-label="Schedules" tabIndex={-1}>
+    <section
+      id="pipeline-schedules"
+      className="card p-5 flex flex-col gap-4 mt-6"
+      aria-label="Schedules"
+      tabIndex={-1}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           <h2 className="text-base font-bold">Schedules</h2>
@@ -74,7 +95,13 @@ export function SchedulesSection({
             onClick={() => {
               setShowAdvanced(false);
               screen?.startNew(browserTimeZone());
-              if (weekly) screen?.updateDraft({ name: "Weekly improvements", mode: "every_week", daysOfWeek: [1], on: false });
+              if (weekly)
+                screen?.updateDraft({
+                  name: "Weekly improvements",
+                  mode: "every_week",
+                  daysOfWeek: [1],
+                  on: false,
+                });
             }}
           >
             {weekly ? "Add weekly schedule (off)" : "Add schedule"}
@@ -83,7 +110,15 @@ export function SchedulesSection({
       </div>
 
       {state.projectPaused ? (
-        <p className="text-xs rounded-lg border px-3 py-2.5" style={{ borderColor: "var(--asks)", backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)" }} role="status">
+        <p
+          className="text-xs rounded-lg border px-3 py-2.5"
+          style={{
+            borderColor: "var(--asks)",
+            backgroundColor: "var(--asks-soft)",
+            color: "var(--asks-ink)",
+          }}
+          role="status"
+        >
           This project is paused. Schedules start nothing, and skip these times, until you go on.
         </p>
       ) : null}
@@ -91,19 +126,36 @@ export function SchedulesSection({
       <ProblemsList problems={state.problems} />
 
       {state.confirmDelete ? (
-        <div className="rounded-lg border p-4 space-y-3 text-sm" style={{ borderColor: "var(--bad)", backgroundColor: "var(--bad-soft)" }} role="alertdialog" aria-label="Confirm delete schedule">
+        <div
+          className="rounded-lg border p-4 space-y-3 text-sm"
+          style={{ borderColor: "var(--bad)", backgroundColor: "var(--bad-soft)" }}
+          role="alertdialog"
+          aria-label="Confirm delete schedule"
+        >
           <p className="font-semibold" style={{ color: "var(--bad)" }}>
             Delete schedule "
             {showHiddenChars(
-              typeof state.confirmDelete.settings.name === "string" && state.confirmDelete.settings.name ? state.confirmDelete.settings.name : describeSchedule(state.confirmDelete.settings),
+              typeof state.confirmDelete.settings.name === "string" &&
+                state.confirmDelete.settings.name
+                ? state.confirmDelete.settings.name
+                : describeSchedule(state.confirmDelete.settings),
             )}
             "?
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-danger text-xs min-h-[44px] sm:min-h-[34px]" disabled={state.saving} onClick={() => void screen?.confirmDelete()}>
+            <button
+              type="button"
+              className="btn btn-danger text-xs min-h-[44px] sm:min-h-[34px]"
+              disabled={state.saving}
+              onClick={() => void screen?.confirmDelete()}
+            >
               Delete
             </button>
-            <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px]" onClick={() => screen?.askDelete(undefined)}>
+            <button
+              type="button"
+              className="btn text-xs min-h-[44px] sm:min-h-[34px]"
+              onClick={() => screen?.askDelete(undefined)}
+            >
               Cancel
             </button>
           </div>
@@ -125,13 +177,26 @@ export function SchedulesSection({
               <label htmlFor="schedule-name" className="block text-xs font-semibold">
                 Name (optional)
               </label>
-              <input id="schedule-name" type="text" className="input text-sm" placeholder="Morning check" value={editing.name} onChange={(e) => screen?.updateDraft({ name: e.target.value })} />
+              <input
+                id="schedule-name"
+                type="text"
+                className="input text-sm"
+                placeholder="Morning check"
+                value={editing.name}
+                onChange={(e) => screen?.updateDraft({ name: e.target.value })}
+              />
             </div>
             <div className="space-y-1">
               <label htmlFor="schedule-tz" className="block text-xs font-semibold">
                 Time zone
               </label>
-              <input id="schedule-tz" type="text" className="input text-sm font-mono" value={editing.timeZone} onChange={(e) => screen?.updateDraft({ timeZone: e.target.value })} />
+              <input
+                id="schedule-tz"
+                type="text"
+                className="input text-sm font-mono"
+                value={editing.timeZone}
+                onChange={(e) => screen?.updateDraft({ timeZone: e.target.value })}
+              />
             </div>
           </div>
 
@@ -248,7 +313,9 @@ export function SchedulesSection({
                           aria-pressed={active}
                           className={`btn text-xs px-2.5 min-h-[44px] sm:min-h-[34px] ${active ? "btn-primary" : ""}`}
                           onClick={() => {
-                            const next = active ? editing.daysOfWeek.filter((d) => d !== day.value) : [...editing.daysOfWeek, day.value];
+                            const next = active
+                              ? editing.daysOfWeek.filter((d) => d !== day.value)
+                              : [...editing.daysOfWeek, day.value];
                             screen?.updateDraft({ daysOfWeek: next });
                           }}
                         >
@@ -268,9 +335,18 @@ export function SchedulesSection({
                 <label htmlFor="schedule-saved" className="block text-xs font-semibold">
                   Saved inputs
                 </label>
-                <select id="schedule-saved" className="input text-sm" value={editing.saved} onChange={(e) => screen?.updateDraft({ saved: e.target.value })}>
+                <select
+                  id="schedule-saved"
+                  className="input text-sm"
+                  value={editing.saved}
+                  onChange={(e) => screen?.updateDraft({ saved: e.target.value })}
+                >
                   <option value="">None (use defaults)</option>
-                  {showMissingSaved ? <option value={editing.saved}>{showHiddenChars(editing.saved)} (missing)</option> : null}
+                  {showMissingSaved ? (
+                    <option value={editing.saved}>
+                      {showHiddenChars(editing.saved)} (missing)
+                    </option>
+                  ) : null}
                   {savedInputNames.map((n) => (
                     <option key={n} value={n}>
                       {showHiddenChars(n)}
@@ -283,7 +359,14 @@ export function SchedulesSection({
               <label htmlFor="schedule-missed" className="block text-xs font-semibold">
                 If Runvo was off
               </label>
-              <select id="schedule-missed" className="input text-sm" value={editing.missed} onChange={(e) => screen?.updateDraft({ missed: e.target.value as "skip" | "run_once" })}>
+              <select
+                id="schedule-missed"
+                className="input text-sm"
+                value={editing.missed}
+                onChange={(e) =>
+                  screen?.updateDraft({ missed: e.target.value as "skip" | "run_once" })
+                }
+              >
                 <option value="skip">Skip missed times</option>
                 <option value="run_once">Run once for all missed</option>
               </select>
@@ -292,7 +375,14 @@ export function SchedulesSection({
               <label htmlFor="schedule-overlap" className="block text-xs font-semibold">
                 If previous run still active
               </label>
-              <select id="schedule-overlap" className="input text-sm" value={editing.overlap} onChange={(e) => screen?.updateDraft({ overlap: e.target.value as "skip" | "queue" | "allow" })}>
+              <select
+                id="schedule-overlap"
+                className="input text-sm"
+                value={editing.overlap}
+                onChange={(e) =>
+                  screen?.updateDraft({ overlap: e.target.value as "skip" | "queue" | "allow" })
+                }
+              >
                 <option value="skip">Skip</option>
                 <option value="queue">Queue</option>
                 <option value="allow">Allow</option>
@@ -314,7 +404,10 @@ export function SchedulesSection({
                   const value = editing.inputs[key] ?? (rule.type === "boolean" ? false : "");
                   return (
                     <div key={key} className="space-y-1">
-                      <label htmlFor={id} className="flex items-center justify-between text-xs font-semibold">
+                      <label
+                        htmlFor={id}
+                        className="flex items-center justify-between text-xs font-semibold"
+                      >
                         <span>
                           {showHiddenChars(key)}
                           {rule.required && !editing.saved && rule.default === undefined ? (
@@ -334,7 +427,11 @@ export function SchedulesSection({
                             type="checkbox"
                             className="w-5 h-5"
                             checked={Boolean(value)}
-                            onChange={(e) => screen?.updateDraft({ inputs: { ...editing.inputs, [key]: e.target.checked } })}
+                            onChange={(e) =>
+                              screen?.updateDraft({
+                                inputs: { ...editing.inputs, [key]: e.target.checked },
+                              })
+                            }
                           />
                           <span>{value ? "On" : "Off"}</span>
                         </label>
@@ -343,9 +440,19 @@ export function SchedulesSection({
                           id={id}
                           type={rule.type === "number" ? "number" : "text"}
                           className="input text-sm"
-                          placeholder={editing.saved ? "From saved inputs" : rule.default !== undefined ? String(rule.default) : undefined}
+                          placeholder={
+                            editing.saved
+                              ? "From saved inputs"
+                              : rule.default !== undefined
+                                ? String(rule.default)
+                                : undefined
+                          }
                           value={String(value)}
-                          onChange={(e) => screen?.updateDraft({ inputs: { ...editing.inputs, [key]: e.target.value } })}
+                          onChange={(e) =>
+                            screen?.updateDraft({
+                              inputs: { ...editing.inputs, [key]: e.target.value },
+                            })
+                          }
                         />
                       )}
                     </div>
@@ -355,7 +462,10 @@ export function SchedulesSection({
             </div>
           ) : null}
 
-          <div className="rounded border px-3 py-2.5 text-xs space-y-1" style={{ borderColor: "var(--line)" }}>
+          <div
+            className="rounded border px-3 py-2.5 text-xs space-y-1"
+            style={{ borderColor: "var(--line)" }}
+          >
             <div className="font-semibold">Next 3 times ({showHiddenChars(editing.timeZone)})</div>
             {state.previewProblem ? (
               <p style={{ color: "var(--bad)" }}>{showHiddenChars(state.previewProblem)}</p>
@@ -373,10 +483,18 @@ export function SchedulesSection({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className="btn btn-primary text-xs min-h-[44px] sm:min-h-[34px]" disabled={state.saving || Boolean(state.previewProblem)}>
+            <button
+              type="submit"
+              className="btn btn-primary text-xs min-h-[44px] sm:min-h-[34px]"
+              disabled={state.saving || Boolean(state.previewProblem)}
+            >
               {state.saving ? "Saving..." : "Save schedule"}
             </button>
-            <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px]" onClick={() => screen?.cancelEdit()}>
+            <button
+              type="button"
+              className="btn text-xs min-h-[44px] sm:min-h-[34px]"
+              onClick={() => screen?.cancelEdit()}
+            >
               Cancel
             </button>
           </div>
@@ -398,13 +516,22 @@ export function SchedulesSection({
           {items.map((item) => {
             const name = typeof item.settings.name === "string" ? item.settings.name : "";
             const cron = typeof item.settings.cron === "string" ? item.settings.cron : "";
-            const timeZone = typeof item.settings.timeZone === "string" ? item.settings.timeZone : "UTC";
+            const timeZone =
+              typeof item.settings.timeZone === "string" ? item.settings.timeZone : "UTC";
             const nextThree = item.on ? nextScheduleTimes(cron, timeZone, Date.now(), 3) : null;
             return (
-              <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-2.5 scroll-mt-20" style={{ borderColor: "var(--line)" }}>
+              <div
+                key={item.id}
+                id={`trigger-${item.id}`}
+                tabIndex={-1}
+                className="rounded-lg border p-3.5 space-y-2.5 scroll-mt-20"
+                style={{ borderColor: "var(--line)" }}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm truncate">{name ? showHiddenChars(name) : describeSchedule(item.settings)}</div>
+                    <div className="font-semibold text-sm truncate">
+                      {name ? showHiddenChars(name) : describeSchedule(item.settings)}
+                    </div>
                     <div className="text-xs" style={{ color: "var(--muted)" }}>
                       {describeSchedule(item.settings)} · {showHiddenChars(timeZone)}
                     </div>
@@ -420,10 +547,18 @@ export function SchedulesSection({
                       />
                       <span>{item.on ? "On" : "Off"}</span>
                     </label>
-                    <button type="button" className="btn text-xs px-2.5 min-h-[44px] sm:min-h-[34px]" onClick={() => screen?.startEdit(item)}>
+                    <button
+                      type="button"
+                      className="btn text-xs px-2.5 min-h-[44px] sm:min-h-[34px]"
+                      onClick={() => screen?.startEdit(item)}
+                    >
                       Edit
                     </button>
-                    <button type="button" className="btn btn-danger text-xs px-2.5 min-h-[44px] sm:min-h-[34px]" onClick={() => screen?.askDelete(item)}>
+                    <button
+                      type="button"
+                      className="btn btn-danger text-xs px-2.5 min-h-[44px] sm:min-h-[34px]"
+                      onClick={() => screen?.askDelete(item)}
+                    >
                       Delete
                     </button>
                   </div>
@@ -436,7 +571,17 @@ export function SchedulesSection({
                 ) : null}
 
                 {item.lastResult ? (
-                  <div className="text-xs" style={{ color: item.lastResult.outcome === "failed" ? "var(--bad)" : item.lastResult.outcome === "skipped" ? "var(--asks-ink)" : "var(--muted)" }}>
+                  <div
+                    className="text-xs"
+                    style={{
+                      color:
+                        item.lastResult.outcome === "failed"
+                          ? "var(--bad)"
+                          : item.lastResult.outcome === "skipped"
+                            ? "var(--asks-ink)"
+                            : "var(--muted)",
+                    }}
+                  >
                     Last: {showHiddenChars(item.lastResult.reason)}
                   </div>
                 ) : null}

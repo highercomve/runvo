@@ -47,7 +47,13 @@ for (const [i, command] of commands.entries()) {
 if (readdirSync(root + "/tools").some((entry) => !commands.includes(entry))) process.exit(122);
 `;
 
-export async function createToolImageCheck(docker: Docker, settings: RunnerSettings, execution: ExecutionId, digest: string, commands: string[]) {
+export async function createToolImageCheck(
+  docker: Docker,
+  settings: RunnerSettings,
+  execution: ExecutionId,
+  digest: string,
+  commands: string[],
+) {
   if (!settings.helperImage) throw new Refused(503, "The runner's helper image is unavailable.");
   const body = {
     ...locked(["bun", "-e", check, "--", ...commands]),
@@ -65,20 +71,40 @@ export async function createToolImageCheck(docker: Docker, settings: RunnerSetti
     },
   };
   return (
-    await docker.ask<{ Id: string }>("POST", "/containers/create?name=" + nameOf(execution), body).catch((error: unknown) => {
-      if (error instanceof Refused && error.message.includes("subpath")) throw new Refused(400, "The image must contain a /tools folder.");
-      throw error;
-    })
+    await docker
+      .ask<{ Id: string }>("POST", "/containers/create?name=" + nameOf(execution), body)
+      .catch((error: unknown) => {
+        if (error instanceof Refused && error.message.includes("subpath"))
+          throw new Refused(400, "The image must contain a /tools folder.");
+        throw error;
+      })
   ).Id;
 }
 
 export function toolImageResult(status: number, commands: string[]) {
   if (status === 0) return;
-  if (status === 122) throw new Refused(400, "List every program in /tools in Commands, and remove any other files from /tools.");
+  if (status === 122)
+    throw new Refused(
+      400,
+      "List every program in /tools in Commands, and remove any other files from /tools.",
+    );
   if (status === 120) throw new Refused(400, "The image must contain a /tools folder.");
-  if (status === 121) throw new Refused(400, "Put only the /tools folder in the final image. Use FROM scratch for the last build stage.");
-  if (status >= 1 && status <= commands.length) throw new Refused(400, `Put the ${commands[status - 1]} program directly in /tools.`);
-  if (status >= 40 && status < 40 + commands.length) throw new Refused(400, `Build ${commands[status - 40]} as a static Linux program for this runner's architecture.`);
-  if (status >= 80 && status < 80 + commands.length) throw new Refused(400, `The ${commands[status - 80]} program could not run. Check its executable permissions and build.`);
+  if (status === 121)
+    throw new Refused(
+      400,
+      "Put only the /tools folder in the final image. Use FROM scratch for the last build stage.",
+    );
+  if (status >= 1 && status <= commands.length)
+    throw new Refused(400, `Put the ${commands[status - 1]} program directly in /tools.`);
+  if (status >= 40 && status < 40 + commands.length)
+    throw new Refused(
+      400,
+      `Build ${commands[status - 40]} as a static Linux program for this runner's architecture.`,
+    );
+  if (status >= 80 && status < 80 + commands.length)
+    throw new Refused(
+      400,
+      `The ${commands[status - 80]} program could not run. Check its executable permissions and build.`,
+    );
   throw new Refused(400, "The image check failed. Check the programs in /tools.");
 }

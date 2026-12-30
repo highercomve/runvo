@@ -2,7 +2,10 @@ import { statusOf } from "@runvo/api";
 import { refuse } from "@runvo/core";
 import type { At } from "./web";
 
-/** Stands in for the server when its volumes don't belong to this installation (CONTRACTS 11.2): it says why, and nothing else works. */
+/**
+ * Stands in for the server when its volumes don't belong to this installation (CONTRACTS 11.2): it
+ * says why, and nothing else works.
+ */
 export function serveLocked(why: string, { port, hostname }: Pick<At, "port" | "hostname">) {
   const locked = refuse("locked", why);
   const safe = why.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
@@ -18,7 +21,11 @@ export function serveLocked(why: string, { port, hostname }: Pick<At, "port" | "
           ? Response.json(locked, { status: statusOf(locked) })
           : new Response(page, {
               status: 423,
-              headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" },
+              headers: {
+                "content-type": "text/html; charset=utf-8",
+                "content-security-policy":
+                  "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+              },
             }),
   });
 }

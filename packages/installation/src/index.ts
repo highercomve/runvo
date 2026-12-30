@@ -1,6 +1,16 @@
 // Installation id and volume markers (CONTRACTS 1).
 import { dlopen, FFIType } from "bun:ffi";
-import { closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ok, type Result, refuse } from "@runvo/core";
 import type { Installation, OpenInstallation, VolumeName } from "@runvo/protocol";
@@ -14,6 +24,7 @@ const LOCK_NB = 4;
 type Marker = { id: string; volume: VolumeName };
 
 let flockFn: ((fd: number, op: number) => number) | undefined;
+
 function flock(fd: number, op: number): number {
   if (!flockFn) {
     const libc = dlopen("libc.so.6", {
@@ -60,7 +71,8 @@ function readMarker(folder: string): Result<Marker> {
 
 function matchesMarker(marker: Marker, id: string, volume: VolumeName): Result<null> {
   if (marker.id !== id) return refuse("locked", "This volume belongs to a different installation.");
-  if (marker.volume !== volume) return refuse("locked", `This volume is marked as "${marker.volume}", not "${volume}".`);
+  if (marker.volume !== volume)
+    return refuse("locked", `This volume is marked as "${marker.volume}", not "${volume}".`);
   return ok(null);
 }
 
@@ -104,7 +116,9 @@ function removeTempMarkers(folder: string): void {
 }
 
 function isVolumeEmpty(folder: string): boolean {
-  const entries = readdirSync(folder).filter((name) => name !== "lost+found" && !isTempMarker(name));
+  const entries = readdirSync(folder).filter(
+    (name) => name !== "lost+found" && !isTempMarker(name),
+  );
   return entries.length === 0;
 }
 
@@ -112,7 +126,8 @@ export const openInstallation: OpenInstallation = (id: string): Installation => 
   const held = new Map<string, number>();
 
   const check: Installation["check"] = async (volume, folder) => {
-    if (!existsSync(folder)) return refuse("locked", `Volume folder for "${volume}" does not exist.`);
+    if (!existsSync(folder))
+      return refuse("locked", `Volume folder for "${volume}" does not exist.`);
     const marker = readMarker(folder);
     if (!marker.ok) return marker;
     return matchesMarker(marker.value, id, volume);
@@ -133,7 +148,8 @@ export const openInstallation: OpenInstallation = (id: string): Installation => 
   };
 
   const mark: Installation["mark"] = async (volume, folder) => {
-    if (!existsSync(folder)) return refuse("locked", `Volume folder for "${volume}" does not exist.`);
+    if (!existsSync(folder))
+      return refuse("locked", `Volume folder for "${volume}" does not exist.`);
     const markerPath = join(folder, MARKER_FILE);
     if (existsSync(markerPath)) {
       const existing = readMarker(folder);

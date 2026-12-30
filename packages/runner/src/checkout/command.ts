@@ -1,6 +1,20 @@
-import { isCommitSha, isValidGitRef, parseRepoUrl, parseSourceCheckResult, type SourceCheckResult } from "@runvo/core";
+import {
+  isCommitSha,
+  isValidGitRef,
+  parseRepoUrl,
+  parseSourceCheckResult,
+  type SourceCheckResult,
+} from "@runvo/core";
 import type { LaunchSpec } from "@runvo/protocol";
-import { closed, EXECUTION, locked, type Mount, markerOf, mountsFor, proxyEnvironment } from "../start/containers";
+import {
+  closed,
+  EXECUTION,
+  locked,
+  type Mount,
+  markerOf,
+  mountsFor,
+  proxyEnvironment,
+} from "../start/containers";
 import { Refused } from "../start/docker";
 
 export { parseSourceCheckResult, type SourceCheckResult };
@@ -183,32 +197,52 @@ function askpassLines(): string[] {
 }
 
 /** Builds the hardened Docker container template for `checkout` and `source_check`. */
-export function checkoutTemplate(spec: LaunchSpec, network: string, mounts: Mount[], labels: Record<string, string>, proxy?: string) {
+export function checkoutTemplate(
+  spec: LaunchSpec,
+  network: string,
+  mounts: Mount[],
+  labels: Record<string, string>,
+  proxy?: string,
+) {
   if (spec.kind !== "checkout" && spec.kind !== "source_check") {
     throw new Refused(400, "Not a checkout or source check execution.");
   }
-  if (spec.secrets.length > 1 || spec.secrets.some((item) => item.as !== "RUNVO_GIT_TOKEN") || spec.tools.length || spec.login || "RUNVO_GIT_TOKEN" in spec.env) {
+  if (
+    spec.secrets.length > 1 ||
+    spec.secrets.some((item) => item.as !== "RUNVO_GIT_TOKEN") ||
+    spec.tools.length ||
+    spec.login ||
+    "RUNVO_GIT_TOKEN" in spec.env
+  ) {
     throw new Refused(400, "Checkout and source check can receive only one repository token.");
   }
   const urlCheck = parseRepoUrl(spec.env.RUNVO_GIT_URL ?? "");
   if (!urlCheck.ok) {
     throw new Refused(400, urlCheck.problems[0]?.text ?? "Invalid repository URL.");
   }
-  if (!Array.isArray(spec.hosts) || spec.hosts.length !== 1 || spec.hosts[0] !== urlCheck.value.host) {
+  if (
+    !Array.isArray(spec.hosts) ||
+    spec.hosts.length !== 1 ||
+    spec.hosts[0] !== urlCheck.value.host
+  ) {
     throw new Refused(400, "Checkout may only contact the exact repository host.");
   }
   if (spec.kind === "checkout") {
     const commit = spec.env.RUNVO_GIT_COMMIT ?? "";
     const pullRef = spec.env.RUNVO_GIT_PULL_REF;
     const ref = spec.env.RUNVO_GIT_REF;
-    if (pullRef !== undefined && !/^refs\/(pull|merge-requests)\/[1-9][0-9]*\/head$/.test(pullRef)) throw new Refused(400, "Checkout requires a provider pull request ref.");
-    if (ref !== undefined && !isValidGitRef(ref)) throw new Refused(400, "Checkout requires a valid ref.");
+    if (pullRef !== undefined && !/^refs\/(pull|merge-requests)\/[1-9][0-9]*\/head$/.test(pullRef))
+      throw new Refused(400, "Checkout requires a provider pull request ref.");
+    if (ref !== undefined && !isValidGitRef(ref))
+      throw new Refused(400, "Checkout requires a valid ref.");
     if (!isCommitSha(commit)) throw new Refused(400, "Checkout requires an exact commit SHA.");
-    if (spec.limits.seconds > CHECKOUT_MAX_SECONDS) throw new Refused(400, "Checkout timeout exceeds 15 minutes.");
+    if (spec.limits.seconds > CHECKOUT_MAX_SECONDS)
+      throw new Refused(400, "Checkout timeout exceeds 15 minutes.");
   } else {
     const ref = spec.env.RUNVO_GIT_REF ?? "";
     if (!isValidGitRef(ref)) throw new Refused(400, "Source check requires a valid ref.");
-    if (spec.limits.seconds > SOURCE_CHECK_MAX_SECONDS) throw new Refused(400, "Source check timeout exceeds 15 minutes.");
+    if (spec.limits.seconds > SOURCE_CHECK_MAX_SECONDS)
+      throw new Refused(400, "Source check timeout exceeds 15 minutes.");
   }
 
   const marker = `echo '${markerOf(spec.execution)}'`;
@@ -224,7 +258,8 @@ export function checkoutTemplate(spec: LaunchSpec, network: string, mounts: Moun
     ...locked(["/bin/sh", "-e", "-c", `${marker}; ${marker} >&2\n${script}`]),
     Image: spec.image,
     Env: Object.entries(env).map(([name, value]) => `${name}=${value}`),
-    ...(spec.kind === "checkout" && mounts.some((mount) => mount.at === WORKSPACE) && { WorkingDir: WORKSPACE }),
+    ...(spec.kind === "checkout" &&
+      mounts.some((mount) => mount.at === WORKSPACE) && { WorkingDir: WORKSPACE }),
     Labels: { ...labels, [EXECUTION]: spec.execution },
     HostConfig: {
       ...closed,
@@ -233,7 +268,10 @@ export function checkoutTemplate(spec: LaunchSpec, network: string, mounts: Moun
       Memory: memory,
       MemorySwap: memory,
       NanoCpus: Math.round(spec.limits.cpu * 1e9),
-      LogConfig: { Type: "json-file", Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" } },
+      LogConfig: {
+        Type: "json-file",
+        Config: { "max-size": `${spec.limits.logMb}m`, "max-file": "2" },
+      },
     },
   };
 }

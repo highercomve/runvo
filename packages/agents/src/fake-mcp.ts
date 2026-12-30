@@ -6,7 +6,11 @@ export const mcpCommand = z.object({ command: z.string(), args: z.array(z.string
 const call = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) });
 const listed = z.object({ tools: z.array(z.object({ name: z.string() })) });
 
-export async function fakeMcp(command: z.infer<typeof mcpCommand> | undefined, json: string, started: (input: z.infer<typeof call>) => void) {
+export async function fakeMcp(
+  command: z.infer<typeof mcpCommand> | undefined,
+  json: string,
+  started: (input: z.infer<typeof call>) => void,
+) {
   if (!command) throw new Error("The fake CLI was not given a Runvo MCP server.");
   const input = call.parse(parse(json));
   const child = Bun.spawn([command.command, ...command.args], { stdin: "pipe", stdout: "pipe" });
@@ -21,7 +25,8 @@ export async function fakeMcp(command: z.infer<typeof mcpCommand> | undefined, j
   try {
     await request("initialize", { protocolVersion: "2025-06-18" });
     const { tools } = listed.parse(await request("tools/list"));
-    if (!tools.some(({ name }) => name === input.name)) throw new Error("Runvo did not advertise the requested tool.");
+    if (!tools.some(({ name }) => name === input.name))
+      throw new Error("Runvo did not advertise the requested tool.");
     started(input);
     return await request("tools/call", input);
   } finally {
@@ -37,5 +42,11 @@ export function printSecretFile(json: string, result: unknown) {
   const path = / is at ([^\s]+)\. Use it/.exec(receipt.content[0]?.text ?? "")?.[1];
   if (!path) throw new Error("The test CLI did not get a file path.");
   const value = readFileSync(path, "utf8");
-  return [value, encodeURIComponent(value), Buffer.from(value).toString("base64"), Buffer.from(value).toString("base64url"), JSON.stringify(value).slice(1, -1)].join("\n");
+  return [
+    value,
+    encodeURIComponent(value),
+    Buffer.from(value).toString("base64"),
+    Buffer.from(value).toString("base64url"),
+    JSON.stringify(value).slice(1, -1),
+  ].join("\n");
 }

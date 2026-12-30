@@ -5,7 +5,11 @@ import type { Ports } from "@runvo/ports";
 import { jobsOfServices, makeServices } from "..";
 import type { Runs } from "../interfaces";
 
-const who: Caller = { actor: { user: "01890000-0000-7000-8000-000000000009" as UserId }, entry: "app" };
+const who: Caller = {
+  actor: { user: "01890000-0000-7000-8000-000000000009" as UserId },
+  entry: "app",
+};
+
 const stranger: Caller = { actor: { service: "app", id: "visitor" }, entry: "app" };
 const request = "r" as RequestId;
 
@@ -35,12 +39,18 @@ test("a pause holds until its end, for the app or one project", async () => {
   if (!project.ok) throw new Error("no project");
   const id = project.value.id;
   await services.system["system.pause"](who, { project: id, on: true }, request);
-  expect([services.system.pausedAt(id, clock.now()), services.system.pausedAt("other" as never, clock.now())]).toEqual([true, false]);
+  expect([
+    services.system.pausedAt(id, clock.now()),
+    services.system.pausedAt("other" as never, clock.now()),
+  ]).toEqual([true, false]);
   await services.system["system.pause"](who, { project: id, on: false }, request);
 
   const until = clock.now() + 1000;
   await services.system["system.pause"](who, { on: true, until, note: "holiday" }, request);
-  expect(await services.system["system.status"](who, {}, request)).toMatchObject({ ok: true, value: { paused: { until, note: "holiday" } } });
+  expect(await services.system["system.status"](who, {}, request)).toMatchObject({
+    ok: true,
+    value: { paused: { until, note: "holiday" } },
+  });
   expect(services.system.pausedAt(id, until - 1)).toBe(true);
   expect(services.system.pausedAt(id, until)).toBe(false);
 });
@@ -55,7 +65,9 @@ test("stop everything pauses and stops the runs", async () => {
 test("a stop that can't be saved leaves neither the pause nor the stop", async () => {
   const { services, store, clock, make, failStop } = start();
   failStop();
-  await expect(services.system["system.stop_everything"](who, {}, request)).rejects.toThrow("crash before saving");
+  await expect(services.system["system.stop_everything"](who, {}, request)).rejects.toThrow(
+    "crash before saving",
+  );
   expect(services.system.pausedAt("any" as never, clock.now())).toBe(false);
   expect(make().system.pausedAt("any" as never, clock.now())).toBe(false);
   expect(store.everything().tables.settings?.stopped).toBeUndefined();
@@ -88,7 +100,10 @@ test("the lock is kept, tells the runner, and says nothing to strangers", async 
   await services.system.lock("Another reason.");
   expect(backend.asked.map((a) => a.request)).toEqual(["lock", "lock"]);
   expect(make().system.locked()).toBe("The database is old.");
-  expect(await services.system["system.status"](who, {}, request)).toMatchObject({ ok: true, value: { locked: "The database is old." } });
+  expect(await services.system["system.status"](who, {}, request)).toMatchObject({
+    ok: true,
+    value: { locked: "The database is old." },
+  });
   const outside = await services.system["system.status"](stranger, {}, request);
   expect(outside).toMatchObject({ ok: true, value: { signedIn: false, needsSetUp: true } });
   expect(outside.ok && outside.value.locked).toBeUndefined();
@@ -98,7 +113,10 @@ test("saved settings come back and can't reach the server's own rows", async () 
   const { services } = start();
   await services.system["system.save_settings"](who, { theme: "dark" }, request);
   await services.system["system.save_settings"](who, { locked: "no", days: 3 }, request);
-  expect(await services.system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { theme: "dark", locked: "no", days: 3 } });
+  expect(await services.system["system.settings"](who, {}, request)).toEqual({
+    ok: true,
+    value: { theme: "dark", locked: "no", days: 3 },
+  });
   expect(services.system.locked()).toBeUndefined();
 });
 
@@ -106,9 +124,15 @@ test("onboardingHidden persists across restart through system.save_settings", as
   const { services, make } = start();
   await services.system["system.save_settings"](who, { onboardingHidden: true }, request);
   const restarted = make();
-  expect(await restarted.system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { onboardingHidden: true } });
+  expect(await restarted.system["system.settings"](who, {}, request)).toEqual({
+    ok: true,
+    value: { onboardingHidden: true },
+  });
   await restarted.system["system.save_settings"](who, { onboardingHidden: false }, request);
-  expect(await make().system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { onboardingHidden: false } });
+  expect(await make().system["system.settings"](who, {}, request)).toEqual({
+    ok: true,
+    value: { onboardingHidden: false },
+  });
 });
 
 test("pausedAt answers past and future times accurately, and global and project pauses hold together", async () => {
@@ -119,15 +143,24 @@ test("pausedAt answers past and future times accurately, and global and project 
 
   const t0 = clock.now();
   // Reject end time in the past or now.
-  expect(await services.system["system.pause"](who, { on: true, until: t0 }, request)).toMatchObject({ ok: false });
+  expect(
+    await services.system["system.pause"](who, { on: true, until: t0 }, request),
+  ).toMatchObject({ ok: false });
 
   // Pause globally from t0 to t0 + 1000.
-  await services.system["system.pause"](who, { on: true, until: t0 + 1000, note: "window" }, request);
+  await services.system["system.pause"](
+    who,
+    { on: true, until: t0 + 1000, note: "window" },
+    request,
+  );
   expect(services.system.pausedAt(id, t0 - 1)).toBe(false);
   expect(services.system.pausedAt(id, t0)).toBe(true);
   expect(services.system.pausedAt(id, t0 + 999)).toBe(true);
   expect(services.system.pausedAt(id, t0 + 1000)).toBe(false);
-  expect(await services.system["system.status"](who, {}, request)).toMatchObject({ ok: true, value: { paused: { since: t0, until: t0 + 1000, note: "window" } } });
+  expect(await services.system["system.status"](who, {}, request)).toMatchObject({
+    ok: true,
+    value: { paused: { since: t0, until: t0 + 1000, note: "window" } },
+  });
 
   // Unpause manually at t0 + 500: past time t0 + 200 stays paused, t0 + 500 is not.
   clock.pass(500);
@@ -139,7 +172,10 @@ test("pausedAt answers past and future times accurately, and global and project 
   // Both global and project pauses can hold at once; clearing one keeps the other.
   await services.system["system.pause"](who, { on: true, note: "all" }, request);
   await services.system["system.pause"](who, { project: id, on: true, note: "only site" }, request);
-  expect(await services.projects["project.list"](who, {}, request)).toMatchObject({ ok: true, value: [{ id, paused: true, pause: { note: "only site" } }] });
+  expect(await services.projects["project.list"](who, {}, request)).toMatchObject({
+    ok: true,
+    value: [{ id, paused: true, pause: { note: "only site" } }],
+  });
   await services.system["system.pause"](who, { on: false }, request);
   expect(services.system.pausedAt(id, clock.now())).toBe(true);
   expect(services.system.pausedAt("other" as never, clock.now())).toBe(false);
@@ -160,7 +196,9 @@ test("stop everything reports stopping count and stopped across server restarts"
       trust: "trusted",
       state: "running",
       begin: 1,
-      facts: { attempts: [{ id: "a1", step: "s1", state: "running", stopRequested: true, quiet: false }] },
+      facts: {
+        attempts: [{ id: "a1", step: "s1", state: "running", stopRequested: true, quiet: false }],
+      },
     } as never);
     tx.table("start_requests").add({
       id: "chk-1",
@@ -188,7 +226,8 @@ test("stop everything reports stopping count and stopped across server restarts"
   // Confirm the check quiet -> 1 left.
   store.change((tx) => {
     const req = tx.table("start_requests").get("chk-1");
-    if (req) tx.table("start_requests").replace(req, { ...req, state: "refused", problem: "Stopped." });
+    if (req)
+      tx.table("start_requests").replace(req, { ...req, state: "refused", problem: "Stopped." });
   });
   expect(await restarted.system["system.status"](who, {}, request)).toMatchObject({
     ok: true,
@@ -202,7 +241,10 @@ test("stop everything reports stopping count and stopped across server restarts"
       tx.table("runs").replace(run, {
         ...run,
         state: "stopped",
-        facts: { ...run.facts, attempts: [{ ...run.facts.attempts[0], state: "stopped", quiet: true }] } as never,
+        facts: {
+          ...run.facts,
+          attempts: [{ ...run.facts.attempts[0], state: "stopped", quiet: true }],
+        } as never,
       });
     }
   });
@@ -230,7 +272,11 @@ test("stop everything ignores runs started by tap afterwards and resumed attempt
       trust: "trusted",
       state: "running",
       begin: 1,
-      facts: { attempts: [{ id: "a-old", step: "s1", state: "running", stopRequested: true, quiet: false }] },
+      facts: {
+        attempts: [
+          { id: "a-old", step: "s1", state: "running", stopRequested: true, quiet: false },
+        ],
+      },
     } as never);
   });
 
@@ -262,7 +308,11 @@ test("stop everything ignores runs started by tap afterwards and resumed attempt
       trust: "trusted",
       state: "running",
       begin: 2,
-      facts: { attempts: [{ id: "a-new", step: "s1", state: "running", stopRequested: false, quiet: false }] },
+      facts: {
+        attempts: [
+          { id: "a-new", step: "s1", state: "running", stopRequested: false, quiet: false },
+        ],
+      },
     } as never);
   });
 
@@ -302,17 +352,23 @@ test("pause history counts naturally expired entries as closed under the 200 cap
     await services.system["system.pause"](who, { on: true, until: clock.now() + 10 }, request);
     clock.pass(20);
   }
-  const history = store.read((tx) => tx.table("settings").get("pause_history")?.value as unknown[] | undefined);
+  const history = store.read(
+    (tx) => tx.table("settings").get("pause_history")?.value as unknown[] | undefined,
+  );
   expect(history?.length).toBeLessThanOrEqual(200);
   expect(services.system.pausedAt("any" as never, base)).toBe(false);
 });
 
 test("the model pick limit accepts only percentages above zero through 100", async () => {
   const { services } = start();
-  const save = (modelPickUsageLimit: unknown) => services.system["system.save_settings"](who, { modelPickUsageLimit }, request);
+  const save = (modelPickUsageLimit: unknown) =>
+    services.system["system.save_settings"](who, { modelPickUsageLimit }, request);
   expect(await save(100)).toEqual({ ok: true, value: null });
   for (const invalid of [0, -1, 101, Infinity, NaN, "90"]) {
     expect(await save(invalid)).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
   }
-  expect(await services.system["system.settings"](who, {}, request)).toEqual({ ok: true, value: { modelPickUsageLimit: 100 } });
+  expect(await services.system["system.settings"](who, {}, request)).toEqual({
+    ok: true,
+    value: { modelPickUsageLimit: 100 },
+  });
 });

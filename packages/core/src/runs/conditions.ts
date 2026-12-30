@@ -9,14 +9,28 @@ import { current, entryOf, groupOf, membersOf } from "./steps";
 export function knownValues(facts: RunFacts): Known {
   const known: Known = { inputs: facts.inputs, steps: {} };
   for (const old of current(facts)) {
-    if (old.state === "succeeded" || old.state === "failed" || old.state === "lost" || old.state === "skipped") {
-      known.steps[old.step] = { status: old.state, output: old.output ?? "", tolerated: old.toleratedBy !== undefined };
+    if (
+      old.state === "succeeded" ||
+      old.state === "failed" ||
+      old.state === "lost" ||
+      old.state === "skipped"
+    ) {
+      known.steps[old.step] = {
+        status: old.state,
+        output: old.output ?? "",
+        tolerated: old.toleratedBy !== undefined,
+      };
     }
   }
   return known;
 }
 
-export function decideGroupWhen(facts: RunFacts, attempt: Attempt, groupId: string, jobs: RunJob[]): boolean {
+export function decideGroupWhen(
+  facts: RunFacts,
+  attempt: Attempt,
+  groupId: string,
+  jobs: RunJob[],
+): boolean {
   const group = groupOf(facts, groupId);
   if (!group?.when) return true;
   const saved = facts.groupWhen?.[groupId]?.[attempt.epoch];
@@ -32,7 +46,9 @@ export function decideGroupWhen(facts: RunFacts, attempt: Attempt, groupId: stri
     return saved.run;
   }
   const members = new Set(membersOf(facts, groupId));
-  const pending = current(facts).filter((item) => members.has(item.step) && item.epoch === attempt.epoch);
+  const pending = current(facts).filter(
+    (item) => members.has(item.step) && item.epoch === attempt.epoch,
+  );
   const known = knownValues(facts);
   const match = pipelineText.matches(group.when, known);
   const saw = { inputs: { ...known.inputs }, steps: known.steps };
@@ -69,10 +85,20 @@ export function decideGroupWhen(facts: RunFacts, attempt: Attempt, groupId: stri
   return true;
 }
 
-export function decideStepWhen(facts: RunFacts, attempt: Attempt, condition: Condition, group: StepName | undefined, given: Given, jobs: RunJob[]): boolean {
+export function decideStepWhen(
+  facts: RunFacts,
+  attempt: Attempt,
+  condition: Condition,
+  group: StepName | undefined,
+  given: Given,
+  jobs: RunJob[],
+): boolean {
   const known = knownValues(facts);
   const match = pipelineText.matches(condition, known);
-  attempt.when = { run: match.ok && match.value, saw: { inputs: { ...known.inputs }, steps: known.steps } };
+  attempt.when = {
+    run: match.ok && match.value,
+    saw: { inputs: { ...known.inputs }, steps: known.steps },
+  };
   if (!match.ok) {
     attempt.state = "failed";
     attempt.reason = match.problems[0]?.text ?? "Could not check the step condition.";
