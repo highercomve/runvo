@@ -301,7 +301,7 @@ export interface Tables {
   /** Projects */
   projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen"; webhooks?: SavedWebhook[] };
   /** Pipelines */
-  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; removedAt?: Time };
+  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; savedInputsRevision?: number; removedAt?: Time };
   model_lists: { id: string; levels: import("@runvo/core").ModelLevels; version: number; onLimit?: import("@runvo/core").OnModelLimit; deleted?: true };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
   saved_agent_versions: import("@runvo/core").SavedAgentVersion & { id: string; name: string };
@@ -595,7 +595,7 @@ export interface Tables {
     user: UserId;
     name: string;
     hash: string;
-    may: "read" | "read_and_run";
+    may: "read" | "read_and_run" | "use_everything";
     projects: ProjectId[] | "all";
     pipelines?: PipelineId[];
     propose?: boolean;
@@ -647,6 +647,7 @@ export interface Tables {
     project: ProjectId;
     pipeline: PipelineId;
     kind: "http" | "github" | "gitlab" | "gmail" | "schedule" | "run";
+    revision?: number;
     on: boolean;
     settings: Record<string, unknown>;
     runSource?: PipelineId;

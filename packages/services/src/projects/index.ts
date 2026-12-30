@@ -90,7 +90,7 @@ export const makeProjects: Make<Projects> = (ports, all) => {
         if (!row) return missing();
         const now = clock.now();
         tx.table("projects").replace(row, { ...row, footer, footerHint: "seen" });
-        tx.table("audit").add({ id: clock.newId(), at: now, by: who.actor, entry: who.entry, action: "project.footer.save", about: project, allowed: true });
+        tx.table("audit").add({ id: clock.newId(), at: now, by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action: "project.footer.save", about: project, allowed: true });
         changed(tx, now, "projects", who.actor);
         return ok(footer);
       });

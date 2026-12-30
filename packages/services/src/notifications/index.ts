@@ -81,16 +81,17 @@ export function backupNotification(tx: Tx, clock: Clock, user: UserId, text: str
   return true;
 }
 
-export function notificationHandlers(ports: Ports, session: string): Handles<"notification"> {
+export function notificationHandlers(ports: Ports, session?: string, keyUser?: UserId): Handles<"notification"> {
   const { store, clock, push, vault } = ports;
   const user = (tx: ReadTx) => {
+    if (!session) return keyUser;
     const row = tx.table("sessions").get(session);
     return row && row.until > clock.now() ? row.user : undefined;
   };
   const signedOut = () => refuse("signed_out", "Please sign in.");
   return {
     ...telegramSettings(ports),
-    ...webhookHandlers(ports, session),
+    ...webhookHandlers(ports, session, keyUser),
     async "notification.status"(_who, { device }) {
       return store.read((tx) => {
         const id = user(tx);
@@ -123,6 +124,7 @@ export function notificationHandlers(ports: Ports, session: string): Handles<"no
       });
     },
     async "notification.enable"(_who, { device, ...subscription }) {
+      if (!session) return signedOut();
       if (!push || !vault) return unavailable();
       if (!push.valid(subscription)) return refuse("invalid", "This browser's push subscription isn't valid.");
       return store.change((tx) => {

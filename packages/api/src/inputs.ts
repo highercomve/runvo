@@ -6,6 +6,7 @@ import {
   ideaDays,
   ideaVerdict,
   knowledgeKind,
+  knowledgeRelation,
   learningSettings,
   memoryState,
   memoryText,
@@ -13,7 +14,9 @@ import {
   modelLevels,
   onModelLimit,
   runState,
+  runTrigger,
   savedAgentDefinition,
+  scheduleSettingsSchema,
   skillFile,
   stepName,
   telegramNotices,
@@ -23,6 +26,7 @@ import {
   webhookEndings,
 } from "@runvo/core";
 import { z } from "zod";
+import { githubSettings, gitlabSettings } from "./github";
 import { setupCheckLimit, setupChoices, setupRepository } from "./project-setup";
 import type { Outputs } from "./views";
 
@@ -55,6 +59,51 @@ const textReviewId = z
 
 /** The longest message to the main agent. */
 export const CHAT_TEXT = 64_000;
+
+export const webCallSettings = z.strictObject({
+  name: z.string().max(100).trim().min(1),
+  proof: z.enum(["bearer", "hmac"]).optional().describe("How callers authenticate. Changing this requires the owner to replace the credential."),
+  outside: z.boolean().optional().describe("Whether calls are treated as outside events. Defaults to true."),
+  paths: z
+    .record(
+      z.string(),
+      z
+        .string()
+        .max(250)
+        .regex(/^[\w-]+(?:\.[\w-]+)*$/),
+    )
+    .optional()
+    .describe("Map pipeline inputs to fields like issue.title."),
+  rotate: z.boolean().optional().describe("Ask the owner to replace the credential."),
+});
+
+const triggerFields = { id: trigger.optional(), basedOn: z.int().nonnegative().optional(), pipeline };
+function hasTriggerSwitch({ id, kind, on }: { id?: string; kind: string; on?: boolean }) {
+  return on !== undefined || (id !== undefined && kind !== "schedule");
+}
+
+const scheduleSettings = scheduleSettingsSchema.extend({
+  cron: scheduleSettingsSchema.shape.cron.describe("Five cron fields, starting with minute.").meta({ examples: ["0 9 * * *"] }),
+  timeZone: scheduleSettingsSchema.shape.timeZone.describe("IANA time zone, such as UTC or America/New_York.").meta({ examples: ["UTC"] }),
+});
+const repoName = { examples: ["example/project"] };
+const rotation = webCallSettings.shape.rotate;
+const triggerUpdate = {
+  ...triggerFields,
+  on: z
+    .boolean()
+    .optional()
+    .meta({ examples: [true] }),
+};
+export const programTriggerSave = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ ...triggerFields, kind: z.literal("schedule"), on: z.boolean(), settings: scheduleSettings }),
+    z.strictObject({ ...triggerUpdate, kind: z.literal("run"), settings: runTrigger.extend({ source: pipeline.describe("ID of the upstream pipeline whose ending starts this pipeline.") }) }),
+    z.strictObject({ ...triggerUpdate, kind: z.literal("http"), settings: webCallSettings }),
+    z.strictObject({ ...triggerUpdate, kind: z.literal("github"), settings: githubSettings.extend({ repository: githubSettings.shape.repository.meta(repoName), rotate: rotation }) }),
+    z.strictObject({ ...triggerUpdate, kind: z.literal("gitlab"), settings: gitlabSettings.extend({ repository: gitlabSettings.shape.repository.meta(repoName), rotate: rotation }) }),
+  ])
+  .refine(hasTriggerSwitch, { path: ["on"] });
 
 /** The question of every operation. The server checks each request against it. */
 export const inputs = {
@@ -98,14 +147,20 @@ export const inputs = {
     z.strictObject({ id: proposal, decision: z.literal("save"), yaml: yaml.optional(), basedOn: z.int().positive().optional() }),
     z.strictObject({ id: proposal, decision: z.literal("reject"), reason: z.string().trim().min(1).max(500) }),
   ]),
-  "pipeline.save": z.strictObject({ project, id: pipeline.optional(), basedOn: z.int().optional(), yaml: z.string().max(1_000_000) }),
-  "pipeline.delete": z.strictObject({ id: pipeline }),
+  "pipeline.save": z.strictObject({
+    project,
+    id: pipeline.optional(),
+    basedOn: z.int().optional(),
+    yaml,
+    on: z.boolean().optional().describe("Whether the pipeline can start new runs. Omit to keep its current setting."),
+  }),
+  "pipeline.delete": z.strictObject({ id: pipeline, basedOn: z.int().positive().optional() }),
   "pipeline.examples": z.strictObject({ project: project.optional() }),
-  "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable() }),
+  "pipeline.save_inputs": z.strictObject({ id: pipeline, name, values: values.nullable(), basedOn: z.int().nonnegative().optional() }),
   "start.now": z.strictObject({ pipeline, inputs: values, saved: z.string().optional(), version: z.int().positive().optional() }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
   "start.held": z.strictObject({ ...perProject, recovered: z.literal(true).optional() }),
-  "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean() }),
+  "start.release": z.strictObject({ ids: z.array(z.string()), start: z.boolean().describe("True starts the held requests. False discards them.") }),
   "run.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), state: runState.optional() }),
   "run.get": z.strictObject({ id: run }),
   "run.inspect": z.strictObject({ id: run }),
@@ -143,7 +198,12 @@ export const inputs = {
   "agent.accept": z.strictObject({ login, candidate: id<"execution">(), accept: z.boolean() }),
   "agent.sign_out": z.strictObject({ login }),
   "agent.model_lists": none,
-  "agent.save_model_list": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), levels: modelLevels, onLimit: onModelLimit.optional() }),
+  "agent.save_model_list": z.strictObject({
+    name: stepName,
+    basedOn: z.int().positive().optional(),
+    levels: modelLevels.meta({ examples: [[[{ agent: "claude", model: "sonnet" }]]] }),
+    onLimit: onModelLimit.optional(),
+  }),
   "agent.delete_model_list": z.strictObject({ name: stepName }),
   "agent.saved": none,
   "agent.save": z.strictObject({ name: stepName, basedOn: z.int().positive().optional(), purpose: name.regex(/^[^\r\n]+$/), definition: savedAgentDefinition }),
@@ -167,12 +227,12 @@ export const inputs = {
   "trigger.decide_text": z.strictObject({ id: textReviewId, basis: z.string().max(2048).optional() }),
   "trigger.list": z.strictObject({ ...perProject, pipeline: pipeline.optional(), kind: z.enum(["http", "schedule", "github", "gitlab", "run"]).optional() }),
   "trigger.save": z
-    .strictObject({ id: trigger.optional(), pipeline, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule", "run"]), on: z.boolean().optional(), settings })
-    .refine(({ id, kind, on }) => on !== undefined || (id !== undefined && kind !== "schedule"), { path: ["on"] }),
+    .strictObject({ ...triggerFields, kind: z.enum(["http", "github", "gitlab", "gmail", "schedule", "run"]), on: z.boolean().optional(), settings })
+    .refine(hasTriggerSwitch, { path: ["on"] }),
   "trigger.check": z.strictObject({ id: trigger }),
   "trigger.ack_gap": z.strictObject({ id: trigger, from: z.number(), to: z.number() }),
-  "trigger.delete": z.strictObject({ id: trigger }),
-  "trigger.switch": z.strictObject({ id: trigger, on: z.boolean() }),
+  "trigger.delete": z.strictObject({ id: trigger, basedOn: z.int().nonnegative().optional() }),
+  "trigger.switch": z.strictObject({ id: trigger, on: z.boolean(), basedOn: z.int().nonnegative().optional() }),
   "connection.list": none,
   "connection.save": z.strictObject({ id: z.string().optional(), kind: connectionKind, name, settings }),
   "connection.test": z.strictObject({ id: z.string() }),
@@ -184,7 +244,7 @@ export const inputs = {
   "secret.delete": z.strictObject({ id: id<"secret">() satisfies z.ZodType<SecretId> }),
   "tool.list": none,
   "tool.names": none,
-  "tool.definitions": none,
+  "tool.definitions": z.strictObject({ pending: z.strictObject({ tool: toolName, ticket: id<"execution">() }).optional() }),
   "tool.prepare": toolDefinition,
   "tool.install": z.strictObject({ tool: toolName, ticket: id<"execution">() }),
   "tool.enable": z.strictObject({ tool: toolName, enabled: z.boolean() }),
@@ -213,7 +273,10 @@ export const inputs = {
   }),
   "knowledge.export": z.strictObject({ project: project.nullable(), includeArchived: z.boolean().optional() }),
   "knowledge.learning": z.strictObject({ project }),
-  "knowledge.learning_save": z.strictObject({ project, settings: learningSettings }),
+  "knowledge.learning_save": z.strictObject({
+    project,
+    settings: learningSettings.extend({ time: learningSettings.shape.time.meta({ examples: ["09:00"] }), zone: learningSettings.shape.zone.meta({ examples: ["UTC"] }) }),
+  }),
   "knowledge.learning_start": z.strictObject({ project }),
   "knowledge.learning_log": z.strictObject({ project, execution }),
   "knowledge.get": z.strictObject({ id: knowledge }),
@@ -250,7 +313,7 @@ export const inputs = {
     reason: z.string().max(4000).optional(),
     edit: memoryText.optional(),
   }),
-  "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: z.string() }),
+  "knowledge.link": z.strictObject({ from: knowledge, to: knowledge, how: knowledgeRelation.describe("Relationship from the first knowledge entry to the second.") }),
   "chat.settings": z.strictObject({}),
   /** For new conversations. */
   "chat.configure": mainChoice,
@@ -289,7 +352,7 @@ export const inputs = {
     address: z.string().min(1).max(2048).optional(),
     ownNetwork: z.boolean(),
     sign: z.boolean(),
-    waits: z.boolean(),
+    waits: z.boolean().describe("Send a notification when a run waits for an answer."),
     pipelines: z.union([z.literal("all"), z.array(pipeline).min(1)]),
     endings: z.array(z.enum(webhookEndings)).max(webhookEndings.length),
   }),
@@ -335,7 +398,7 @@ export const inputs = {
   "person.keys": none,
   "person.make_key": z.strictObject({
     name,
-    may: z.enum(["read", "read_and_run"]),
+    may: z.enum(["read", "read_and_run", "use_everything"]),
     projects: z.union([z.array(project), z.literal("all")]),
     pipelines: z.array(pipeline).min(1).optional(),
     propose: z.boolean().optional(),
@@ -377,3 +440,39 @@ const topicShape = z.union([z.strictObject({ run }), z.strictObject({ log: execu
 export const topics = z.array(topicShape).max(20);
 export type Topic = z.infer<typeof topicShape>;
 export const fileId = file;
+
+/** Fields a program can prepare before handing a credential form to the owner. */
+export const secretPreparation = inputs["secret.save"].omit({ value: true });
+export const operationName = z
+  .string()
+  .refine((value): value is Action => Object.hasOwn(inputs, value))
+  .describe("Operation name from find_operations.");
+const operationFields = {
+  operation: operationName,
+  input: z.record(z.string(), z.unknown()).optional().describe("Fields shown by describe_operation."),
+  offset: z.int().nonnegative().optional().describe("Offset from the previous answer."),
+};
+export const operationRead = z.strictObject(operationFields);
+export const operationChange = z.strictObject({
+  ...operationFields,
+  requestId: id<"request">().optional().describe("A UUID for this change. Reuse it if the reply is lost."),
+  data: z.base64().optional().describe("For chat.upload, the bytes of the attachment encoded as base64."),
+  confirm: z.string().optional().describe("For a deletion, repeat the name. To stop everything, use everything."),
+});
+export const keyPreparation = inputs["person.make_key"].partial({ may: true, projects: true });
+
+export const operationSearch = z.strictObject({ words: z.string().max(200).optional(), offset: z.int().nonnegative().optional() });
+export const operationDescription = z.strictObject({ operation: operationName });
+export type OperationRead = z.infer<typeof operationRead>;
+export type OperationChange = z.infer<typeof operationChange>;
+
+/** App preferences a program can set without handing the server arbitrary credential fields. */
+export const programSettings = z.strictObject({
+  onboardingHidden: z.boolean().optional(),
+  modelPickUsageLimit: z.number().positive().max(100).optional(),
+  artifactsDays: z.number().nonnegative().optional(),
+  logsDays: z.number().nonnegative().optional(),
+  maxScripts: z.int().positive().optional(),
+  maxAgents: z.int().positive().optional(),
+});
+export const connectionPreparation = inputs["connection.save"].omit({ settings: true });

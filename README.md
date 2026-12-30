@@ -220,16 +220,47 @@ Add `--json` for scripts, or `--help` for all options. While watching, `Ctrl+C` 
 
 The exit code is 0 only if the command worked, and with `watch` or `--watch` only if the run succeeded. While Runvo or the project is paused, a key can stop runs, but not start, resume or restart them. Without `https://`, only `http://localhost` is accepted, so that nobody can read your key on the way.
 
-### Use Runvo from an agent
+### Use Runvo from Claude Code, Codex or another agent
 
-After `runvo connect`, register the local MCP server in your agent.
+In **Keys**, choose **Use everything**. Choose **All projects** for shared settings and server-wide operations, or pick the projects the agent should manage. Connect once from the agent's computer. Use your server's private address in place of the example.
+
+```sh
+runvo connect https://runvo.example.ts.net
+```
+
+For Claude Code
 
 ```sh
 claude mcp add --transport stdio --scope user runvo -- runvo mcp
+```
+
+For Codex
+
+```sh
 codex mcp add runvo -- runvo mcp
 ```
 
-The server uses the address and key saved by `runvo connect`. For a pipeline proposal, tick **Propose pipelines** when making the key. Review proposals in the **Inbox** or on the pipeline page. To start a new run through MCP, choose a new UUID request ID and reuse that ID when the reply is missing or Runvo is paused. After any other explicit refusal, use a new ID only when you are ready to try a new start.
+For any other MCP client, register a **stdio** server with command `runvo` and argument `mcp`. For a client that reads JSON configuration
+
+```json
+{
+  "mcpServers": {
+    "runvo": { "command": "runvo", "args": ["mcp"] }
+  }
+}
+```
+
+Ask the agent to use `find_operations` and `describe_operation`, then `read` or `change`. Give a change a UUID in `requestId` and reuse it if the reply is lost. For a delete, set `confirm` to the target's name. For Stop everything, use `"everything"`. To include an attachment, pass its base64 bytes as `data` to `change` with `chat.upload`. Read pipeline YAML with `pipeline.get` or fetch artifact bytes with `get_artifact`.
+
+The same operations work in a terminal.
+
+```sh
+runvo operations schedule
+runvo call project.list
+runvo call project.save '{"name":"Example"}'
+```
+
+The owner handles permissions, approvals, work limits, Continue anyway, knowledge decisions, checked tool images, credentials, key rights, account security and going live. The agent can start a provider sign-in and give the owner a link to finish. Keys with the earlier rights continue to use the original tools.
 
 ## Run on a cloud machine
 

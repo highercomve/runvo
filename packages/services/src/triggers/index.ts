@@ -1,6 +1,7 @@
 import type { TriggerView } from "@runvo/api";
 import {
   type Actor,
+  type Caller,
   collectDueTimes,
   id,
   nextScheduleTime,
@@ -43,13 +44,20 @@ function formatClock(ms: Time, timeZone: string): string {
   }
 }
 
+function staleTrigger(who: Caller, row: Row<"triggers">, basedOn: number | undefined) {
+  const revision = row.revision ?? 0;
+  if ((who.key?.may === "use_everything" || basedOn !== undefined) && revision !== basedOn) return refuse("changed_meanwhile", `This trigger is now at revision ${revision}. List it again.`);
+}
+
 function triggerView(row: Row<"triggers">): TriggerView {
   return {
     id: row.id,
+    project: row.project,
     pipeline: row.pipeline,
     kind: row.kind,
     on: row.on,
     settings: row.settings,
+    revision: row.revision ?? 0,
     ...(row.nextAt !== undefined && { nextAt: row.nextAt }),
     ...(row.lastResult !== undefined && { lastResult: row.lastResult }),
     ...(row.problem !== undefined && { problem: row.problem }),
@@ -361,21 +369,38 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       for (const id of ids) dueOne(id, now);
     },
 
-    async "trigger.list"(_who, { project, next, pipeline, kind }) {
+    async "trigger.list"(who, { project, next, pipeline, kind }) {
       return ok(
         store.read((tx) => {
           const rows = tx
             .table("triggers")
             .find({ project, pipeline, kind })
             .filter((row) => row.removedAt === undefined && (!next || row.id < next));
-          const items = rows.slice(0, PAGE).map((row) => view(row, tx));
+          const items = rows.slice(0, PAGE).map((row) => view(row, who.key?.may === "use_everything" ? undefined : tx));
           const last = rows.length > PAGE ? rows[PAGE - 1]?.id : undefined;
           return { items, ...(last && { next: last }) };
         }),
       );
     },
 
-    async "trigger.save"(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings }) {
+    async "trigger.save"(who, { id, basedOn, pipeline: pipelineId, kind, on, settings: rawSettings }) {
+      const before = id ? store.read((tx) => tx.table("triggers").get(id)) : undefined;
+      if (id && (!before || before.removedAt !== undefined || before.kind !== kind || before.pipeline !== pipelineId)) return refuse("not_found", "There is no such trigger.");
+      if (before) {
+        const problem = staleTrigger(who, before, basedOn);
+        if (problem) return problem;
+      }
+      if (
+        who.key?.may === "use_everything" &&
+        (kind === "http" || repositoryHook(kind)) &&
+        (!before?.httpProof || rawSettings.rotate === true || (kind === "http" && (rawSettings.proof ?? "bearer") !== before.settings.proof))
+      ) {
+        const pipeline = store.read((tx) => tx.table("pipelines").get(pipelineId));
+        if (!pipeline || pipeline.removedAt !== undefined) return refuse("not_found", "There is no such pipeline.");
+        const query = encodeURIComponent(JSON.stringify({ kind, on, settings: rawSettings }));
+        const url = `/projects/${pipeline.project}/pipelines/${pipelineId}?trigger=${id ?? kind}&draft=${query}#${id ? `trigger-${id}` : `pipeline-${kind}-trigger`}`;
+        return refuse("not_allowed", `The owner creates or replaces the trigger credential. Open ${url}.`);
+      }
       if ((on ?? !id) && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
       if (kind === "http") {
         const saved = http.save(who, { id, pipeline: pipelineId, kind, on, settings: rawSettings });
@@ -423,6 +448,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
           project: pipeline.project,
           pipeline: pipelineId,
           kind: "schedule",
+          revision: (latest?.revision ?? 0) + 1,
           on: enabled,
           settings: parsed.value,
           by: latest?.by ?? who.actor,
@@ -438,16 +464,19 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       });
     },
 
-    async "trigger.switch"(who, { id, on }) {
+    async "trigger.switch"(who, { id, on, basedOn }) {
       if (on && all().system.standby()) return refuse("paused", "This is a restored copy. Go live first.");
       const now = clock.now();
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
         if (!row || row.removedAt !== undefined) return refuse("not_found", "This trigger no longer exists.");
+        const problem = staleTrigger(who, row, basedOn);
+        if (problem) return problem;
         if (row.kind === "http" || repositoryHook(row.kind) || row.kind === "run") {
           if (on && row.kind !== "run" && !row.httpProof) return refuse("invalid", "Make a new credential before switching on this trigger.");
           const updated = {
             ...row,
+            revision: (row.revision ?? 0) + 1,
             on,
             ...(repositoryHook(row.kind) && {
               githubRevision: (row.githubRevision ?? 0) + 1,
@@ -472,7 +501,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
           if (next.value === undefined) return refuse("invalid", "This schedule will never run.");
           nextAt = next.value;
         }
-        const updated: Row<"triggers"> = { ...latest, on, nextAt, problem: undefined };
+        const updated: Row<"triggers"> = { ...latest, revision: (latest.revision ?? 0) + 1, on, nextAt, problem: undefined };
         tx.table("triggers").replace(latest, updated);
         enqueueNext(tx, id, nextAt);
         changed(tx, now, "triggers", who.actor);
@@ -491,11 +520,13 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       return recovery.acknowledge(id, from, to);
     },
 
-    async "trigger.delete"(who, { id }) {
+    async "trigger.delete"(who, { id, basedOn }) {
       const now = clock.now();
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
         if (!row || row.removedAt !== undefined) return refuse("not_found", "This trigger no longer exists.");
+        const problem = staleTrigger(who, row, basedOn);
+        if (problem) return problem;
         tx.table("triggers").replace(row, { ...row, on: false, nextAt: undefined, removedAt: now });
         changed(tx, now, "triggers", who.actor);
         return ok(null);

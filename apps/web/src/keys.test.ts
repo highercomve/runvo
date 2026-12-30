@@ -21,7 +21,7 @@ const mime = (path: string) => {
 };
 
 function startMockServer() {
-  let keys: { id: string; name: string; may: "read" | "read_and_run"; projects: string[] | "all"; propose?: boolean; lastUsed?: number }[] = [
+  let keys: { id: string; name: string; may: "read" | "read_and_run" | "use_everything"; projects: string[] | "all"; propose?: boolean; lastUsed?: number }[] = [
     { id: "k-existing", name: "Build box", may: "read_and_run", projects: [p1], lastUsed: Date.now() - 60_000 },
   ];
   const ok = (value: unknown) => Response.json({ ok: true, value });
@@ -52,7 +52,7 @@ function startMockServer() {
         }
         if (action === "person.keys") return ok(keys);
         if (action === "person.make_key") {
-          const body = (await req.json()) as { input: { name: string; may: "read" | "read_and_run"; projects: string[] | "all"; propose?: boolean } };
+          const body = (await req.json()) as { input: { name: string; may: "read" | "read_and_run" | "use_everything"; projects: string[] | "all"; propose?: boolean } };
           const view = { id: `k-${Date.now()}`, name: body.input.name, may: body.input.may, projects: body.input.projects, propose: body.input.propose };
           keys = [view, ...keys];
           return ok({ key: "runvo_test_only_key_value_123456", view });
@@ -103,7 +103,8 @@ for (const viewport of [
       await page.getByText("Can propose pipelines").waitFor();
       expect(await page.getByLabel("Generated API key").count()).toBe(0);
 
-      await page.getByRole("button", { name: "Revoke Build box" }).click();
+      if (viewport.width < 640) await page.goto(`http://127.0.0.1:${server.port}/keys?revoke=k-existing`);
+      else await page.getByRole("button", { name: "Revoke Build box" }).click();
       await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor();
       await page.getByRole("button", { name: "Yes, revoke key" }).click();
       await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor({ state: "detached" });
@@ -114,3 +115,30 @@ for (const viewport of [
     }
   });
 }
+
+test("Use everything is explicit and can be limited to a project's pipelines", async () => {
+  const server = startMockServer();
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/keys`);
+    const may = page.getByLabel("May");
+    expect(await may.inputValue()).toBe("read");
+    const draft = encodeURIComponent(JSON.stringify({ name: "Project agent", may: "use_everything", projects: [p1] }));
+    await page.goto(`http://127.0.0.1:${server.port}/keys?draft=${draft}`);
+    expect(await page.getByLabel("Name").inputValue()).toBe("Project agent");
+    expect(await may.inputValue()).toBe("use_everything");
+    expect(await page.getByLabel("Limit to chosen pipelines").isDisabled()).toBe(true);
+    expect(await page.getByLabel("Chosen projects").isChecked()).toBe(true);
+    expect(await page.getByLabel("Alpha", { exact: true }).isChecked()).toBe(true);
+    await page.getByRole("button", { name: "Make key" }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    const row = page.getByRole("listitem").filter({ hasText: "Project agent" });
+    expect(await row.innerText()).toContain("Use everything");
+    expect(await row.innerText()).toContain("Alpha");
+    expect(await may.inputValue()).toBe("read");
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+});

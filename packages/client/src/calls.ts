@@ -1,4 +1,4 @@
-import { BODY_READS, type ChatFile, CSRF_HEADER, chatFilePath, type Operations, pathOf, READS } from "@runvo/api";
+import { BODY_READS, type ChatFile, CSRF_HEADER, chatFilePath, OPERATION_HEADER, type Operations, pathOf, READS } from "@runvo/api";
 import { type Action, type FileId, type Result, refuse } from "@runvo/core";
 import type { Calls, Platform } from "./interfaces";
 
@@ -29,11 +29,19 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
   let left = 0;
 
   /** `as` is another proof than the client's own while a key is tried: what the server says about it changes nothing. */
-  async function once<A extends Action>(action: A, input: Operations[A]["in"], id: string, as = proof, again = false): Promise<Result<Operations[A]["out"]> | undefined> {
+  async function once<A extends Action>(
+    action: A,
+    input: Operations[A]["in"],
+    id: string,
+    as = proof,
+    again = false,
+    operation?: { confirm?: string; prepare?: object },
+  ): Promise<Result<Operations[A]["out"]> | undefined> {
     const reads = READS.includes(action);
     const headers = headersOf(as);
     let csrf: string | undefined;
-    const hasBody = !reads || BODY_READS.includes(action);
+    const hasBody = !!operation || !reads || BODY_READS.includes(action);
+    if (operation) headers[OPERATION_HEADER] = "1";
     if (hasBody) headers["content-type"] = "application/json";
     if (!reads && !as.key && !BEFORE_SIGN_IN.includes(action)) {
       if (!proof.csrf) {
@@ -48,7 +56,7 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     try {
       const reply = !hasBody
         ? await platform.request(`${path}?input=${encodeURIComponent(JSON.stringify(input))}`, { method: "GET", headers })
-        : await platform.request(path, { method: "POST", headers, body: JSON.stringify({ input, request: id }) });
+        : await platform.request(path, { method: "POST", headers, body: JSON.stringify({ input: operation?.prepare ?? input, request: id, confirm: operation?.confirm }) });
       const answer = answerOf<Operations[A]["out"]>(reply.body);
       // Something in between answered, not the server: as good as lost.
       if (!answer) return reply.status >= 500 ? undefined : refuse("unavailable", "The server's answer can't be read.");
@@ -60,7 +68,7 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
         const me = await once("person.me", {}, "");
         if (me?.ok && me.value.csrf !== csrf) {
           proof.csrf = me.value.csrf;
-          return once(action, input, id, as, true);
+          return once(action, input, id, as, true, operation);
         }
       }
       return answer;
@@ -69,19 +77,20 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     }
   }
 
-  async function send<A extends Action>(action: A, input: Operations[A]["in"], id: string, as = proof) {
+  async function send<A extends Action>(action: A, input: Operations[A]["in"], id: string, as = proof, operation?: { confirm?: string; prepare?: object }) {
     const mine = left;
     for (let tries = 0; ; tries++) {
       // A write of a person who has left is not sent for the next one.
       if (id && left !== mine) return refuse("signed_out", "You were signed out.");
-      const answer = await once(action, input, id, as);
+      const answer = await once(action, input, id, as, false, operation);
       const wait = WAITS[tries];
       if (answer || wait === undefined) return answer;
       await pause(wait);
     }
   }
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string) => {
+  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
+    if (operation) return (await send(action, input, request ?? platform.newId(), proof, operation)) ?? unreachable();
     if (READS.includes(action)) return (await send(action, input, "")) ?? unreachable();
     if (request !== undefined) return (await send(action, input, request)) ?? unreachable();
     const name = JSON.stringify([action, input]);
@@ -97,6 +106,10 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
   };
   /** The bytes of an attachment, with the proof of a write. */
   async function upload(file: FileId, send: (path: string, headers: Record<string, string>) => Promise<{ body: string }>, again = false): Promise<Result<ChatFile>> {
+    if (proof.key) {
+      const reply = await send(server + chatFilePath(file), headersOf(proof)).catch(() => undefined);
+      return (reply && answerOf<ChatFile>(reply.body)) ?? unreachable();
+    }
     if (!proof.csrf) {
       const me = await once("person.me", {}, "");
       if (!me?.ok) return me ?? unreachable();

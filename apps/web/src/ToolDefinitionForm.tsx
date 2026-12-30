@@ -39,11 +39,11 @@ function Field({
   );
 }
 
-export function ToolDefinitionForm({ current, screen, busy, close }: { current?: SavedTool; screen: Screen; busy: boolean; close(): void }) {
+export function ToolDefinitionForm({ current, screen, busy, close, initialCheck }: { current?: SavedTool; screen: Screen; busy: boolean; close(): void; initialCheck?: Check }) {
   const [usesLogin, setUsesLogin] = useState(!!current?.login);
   const [location, setLocation] = useState(current?.login?.location && "variable" in current.login.location ? "variable" : "home");
   const [problem, setProblem] = useState("");
-  const [check, setCheck] = useState<Check>();
+  const [check, setCheck] = useState<Check | undefined>(initialCheck);
   const [name, setName] = useState(current?.id ?? "");
 
   async function submit(event: FormEvent<HTMLFormElement>) {

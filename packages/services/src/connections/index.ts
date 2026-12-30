@@ -471,6 +471,22 @@ function knownSecretValues(tx: ReadTx, vault: Vault | undefined): string[] | und
     return undefined;
   }
 }
+/** The name of the secret or connection whose value stands in a text. A short value, such as "test", stands in many texts by chance and doesn't count. */
+export function namedSecretIn(tx: ReadTx, vault: Vault | undefined): (text: string) => string | undefined {
+  if (!vault) return () => undefined;
+  const known = [...tx.table("secrets").find(), ...tx.table("connections").find()].flatMap((row) => {
+    const values = [row, ...row.old].flatMap(({ sealed, version }) => {
+      try {
+        return sealed ? [vault.open(sealed, row.id, version)] : [];
+      } catch {
+        return [];
+      }
+    });
+    const long = values.filter((value) => value.length >= 8);
+    return long.length ? [{ name: row.name, mask: vault.mask(long) }] : [];
+  });
+  return (text) => known.find(({ mask }) => mask.text(text) !== text)?.name;
+}
 export function knownSecretIn(tx: ReadTx, vault: Vault | undefined): (text: string) => boolean {
   const values = knownSecretValues(tx, vault);
   if (!values) return () => true;

@@ -80,6 +80,55 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     const page = (await receive()).result.content[0].text;
     expect(page).toContain("newer");
     expect(page.includes(KEY)).toBe(false);
+    const yaml = `version: 1\nname: Large pipeline\n# ${"λ".repeat(25_000)}\n`;
+    server.answers["pipeline.get"] = () => ({ id: RUN, project: RUN, version: 1, name: "Large pipeline", yaml });
+    let offset: number | undefined = 0;
+    let combined = "";
+    do {
+      call(12, "get_pipeline", { id: RUN, version: 1, offset });
+      const { result } = await receive();
+      expect(result.isError).toBe(false);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(50_000);
+      const page = JSON.parse(result.content[0].text);
+      combined += page.yaml;
+      offset = page.nextOffset;
+    } while (offset !== undefined);
+    expect(combined).toBe(yaml);
+
+    const steps = Array.from({ length: 60 }, (_, i) => ({ name: `Step ${i}`, detail: "λ".repeat(600) }));
+    const agents = Array.from({ length: 55 }, (_, i) => ({ agent: `Agent ${i}`, models: [{ name: "😀".repeat(400) }] }));
+    server.answers["run.inspect"] = () => ({ run: { id: RUN, state: "running", steps }, questions: [], needsOwner: false });
+    server.answers["pipeline.catalog"] = () => ({ agents });
+    server.answers["pipeline.proposal"] = () => ({ problems: steps });
+    server.answers["pipeline.propose"] = () => ({ id: RUN, state: "open", problems: steps });
+    const logText = "漢".repeat(17_000);
+    server.answers["run.page"] = () => ({ text: logText });
+    call(14, "propose_pipeline", { project: RUN, id: RUN, yaml, why: "Check the proposed pipeline." });
+    const proposed = (await receive()).result;
+    expect(proposed.isError).toBe(false);
+    expect(JSON.parse(proposed.content[0].text)).toMatchObject({ id: RUN, next: expect.stringContaining("get_proposal") });
+    for (const [name, input, field, expected] of [
+      ["get_run", { id: RUN }, "steps", steps],
+      ["pipeline_catalog", { project: RUN }, "agents", agents],
+      ["get_proposal", { id: RUN }, "problems", steps],
+      ["read_step", { id: RUN, execution: execution(1) }, null, logText],
+    ] as const) {
+      let offset: number | undefined;
+      let json = "";
+      do {
+        call(13, name, { ...input, offset });
+        const { result } = await receive();
+        expect(result.isError).toBe(false);
+        expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(50_000);
+        const page = JSON.parse(result.content[0].text);
+        expect(page.encoding).toBe("json-text");
+        json += page.text;
+        offset = page.nextOffset;
+      } while (offset !== undefined);
+      const value = JSON.parse(json);
+      if (field === null) expect(value).toEndWith(expected);
+      else expect(value[field]).toEqual(expected);
+    }
     call(4, "wait_run", { id: RUN, seconds: 30 });
     await Bun.sleep(350);
     server.revoke();

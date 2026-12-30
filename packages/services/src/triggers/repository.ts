@@ -159,6 +159,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
         pipeline: pipelineId,
         project: pipeline.project,
         kind,
+        revision: (before?.revision ?? 0) + 1,
         on: on ?? before?.on ?? true,
         settings,
         by: before?.by ?? who.actor,

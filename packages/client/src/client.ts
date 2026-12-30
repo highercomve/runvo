@@ -35,10 +35,16 @@ export const makeClient: MakeClient = (address, platform) => {
   const check = () => {
     checked ??= ready.then(async () => {
       const asked = changes;
-      const status = await calls.once("system.status", {}, "");
+      const key = proof.key;
+      let status = await calls.once("system.status", {}, "");
+      let signedIn: boolean | undefined;
+      if (key && status && !status.ok && status.problems[0]?.code === "not_found") {
+        status = await calls.once("system.status", {}, "", {});
+        signedIn = (await calls.tryKey(key)).ok;
+      }
       if (!status?.ok) checked = undefined;
       else if (status.value.api !== API) state.set("update_needed");
-      else if (asked === changes) state.set(status.value.signedIn ? "signed_in" : "signed_out");
+      else if (asked === changes) state.set((signedIn ?? status.value.signedIn) ? "signed_in" : "signed_out");
     });
     return checked;
   };
@@ -47,9 +53,9 @@ export const makeClient: MakeClient = (address, platform) => {
     void check();
   };
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string) => {
+  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
     await check();
-    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input, request);
+    return state.now() === "update_needed" ? updateNeeded() : calls.call(action, input, request, operation);
   };
 
   const live = makeLiveLine(server, platform, {

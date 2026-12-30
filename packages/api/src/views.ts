@@ -21,6 +21,7 @@ export type PipelineView = {
   version: number;
   lastRun?: RunLine;
   images: { name: string; state: "fetching" | "ready" | "failed"; problem?: string }[];
+  savedInputsRevision?: number;
   savedInputs: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
 export type PipelineProposalStatus = {
@@ -267,6 +268,8 @@ export type PipelineExample = {
   offer?: "weekly" | "pull_request";
 };
 export type TriggerView = {
+  project?: c.ProjectId;
+  revision?: number;
   id: c.TriggerId;
   pipeline: c.PipelineId;
   kind: "http" | "github" | "gitlab" | "gmail" | "schedule" | "run";
@@ -424,7 +427,7 @@ export interface Outputs {
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.inspect": {
-    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { steps: Pick<StepView, "name" | "state">[] });
+    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { basis: string; steps: Pick<StepView, "name" | "state">[] });
     questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
     needsOwner: boolean;
     hidden?: true;
@@ -481,12 +484,12 @@ export interface Outputs {
   "tool.list": ToolLoginView[];
   "tool.names": c.ToolName[];
   "tool.definitions": c.SavedTool[];
-  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string };
+  "tool.prepare": { ticket: c.ExecutionId; previous?: string; digest: string; url?: string };
   "tool.install": null;
   "tool.enable": null;
   "tool.remove": null;
   "tool.save": c.LoginId;
-  "tool.sign_in": { terminal: string };
+  "tool.sign_in": { terminal: string; tool?: c.ToolName };
   "tool.accept": null;
   "tool.test": null;
   "tool.switch_off": null;

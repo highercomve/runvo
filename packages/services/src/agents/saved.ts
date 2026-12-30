@@ -139,7 +139,7 @@ function pipelineUses(tx: ReadTx) {
 
 export const makeSavedAgents: Make<SavedAgents> = ({ store, clock, agents }, all) => {
   function audit(tx: Tx, who: Caller, action: "agent.save" | "agent.archive" | "agent.delete", name: string) {
-    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: name, allowed: true });
+    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about: name, allowed: true });
     changed(tx, clock.now(), "agents", who.actor);
   }
 
@@ -179,7 +179,11 @@ export const makeSavedAgents: Make<SavedAgents> = ({ store, clock, agents }, all
         const table = tx.table("saved_agents");
         const before = table.get(name);
         if (basedOn === undefined && before && !before.deleted) return refuse("invalid", `A saved agent named "${name}" already exists. Choose another name.`);
-        if ((before?.deleted ? undefined : before?.version) !== basedOn) return refuse("changed_meanwhile", "This saved agent changed meanwhile. Open it again.");
+        if ((before?.deleted ? undefined : before?.version) !== basedOn)
+          return refuse(
+            "changed_meanwhile",
+            who.key?.may === "use_everything" ? `This saved agent is now version ${before?.version ?? 0}. Read it again before saving.` : "This saved agent changed meanwhile. Open it again.",
+          );
         if (before?.archived && !before.deleted) return refuse("invalid", "This saved agent is archived.");
         const offered = checkAgentModel(tx, agents, step);
         if (!offered.ok) return offered;
@@ -229,6 +233,7 @@ export const makeSavedAgents: Make<SavedAgents> = ({ store, clock, agents }, all
                 at: clock.now(),
                 by: who.actor,
                 entry: who.entry,
+                ...(who.key && { key: who.key.name }),
                 action: "agent.update_pipelines",
                 about: id,
                 allowed: true,

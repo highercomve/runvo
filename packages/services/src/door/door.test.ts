@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import type { Operations } from "@runvo/api";
+import { isOperation, type Operations, READS } from "@runvo/api";
 import type { Action, Caller, ok as Ok, RequestId, UserId } from "@runvo/core";
-import { accessRules, ok } from "@runvo/core";
+import { accessRules, ok, operationCatalog, refuse } from "@runvo/core";
 import { fakeClock, fakeStore } from "@runvo/fakes";
 import type { Ports } from "@runvo/ports";
 import { makeServices } from "..";
 import type { Visitor } from "../interfaces";
+import { notificationHandlers } from "../notifications";
+import { makeDoor } from ".";
 
 const id = "01890000-0000-7000-8000-000000000001" as never;
 /** A good question for every action; one that is missing doesn't compile. */
@@ -112,7 +114,7 @@ const good: { [A in Action]: Operations[A]["in"] } = {
   "knowledge.export": { project: null },
   "knowledge.save": { project: null, entry: { title: "t", appliesWhen: "When it applies.", body: "b" } },
   "knowledge.decide": { items: [{ id, version: 1 }], decision: "approve" },
-  "knowledge.link": { from: id, to: id, how: "h" },
+  "knowledge.link": { from: id, to: id, how: "supports" },
   "knowledge.ideas": { project: null },
   "knowledge.idea_start": { id, pipeline: id, version: 1, inputs: {} },
   "knowledge.idea_link": { id, run: id, change: "" },
@@ -181,7 +183,8 @@ const good: { [A in Action]: Operations[A]["in"] } = {
 async function start() {
   const clock = fakeClock();
   const store = fakeStore();
-  const services = makeServices({ store, clock } as Partial<Ports> as Ports);
+  const ports = { store, clock } as Partial<Ports> as Ports;
+  const services = makeServices(ports);
   const code = services.people.setUpCode() ?? "";
   const opened = await services.people.open({ code, name: "Owner", password: "a long password" }, "local", "1.1.1.1");
   if (!opened.ok) throw new Error("no owner");
@@ -199,7 +202,7 @@ async function start() {
     },
   };
   const audit = () => store.read((tx) => tx.table("audit").find().reverse());
-  return { lock, clock, store, services, door: services.door, owner, visitor, cookie: opened.value.cookie, audit, saved: () => saved };
+  return { lock, clock, store, ports, services, door: services.door, owner, visitor, cookie: opened.value.cookie, audit, saved: () => saved };
 }
 const request = (n: number) => `01890000-0000-7000-8000-0000000000${10 + n}` as RequestId;
 const code = (result: ReturnType<typeof Ok<unknown>> | { ok: boolean; problems?: { code: string }[] }) => ("problems" in result ? result.problems?.[0]?.code : "ok");
@@ -435,4 +438,177 @@ test("a scoped API key and the main agent can see tool names only", async () => 
       expect(code(await door.handle(program, action, good[action], request(1)))).toBe("not_allowed");
     }
   }
+});
+
+test("every offered operation dispatches through the Door for a full key and checks scope", async () => {
+  const { ports, services, visitor, owner, store, clock } = await start();
+  const dispatched = new Set<Action>();
+  const observed = <T extends object>(module: T): T =>
+    new Proxy(module, {
+      get(target, action, receiver) {
+        const method = Reflect.get(target, action, receiver);
+        if (typeof action !== "string" || !isOperation(action) || typeof method !== "function") return method;
+        return async () => {
+          dispatched.add(action);
+          return refuse("unavailable", action);
+        };
+      },
+    });
+  const handlers = {
+    ...services,
+    projects: observed(services.projects),
+    pipelines: observed(services.pipelines),
+    starts: observed(services.starts),
+    runs: observed(services.runs),
+    inbox: observed(services.inbox),
+    agents: observed(services.agents),
+    chat: observed(services.chat),
+    skills: observed(services.skills),
+    knowledge: observed(services.knowledge),
+    people: observed(services.people),
+    system: observed(services.system),
+    triggers: observed(services.triggers),
+    connections: observed(services.connections),
+    tools: observed(services.tools),
+  };
+  const door = makeDoor(
+    ports,
+    () => handlers,
+    (...args) => observed(notificationHandlers(...args)),
+  );
+  const actor = { user: owner };
+  store.change((tx) => {
+    tx.table("projects").add({ id, name: "Project", createdBy: actor, createdAt: 0 });
+    tx.table("pipelines").add({ id, project: id, name: "Pipeline", on: true, version: 1 });
+    tx.table("triggers").add({ id, project: id, pipeline: id, kind: "schedule", on: true, settings: { name: "Schedule" }, by: actor });
+    tx.table("skills").add({ id, name: "Skill", description: "Review changes", revision: id, on: true });
+    tx.table("tool_logins").add({ id, tool: "gh", name: "Tool login", enabled: true, projects: [], defaults: [], revision: 1 });
+    tx.table("conversations").add({ id, title: "Conversation", request: id, at: 0 });
+    tx.table("chat_files").add({ id, conversation: id, name: "File", at: 0, size: 0 });
+    tx.table("asks").add({ id, project: id, kind: "question", title: "Question", text: "Answer?", mayAnswer: [owner], basis: id, state: "open" });
+  });
+  const key = (may: NonNullable<Caller["key"]>["may"], propose = false, projects: NonNullable<Caller["key"]>["projects"] = "all", confirm?: string): Visitor => ({
+    ...visitor(owner),
+    caller: { actor, entry: "cli", key: { id: may, name: may, may, projects, propose } },
+    session: undefined,
+    operation: { confirm },
+  });
+  const confirmations: Partial<Record<Action, string>> = {
+    "project.delete": "Project",
+    "pipeline.delete": "Pipeline",
+    "pipeline.save_inputs": "n",
+    "start.release": "held starts",
+    "agent.delete_model_list": "building",
+    "agent.delete": "reviewer",
+    "skill.delete": "Skill",
+    "trigger.delete": "Schedule",
+    "tool.remove": "probe",
+    "tool.delete": "Tool login",
+    "chat.drop_file": "File",
+    "chat.delete": "Conversation",
+    "notification.telegram_unlink": "Telegram",
+    "system.stop_everything": "everything",
+    "system.free_up_space": "unused run files",
+  };
+  const scoped = new Set<Action>([
+    "project.list",
+    "project.setup",
+    "project.setup_look",
+    "project.setup_preview",
+    "project.setup_save",
+    "project.save",
+    "project.delete",
+    "project.footer.save",
+    "project.footer.dismiss",
+    "project.trusted_repos.get",
+    "project.trusted_repos.set",
+    "pipeline.list",
+    "pipeline.get",
+    "pipeline.check",
+    "pipeline.catalog",
+    "pipeline.propose",
+    "pipeline.proposals",
+    "pipeline.save",
+    "pipeline.delete",
+    "pipeline.save_inputs",
+    "start.now",
+    "run.list",
+    "inbox.list",
+    "inbox.get",
+    "inbox.answer",
+    "inbox.finish",
+    "agent.update_pipelines",
+    "trigger.save",
+    "trigger.check",
+    "trigger.ack_gap",
+    "trigger.delete",
+    "trigger.switch",
+    "knowledge.learning",
+    "knowledge.learning_save",
+    "knowledge.learning_start",
+    "knowledge.learning_log",
+    "notification.webhook_list",
+    "notification.webhook_save",
+    "notification.webhook_switch",
+    "notification.webhook_test",
+    "person.me",
+  ]);
+  for (const action of Object.keys(good).filter(isOperation)) {
+    const item = operationCatalog[action];
+    expect(item.kind === "read", action).toBe(READS.includes(action));
+    const newRequest = () => clock.newId() as RequestId;
+    const input =
+      action === "notification.webhook_save"
+        ? { ...good[action], address: undefined }
+        : action === "trigger.save"
+          ? { ...good[action], kind: "schedule", settings: { cron: "0 9 * * *", timeZone: "UTC" } }
+          : action === "project.save"
+            ? { id, name: "Project" }
+            : action === "pipeline.proposals"
+              ? { pipeline: id }
+              : action === "inbox.list"
+                ? { project: id }
+                : good[action];
+    dispatched.clear();
+    for (const lesser of [key("read"), key("read", true), key("read_and_run"), key("read_and_run", true)]) {
+      expect(await door.handle(lesser, action, input, newRequest()), action).toMatchObject({ ok: false, problems: [{ code: "not_allowed", text: expect.stringContaining("Use everything") }] });
+    }
+    expect([...dispatched], action).toEqual([]);
+    const full = key("use_everything", false, "all", confirmations[action]);
+    const answer = await door.handle(full, action, input, newRequest());
+    if (item.owner) {
+      expect(answer, action).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+      expect([...dispatched], action).toEqual([]);
+    } else {
+      expect(answer, action).toEqual(refuse("unavailable", action));
+      expect([...dispatched], action).toEqual([action]);
+      dispatched.clear();
+      const selected = key("use_everything", false, [id], confirmations[action]);
+      const selectedAnswer = await door.handle(selected, action, input, newRequest());
+      if (scoped.has(action)) {
+        expect(selectedAnswer, action).toEqual(refuse("unavailable", action));
+        expect([...dispatched], action).toEqual([action]);
+      } else {
+        expect(selectedAnswer, action).toMatchObject({ ok: false, problems: [{ code: "not_found" }] });
+        expect([...dispatched], action).toEqual([]);
+      }
+    }
+  }
+});
+
+test("repeating a confirmed deletion still returns its first answer after the row is gone", async () => {
+  const { door, owner, visitor, store, audit } = await start();
+  const app = visitor(owner);
+  const key: Visitor = {
+    ...app,
+    session: undefined,
+    caller: { actor: { user: owner }, entry: "cli", key: { id, name: "Cleanup", may: "use_everything", projects: "all" } },
+    operation: { confirm: "review" },
+  };
+  store.change((tx) => tx.table("skills").add({ id, name: "review", description: "Review changes", revision: id, on: true }));
+  const first = await door.handle(key, "skill.delete", { id }, request(1));
+  expect(first).toEqual(ok(null));
+  expect(store.read((tx) => tx.table("skills").get(id))).toBeUndefined();
+  expect(await door.handle(key, "skill.delete", { id }, request(1))).toEqual(first);
+  expect(audit().filter(({ action, allowed }) => action === "skill.delete" && allowed)).toHaveLength(1);
 });

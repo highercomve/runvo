@@ -29,6 +29,7 @@ import {
   sameSuggestion,
 } from "@runvo/core";
 import type { Backend, Clock, ReadTx, Row, ShimEvent, Tx } from "@runvo/ports";
+import { knownSecretIn } from "../connections";
 import type { Handles, Make } from "../interfaces";
 import { projectOf } from "../projects";
 import { makeKnowledgeExport } from "./export";
@@ -48,7 +49,7 @@ export const versionOf = (tx: ReadTx, id: string, version: number) => {
 };
 export const textOf = ({ title, applies_when, body }: Version): MemoryText => ({ title, appliesWhen: applies_when, body });
 export const audit = (tx: Tx, clock: Clock, who: Caller, action: Action | "knowledge.suggest", item: Item) => {
-  tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, action, about: item.id, allowed: true });
+  tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about: item.id, allowed: true });
   tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "knowledge" } });
 };
 
@@ -275,7 +276,12 @@ function inboxPage<T extends Item>(rows: T[], after?: string) {
   return { items };
 }
 
-export const allowed = (tx: ReadTx, who: Caller, action: Action) => !who.key && accessRules.can(who, action, { owner: tx.table("users").find()[0]?.id }) === "yes";
+export const allowed = (tx: ReadTx, who: Caller, action: Action) => {
+  const owner = tx.table("users").find()[0]?.id;
+  // The Door resolves resource scopes. The module checks the action again before using knowledge.
+  if (who.key?.may === "use_everything") return accessRules.can({ ...who, key: { ...who.key, projects: "all" } }, action, { owner }) === "yes";
+  return !who.key && accessRules.can(who, action, { owner }) === "yes";
+};
 export const denied = () => refuse("not_allowed", "Sign in as the owner to manage knowledge.");
 
 export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
@@ -296,29 +302,38 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
         const rows: (Item & { last_used?: number | null })[] =
           state !== "suggested" && tx.searchKnowledge
             ? tx.searchKnowledge({ words: words ?? "", kind, topic, owner: { project: project_id, state, next, unusedBefore }, limit })
-            : words
-              ? []
-              : table
-                  .find({ project_id, kind, state })
-                  .filter(
-                    (item) =>
-                      (state === "suggested" || !next || item.id < next) &&
-                      (topic === undefined || item.topic?.toLowerCase() === topic.toLowerCase()) &&
-                      (state === "suggested" ? item.project_id === null || projectOf(tx, item.project_id) : item.state !== "suggested" && !proposals.get(item.id)),
-                  )
-                  .flatMap((item) => {
-                    if (unusedBefore === undefined) return [item];
-                    const last_used = tx
-                      .table("knowledge_uses")
-                      .find({ item_id: item.id })
-                      .reduce<number | null>((last, { at }) => Math.max(last ?? at, at), null);
-                    const approval = tx
-                      .table("knowledge_decisions")
-                      .find({ item_id: item.id, decision: "approve" })
-                      .reduce<number | undefined>((latest, { at }) => Math.max(latest ?? at, at), undefined);
-                    const since = approval ?? item.confirmed_at ?? item.created_at;
-                    return Math.max(last_used ?? since, since) <= unusedBefore ? [{ ...item, last_used }] : [];
-                  });
+            : table
+                .find({ project_id, kind, state })
+                .filter(
+                  (item) =>
+                    (state === "suggested" || !next || item.id < next) &&
+                    (topic === undefined || item.topic?.toLowerCase() === topic.toLowerCase()) &&
+                    (state === "suggested" ? item.project_id === null || projectOf(tx, item.project_id) : item.state !== "suggested" && !proposals.get(item.id)),
+                )
+                .flatMap((item) => {
+                  if (words) {
+                    const { title, body, applies_when } = versionOf(tx, item.id, item.version);
+                    const text = `${title} ${body} ${applies_when}`.toLocaleLowerCase();
+                    if (
+                      !words
+                        .toLocaleLowerCase()
+                        .split(/\s+/)
+                        .every((word) => text.includes(word))
+                    )
+                      return [];
+                  }
+                  if (unusedBefore === undefined) return [item];
+                  const last_used = tx
+                    .table("knowledge_uses")
+                    .find({ item_id: item.id })
+                    .reduce<number | null>((last, { at }) => Math.max(last ?? at, at), null);
+                  const approval = tx
+                    .table("knowledge_decisions")
+                    .find({ item_id: item.id, decision: "approve" })
+                    .reduce<number | undefined>((latest, { at }) => Math.max(latest ?? at, at), undefined);
+                  const since = approval ?? item.confirmed_at ?? item.created_at;
+                  return Math.max(last_used ?? since, since) <= unusedBefore ? [{ ...item, last_used }] : [];
+                });
         const counts = new Map<string, number>();
         const grouped = state === "suggested" ? [] : tx.knowledgeTopics?.(project_id);
         if (!grouped) {
@@ -357,7 +372,9 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
           links: [...links.find({ from_id: id }), ...links.find({ to_id: id })].flatMap(({ from_id, to_id, relation }) => {
             const incoming = to_id === id;
             const related = items.get(incoming ? from_id : to_id);
-            return related ? [{ id: related.id, title: versionOf(tx, related.id, related.version).title, relation, incoming }] : [];
+            return related && (!who.key || who.key.projects === "all" || related.project_id === item.project_id)
+              ? [{ id: related.id, title: versionOf(tx, related.id, related.version).title, relation, incoming }]
+              : [];
           }),
           uses: tx
             .table("knowledge_uses")
@@ -393,6 +410,22 @@ export const makeKnowledge: Make<Handles<"knowledge">> = (ports, all) => {
         const table = tx.table("knowledge_items");
         const before = itemId ? table.get(itemId) : undefined;
         if (itemId && !before) return missing();
+        if (who.key) {
+          if (restore || (before && (before.state !== "suggested" || before.project_id !== project)))
+            return refuse("not_allowed", "Edit a pending suggestion or ask the owner to change approved knowledge.");
+          if (before && before.version !== basedOn) return refuse("changed_meanwhile", `This suggestion is now version ${before.version}. Read it again.`);
+          if (containsMemorySecret(entry, knownSecretIn(tx, ports.vault))) return refuse("invalid", "The suggestion may contain a secret.");
+          if (!before && table.find({ project_id: project, state: "suggested" }).length >= 20) return refuse("invalid", "This scope already has 20 open suggestions.");
+          const after: Item = before
+            ? { ...before, version: before.version + 1, kind: kind ?? before.kind, topic: topic ?? before.topic }
+            : { id: id<"knowledge">().parse(clock.newId()), kind: kind ?? "lesson", topic, project_id: project, state: "suggested", version: 1, created_at: clock.now() };
+          if (before) table.replace(before, after);
+          else table.add(after);
+          addVersion(tx, clock, after, entry, who.actor);
+          if (before) copySources(tx, clock, before, after);
+          audit(tx, clock, who, "knowledge.save", after);
+          return ok(memoryView(tx, after));
+        }
         const move = restore ? "restore" : before && project !== before.project_id ? "move" : "edit";
         if (before && (before.version !== basedOn || !memoryMove(before.state, move))) return changed();
         if (before && !mayMoveMemory(before.project_id, project)) return refuse("invalid", "A project entry can stay in its project or be made global.");

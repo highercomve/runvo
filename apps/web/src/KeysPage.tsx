@@ -1,4 +1,4 @@
-import type { KeyView, PipelineView } from "@runvo/api";
+import type { KeyView, Operations, PipelineView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
@@ -11,21 +11,22 @@ function formatLastUsed(time?: c.Time): string {
   return `Last used ${new Date(time).toLocaleString()}`;
 }
 
-export function KeysPage({ client, onHome }: { client: Client; onHome: () => void }) {
+export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; onHome: () => void; prepare?: Partial<Operations["person.make_key"]["in"]>; revoke?: string }) {
   const [keys, setKeys] = useState<{ is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: KeyView[] }>({ is: "loading" });
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
-  const [name, setName] = useState("");
-  const [may, setMay] = useState<"read" | "read_and_run">("read");
-  const [propose, setPropose] = useState(false);
-  const [limitPipelines, setLimitPipelines] = useState(false);
+  const [name, setName] = useState(prepare?.name ?? "");
+  const [may, setMay] = useState<c.KeyScope["may"]>(prepare?.may ?? "read");
+  const [propose, setPropose] = useState(prepare?.propose ?? false);
+  const [limitPipelines, setLimitPipelines] = useState(!!prepare?.pipelines?.length && prepare.may !== "use_everything");
   const [pipelines, setPipelines] = useState<PipelineView[]>([]);
-  const [pipelineIds, setPipelineIds] = useState<c.PipelineId[]>([]);
-  const [scope, setScope] = useState<"all" | "chosen">("all");
-  const [chosen, setChosen] = useState<c.ProjectId[]>([]);
+  const [pipelineIds, setPipelineIds] = useState<c.PipelineId[]>(prepare?.pipelines ?? []);
+  const [scope, setScope] = useState<"all" | "chosen">(Array.isArray(prepare?.projects) ? "chosen" : "all");
+  const [chosen, setChosen] = useState<c.ProjectId[]>(Array.isArray(prepare?.projects) ? prepare.projects : []);
   const [creating, setCreating] = useState(false);
   const [createdKey, setCreatedKey] = useState<{ key: string; name: string } | undefined>(undefined);
   const [copied, setCopied] = useState(false);
-  const [revoking, setRevoking] = useState<KeyView | undefined>(undefined);
+  const [revokingId, setRevokingId] = useState(revoke);
+  const revoking = keys.is === "ready" ? keys.value.find(({ id }) => id === revokingId) : undefined;
   const [busyRevoke, setBusyRevoke] = useState(false);
   const [problems, setProblems] = useState<c.Problem[]>([]);
 
@@ -103,6 +104,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
       if (result.ok) {
         setCreatedKey({ key: result.value.key, name: result.value.view.name });
         setName("");
+        setMay("read");
         setPropose(false);
         setLimitPipelines(false);
         setPipelineIds([]);
@@ -133,7 +135,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
     try {
       const result = await client.call("person.revoke_key", { id: revoking.id });
       if (result.ok) {
-        setRevoking(undefined);
+        setRevokingId(undefined);
         await loadKeys();
       } else setProblems(result.problems);
     } finally {
@@ -162,7 +164,8 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Keys</h1>
           <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-            Create limited keys for the command line and agents. A key can never approve, permit, answer, change settings, or read a secret.
+            Use everything lets an agent save changes, start or stop work, and answer ordinary questions in the projects you choose. With all projects it can also change shared settings. You still
+            decide approvals, permissions and work limits, manage credentials and keys, approve checked tool images, finish sign-ins and go live.
           </p>
         </div>
 
@@ -195,7 +198,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
               <button type="button" className="btn btn-danger min-h-[44px]" onClick={() => void confirmRevoke()} disabled={busyRevoke}>
                 {busyRevoke ? "Revoking..." : "Yes, revoke key"}
               </button>
-              <button type="button" className="btn min-h-[44px]" onClick={() => setRevoking(undefined)} disabled={busyRevoke}>
+              <button type="button" className="btn min-h-[44px]" onClick={() => setRevokingId(undefined)} disabled={busyRevoke}>
                 Cancel
               </button>
             </div>
@@ -215,9 +218,20 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
               <label htmlFor="key-may" className="text-sm font-medium">
                 May
               </label>
-              <select id="key-may" className="input w-full min-h-[44px]" value={may} onChange={(e) => setMay(e.target.value === "read_and_run" ? "read_and_run" : "read")} disabled={creating}>
+              <select
+                id="key-may"
+                className="input w-full min-h-[44px]"
+                value={may}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setMay(value === "use_everything" || value === "read_and_run" ? value : "read");
+                  if (value === "use_everything") setLimitPipelines(false);
+                }}
+                disabled={creating}
+              >
                 <option value="read">Read only</option>
                 <option value="read_and_run">Read and run</option>
+                <option value="use_everything">Use everything</option>
               </select>
             </div>
           </div>
@@ -255,7 +269,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
           <fieldset className="space-y-2 border-0 p-0">
             <legend className="text-sm font-medium">Pipelines</legend>
             <label className="flex items-center gap-2 text-sm min-h-[44px]">
-              <input type="checkbox" checked={limitPipelines} onChange={(event) => setLimitPipelines(event.target.checked)} disabled={creating} />
+              <input type="checkbox" checked={limitPipelines} onChange={(event) => setLimitPipelines(event.target.checked)} disabled={creating || may === "use_everything"} />
               Limit to chosen pipelines
             </label>
             {limitPipelines ? (
@@ -308,7 +322,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
                   <div className="min-w-0 space-y-1">
                     <div className="font-semibold text-base break-words">{showHiddenChars(key.name)}</div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
-                      <span>{key.may === "read_and_run" ? "Read and run" : "Read only"}</span>
+                      <span>{key.may === "use_everything" ? "Use everything" : key.may === "read_and_run" ? "Read and run" : "Read only"}</span>
                       <span>{key.projects === "all" ? "All projects" : key.projects.map(projectName).join(", ")}</span>
                       {key.pipelines ? (
                         <span>
@@ -319,7 +333,7 @@ export function KeysPage({ client, onHome }: { client: Client; onHome: () => voi
                       <span>{formatLastUsed(key.lastUsed)}</span>
                     </div>
                   </div>
-                  <button type="button" className="btn btn-danger min-h-[44px] shrink-0" aria-label={`Revoke ${showHiddenChars(key.name)}`} onClick={() => setRevoking(key)}>
+                  <button type="button" className="btn btn-danger min-h-[44px] shrink-0" aria-label={`Revoke ${showHiddenChars(key.name)}`} onClick={() => setRevokingId(key.id)}>
                     Revoke
                   </button>
                 </li>
