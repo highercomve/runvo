@@ -15,6 +15,13 @@ export const CONFLICT = "Another program is polling Telegram with this token.";
 
 export const wake = (tx: Tx, at: number) => tx.events.add({ at, about: {}, is: "changed", data: { what: "system" } });
 
+/** On, but with nobody to write to: after a restore the account must be linked again. */
+export const nobodyLinked = (tx: ReadTx, telegram: Ports["telegram"]) => {
+  const row = botOf(tx);
+  return !!row?.on && !!row.sealed && !row.account && !!telegram && !telegram.development && !standby(tx);
+};
+export const NOBODY_LINKED = "Telegram is on, but your account isn't linked, so nothing is sent. Get a pairing code on the Notifications page.";
+
 export function telegramProblem(result: Exclude<TelegramResult<unknown>, { ok: true }>) {
   if (result.status === 409) return CONFLICT;
   if (result.status === 401 || result.status === 404) return "Telegram rejected the bot token. Check it with BotFather.";
@@ -144,12 +151,13 @@ export function telegramSettings(ports: Ports): TelegramSettingsActions {
       const test = await bot.channel.getMe();
       if (store.read(botOf)?.sealed !== row.sealed) return refuse("changed_meanwhile", "The bot token changed. Test it again.");
       if (!test.ok) return refuse("unavailable", telegramProblem(test));
-      return ok({
-        name: test.value
-          .replaceAll(bot.token, "***")
-          .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "�")
-          .slice(0, 100),
-      });
+      const name = test.value
+        .replaceAll(bot.token, "***")
+        .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "�")
+        .slice(0, 100);
+      if (!row.account) return ok({ name, sent: false });
+      const sent = await bot.channel.send(row.account.id, "Runvo: a test. Messages arrive here.", [], row.protect !== false);
+      return sent.ok ? ok({ name, sent: true }) : refuse("unavailable", telegramProblem(sent));
     },
   };
 }

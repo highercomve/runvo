@@ -147,7 +147,7 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                     onClick={() =>
                       void act(
                         () => client.call("notification.telegram_test", {}),
-                        ({ name }) => setNote(`Connected to ${showHiddenChars(name)}.`),
+                        ({ name, sent }) => setNote(sent ? "Sent a test message to your Telegram." : `${showHiddenChars(name)} works, but no account is linked yet, so nothing is sent.`),
                       )
                     }
                   >
@@ -205,6 +205,7 @@ export function NotificationsPage({ client, device, onHome }: { client: Client; 
                 </div>
               ) : status.on && !status.standby && !status.development ? (
                 <div className="space-y-2">
+                  <p role="alert">Your Telegram account isn't linked, so nothing is sent.</p>
                   <button
                     type="button"
                     className="btn min-h-11"
