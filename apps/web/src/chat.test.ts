@@ -1109,6 +1109,9 @@ test.each([
   [461, false],
   [480, false],
   [500, false],
+  [511, false],
+  [520, false],
+  [525, false],
   [530, false],
   [561, false],
   [600, false],
@@ -1119,6 +1122,9 @@ test.each([
   [380, true],
   [461, true],
   [500, true],
+  [511, true],
+  [520, true],
+  [525, true],
   [530, true],
   [561, true],
   [701, true],
@@ -1195,50 +1201,54 @@ test.each([
   ),
 );
 
-test.each([320, 420, 500, 560, 600, 640, 700, 740])("the message being read stays in place on a phone with %i px left when the last run ends", (height) =>
-  withChat(
-    390,
-    async (page, world) => {
-      world.state.messages = Array.from({ length: 18 }, (_, i) => ({
-        id: `message-${i}`,
-        at: at + i * 1000,
-        from: "person",
-        via: "app",
-        state: "answered",
-        parts: [{ is: "text", markdown: `Message ${i}` }],
-        reply: [{ is: "text", markdown: "The guide is ready to review." }],
-      }));
-      const run = (state: "running" | "succeeded") => ({
-        runs: [{ id: id<"run">().parse("01900000-0000-7000-8000-000000000021"), name: "Guide", message: "message-1", state, steps: [{ name: "print", state }] }],
-      });
-      world.state.extras = run("running");
-      await page.reload();
-      await page.setViewportSize({ width: 390, height });
-      const log = page.getByRole("region", { name: "Messages" });
-      const bar = page.getByRole("region", { name: "Active runs" });
-      await browser(bar).toBeVisible();
-      await page.getByRole("textbox", { name: "Message the main agent" }).fill("First line\nSecond line\nThird line\nFourth line");
-      // The page follows the newest message until the layout with the keyboard has settled.
-      const settled = () => page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 100)));
-      await settled();
-      await log.evaluate((node) => {
-        node.scrollTop = node.scrollHeight / 2;
-      });
-      await settled();
-      await browser(page.getByRole("button", { name: /Jump to the newest/ })).toBeVisible();
-      const seen = await log.evaluate((node) => {
-        const top = node.getBoundingClientRect().top;
-        const texts = [...node.querySelectorAll("*")].filter((part) => /^Message \d+$/.test(part.textContent ?? "") && !part.children.length);
-        const first = texts.find((part) => part.getBoundingClientRect().top >= top);
-        return { text: first?.textContent ?? "", y: first?.getBoundingClientRect().top ?? 0 };
-      });
-      expect(seen.text).not.toBe("");
-      world.state.extras = run("succeeded");
-      world.changed();
-      await browser(bar).toHaveCount(0);
-      const y = await page.getByText(seen.text, { exact: true }).evaluate((part) => part.getBoundingClientRect().top);
-      expect(Math.abs(y - seen.y)).toBeLessThanOrEqual(2);
-    },
-    { hasTouch: true, isMobile: true },
-  ),
+const heights = [320, 380, 420, 461, 500, 511, 520, 530, 560, 600, 640, 700, 740];
+test.each([...heights.map((height) => [height, "middle"] as const), ...heights.map((height) => [height, "beginning"] as const)])(
+  "the message being read stays in place on a phone with %i px left at the %s when the last run ends",
+  (height, place) =>
+    withChat(
+      390,
+      async (page, world) => {
+        world.state.messages = Array.from({ length: 18 }, (_, i) => ({
+          id: `message-${i}`,
+          at: at + i * 1000,
+          from: "person",
+          via: "app",
+          state: "answered",
+          parts: [{ is: "text", markdown: `Message ${i}` }],
+          reply: [{ is: "text", markdown: "The guide is ready to review." }],
+        }));
+        const run = (state: "running" | "succeeded") => ({
+          runs: [{ id: id<"run">().parse("01900000-0000-7000-8000-000000000021"), name: "Guide", message: "message-1", state, steps: [{ name: "print", state }] }],
+        });
+        world.state.extras = run("running");
+        await page.reload();
+        await page.setViewportSize({ width: 390, height });
+        const log = page.getByRole("region", { name: "Messages" });
+        const bar = page.getByRole("region", { name: "Active runs" });
+        await browser(bar).toBeVisible();
+        await page.getByRole("textbox", { name: "Message the main agent" }).fill("First line\nSecond line\nThird line\nFourth line");
+        // The page follows the newest message until the layout with the keyboard has settled.
+        const settled = () => page.evaluate(() => new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 100)));
+        await settled();
+        await log.evaluate((node, at) => {
+          node.scrollTop = at === "middle" ? node.scrollHeight / 2 : 0;
+        }, place);
+        await settled();
+        await browser(page.getByRole("button", { name: /Jump to the newest/ })).toBeVisible();
+        const seen = await log.evaluate((node) => {
+          const top = node.getBoundingClientRect().top;
+          const texts = [...node.querySelectorAll("*")].filter((part) => /^Message \d+$/.test(part.textContent ?? "") && !part.children.length);
+          const first = texts.find((part) => part.getBoundingClientRect().top >= top);
+          return { text: first?.textContent ?? "", y: first?.getBoundingClientRect().top ?? 0 };
+        });
+        expect(seen.text).not.toBe("");
+        world.state.extras = run("succeeded");
+        world.changed();
+        await browser(bar).toHaveCount(0);
+        const y = await page.getByText(seen.text, { exact: true }).evaluate((part) => part.getBoundingClientRect().top);
+        expect(Math.abs(y - seen.y)).toBeLessThanOrEqual(2);
+        expect(y).toBeGreaterThanOrEqual((await log.boundingBox())?.y ?? Number.POSITIVE_INFINITY);
+      },
+      { hasTouch: true, isMobile: true },
+    ),
 );
