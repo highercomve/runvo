@@ -134,7 +134,7 @@ export async function world(pages: string) {
       const failed = addRun("failed", 350_000, "failed", "pending", "Winter guide proofs with the enlarged elevation key");
       const waiting = addRun("waiting", 100_000, "succeeded", "waiting_input", "Winter field guide");
       const running = addRun("running", 44_000, "running", "pending", "Large print edition");
-      const pocket = addRun("running", 24_000, "running", "pending", "Pocket edition without the route photographs");
+      addRun("running", 24_000, "running", "pending", "Pocket edition without the route photographs");
       tx.table("activities").add({
         id: activityId(running.attempt, 0),
         key: "route-labels",
@@ -275,6 +275,10 @@ export async function world(pages: string) {
       tx.table("chat_cards").add({ ...card, id: next<"proposal">(), delivery: "watch", state: "done", operation: "run.inspect", run: waiting.run });
       const runsChat = next<"conversation">();
       tx.table("conversations").add({ id: runsChat, request: "run-pictures", title: "Preparing the winter guide", at: now });
+      const pocket = tx
+        .table("runs")
+        .find({ state: "running" })
+        .find(({ facts }) => facts.inputs.edition === "Pocket edition without the route photographs")?.id;
       const updates = [
         ["Start preparing the pocket edition.", "I started the guide. It is checking the updated route and captions."],
         ["Start the field guide as well.", "The field guide needs approval before publishing."],
@@ -288,7 +292,7 @@ export async function world(pages: string) {
         const message = clock.newId();
         const at = now - (updates.length - index) * 1000;
         tx.table("chat_messages").add({ id: message, request: message, order: message, conversation: runsChat, text, answer, via: "app", at, state: "answered" });
-        const run = index === 0 ? pocket.run : index === 1 ? waiting.run : undefined;
+        const run = index === 0 ? pocket : index === 1 ? waiting.run : undefined;
         if (run) tx.table("chat_cards").add({ id: next<"proposal">(), conversation: runsChat, message, at, delivery: message, state: "done", operation: "start.now", run });
       }
       const secretsChat = next<"conversation">();
