@@ -1058,6 +1058,7 @@ function observe(
     if (event.powerCut || event.filesUnsafe || (!ending.known && !stopping)) finish(facts, attempt, "lost", "The step's result is unclear.", given, jobs, event.filesUnsafe);
     else if (!ending.known || (stopping && !ending.endedBeforeSignal)) finish(facts, attempt, "stopped", "Stopped.", given, jobs, event.filesUnsafe);
     else if (!ending.success) {
+      if (event.words) attempt.words = event.words;
       const entry = entryOf(facts, attempt.step);
       const step = entry?.step;
       const limit = tryLimit(step?.type === "script" ? step : undefined);

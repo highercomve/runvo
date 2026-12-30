@@ -93,6 +93,7 @@ function serve() {
             paused: false,
             restored: false,
             crowded: false,
+            unsent: [],
             working: world.messages.some(({ state }) => state === "running"),
             awake: world.awake,
             now: Date.now(),

@@ -4,11 +4,10 @@ import { join, resolve } from "node:path";
 import { runSetup } from "../../apps/setup/src";
 import { createStore } from "../../packages/db/src/store";
 import { createJournal } from "../../packages/runner/src";
-import { closeOpenLabs, docker, until, value } from "./lab";
+import { closeOpenLabs, docker, HELPER, until, value } from "./lab";
 import { WebLab } from "./web-lab";
 
 const repo = resolve(import.meta.dir, "../..");
-const image = "oven/bun:1.5.0-slim";
 
 afterAll(closeOpenLabs, 45_000);
 
@@ -49,7 +48,7 @@ class DiskLab extends WebLab {
       `type=volume,src=${this.installation},dst=/disk`,
       "--mount",
       `type=bind,src=${repo},dst=/app,readonly`,
-      image,
+      HELPER,
       "sleep",
       "infinity",
     );
@@ -60,7 +59,7 @@ class DiskLab extends WebLab {
     await docker("exec", this.holder, "chown", "-R", `${process.getuid?.()}:${process.getgid?.()}`, "/disk/app");
     await this.createProxy();
     await this.startRunner();
-    await this.ask("set_allowed_images", [await docker("image", "inspect", "-f", "{{index .RepoDigests 0}}", "debian:stable-slim")], 1);
+    await this.ask("set_allowed_images", [this.image], 1);
   }
 
   async startRunner() {
@@ -91,7 +90,7 @@ class DiskLab extends WebLab {
       "--mount",
       `type=volume,src=${this.installation},dst=/disk`,
       ...Object.entries(env).flatMap(([key, val]) => ["--env", `${key}=${val}`]),
-      image,
+      HELPER,
       "bun",
       "--preload",
       "/app/tests/crash/mutation.ts",
@@ -121,7 +120,7 @@ class DiskLab extends WebLab {
       () => false,
     );
     if (!fixed) {
-      await docker("run", "--rm", "--pull=never", "--network", "none", "--user", "0:0", ...this.labels, "--mount", `type=bind,src=${this.root},dst=/fix`, image, "chown", "-R", owner, "/fix");
+      await docker("run", "--rm", "--pull=never", "--network", "none", "--user", "0:0", ...this.labels, "--mount", `type=bind,src=${this.root},dst=/fix`, HELPER, "chown", "-R", owner, "/fix");
     }
     await docker("rm", "-f", this.runnerContainer).catch(() => {});
   }
@@ -181,7 +180,7 @@ class DiskLab extends WebLab {
       "RUNVO_PORT=8080",
       "--env",
       "RUNVO_ADDRESS=http://localhost",
-      image,
+      HELPER,
       "bun",
       "/app/tests/crash/server.ts",
     );
@@ -273,7 +272,7 @@ test(
     withDisk(async (lab) => {
       await lab.startServer();
       const script = "echo first; while :; do dd if=/dev/zero of=/tmp/fill bs=1M count=1 oflag=append conv=notrunc 2>/dev/null || :; echo tick; sleep 0.02; done";
-      const pipeline = await lab.pipeline(`  - id: fill\n    type: script\n    image: debian:stable-slim\n    network: []\n    resources: { memory: 512m }\n    run: ${JSON.stringify(script)}\n`);
+      const pipeline = await lab.pipeline(`  - id: fill\n    type: script\n    image: ${HELPER}\n    network: []\n    resources: { memory: 512m }\n    run: ${JSON.stringify(script)}\n`);
       value(await lab.client.call("start.now", { pipeline, inputs: {} }));
       const run = await until("disk run", async () => (await lab.call("run.list", { pipeline })).items[0]?.id);
       const done = await lab.step(run, "fill", "failed");

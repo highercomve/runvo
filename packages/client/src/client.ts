@@ -113,6 +113,23 @@ export const makeClient: MakeClient = (address, platform) => {
   };
 
   const transfers: Transfers = {
+    upload(file, bytes, sent) {
+      let stopped = false;
+      let stop = () => {};
+      const answer = calls.upload(file, async (path, headers) => {
+        if (stopped || !platform.upload) throw new Error("nothing is sent");
+        const going = platform.upload(path, bytes, headers, sent);
+        stop = going.stop;
+        return going.reply;
+      });
+      return {
+        answer,
+        stop() {
+          stopped = true;
+          stop();
+        },
+      };
+    },
     async download(file) {
       await ready;
       return platform.download(server + filePath(file), headersOf(proof));

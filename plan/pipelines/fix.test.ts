@@ -103,7 +103,7 @@ function fixture() {
   git(origin, "checkout", "main");
   git(root, "clone", origin, checkout);
   const state = {
-    pr: { state: "open", body: "Definition\n\n## Report\n\nBuilder report.", base: { sha: base, ref: "main" }, head: { sha: head, ref: "topic", repo: { full_name: "highercomve/runvo" } } },
+    pr: { state: "open", title: "Repair the bug", body: "Definition\n\n## Report\n\nBuilder report.", base: { sha: base, ref: "main" }, head: { sha: head, ref: "topic", repo: { full_name: "highercomve/runvo" } } },
     comments: [] as Comment[],
     merged: "",
   };
@@ -217,6 +217,17 @@ function fixture() {
   const checkedFile = () => readFileSync(join(checkout, "bug.txt"), "utf8");
   return { root, origin, checkout, base, head, beginValidation, finishValidation, git, gitCalls, checkedFile, state, save, read, fetchReport, fetched, patch, publishRepair, update };
 }
+
+test("a validation and a fix are called like their pull request", () => {
+  const f = fixture();
+  f.save();
+  const name = (title?: string) => pipelineText.fillKnown(title ?? "", { inputs: { pull_request: 42 }, steps: { fetch: { status: "succeeded", output: JSON.stringify(f.fetched()), tolerated: false } } });
+  expect(f.beginValidation(f.head)).toMatchObject({ code: 0 });
+  expect(name(validation.title)).toBe("#42 Repair the bug");
+  expect(f.finishValidation("not_met")).toMatchObject({ code: 1 });
+  expect(f.fetchReport()).toMatchObject({ code: 0 });
+  expect(name(parsed.value.title)).toBe("#42 Repair the bug");
+});
 
 test("a validation waits until GitHub shows the commit that started it", () => {
   const f = fixture();

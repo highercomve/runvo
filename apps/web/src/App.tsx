@@ -207,6 +207,7 @@ function buildRouter(client: Client, device: Device) {
           id={conversation}
           onHome={() => void navigate({ to: "/" })}
           onAgents={() => void navigate({ to: "/agents" })}
+          openTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
           onOpen={(next) => void navigate({ to: "/chat", search: { conversation: next } })}
         />
       );

@@ -24,6 +24,7 @@ import type {
   LoginId,
   MemorySnapshot,
   Origin,
+  PictureType,
   PipelineId,
   ProjectId,
   ProviderId,
@@ -52,19 +53,25 @@ import type {
 import type { ExecutionFacts } from "@runvo/protocol";
 import type { ModelChoice } from "./outside";
 
+type Choice = import("@runvo/core").ModelChoice;
+
 export type SkillSnapshot = { hash: string; entries: { name: string; revision: string }[] };
 
 export type SavedWebhook = WebhookView & { sealed: string; signing?: string; revision: number };
 
 export type TelegramAction =
   { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean } | { kind: "start"; pipeline: PipelineId; version: number } | { kind: "stop"; run: RunId; basis: string };
-export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; agent?: true };
+export type TelegramItem = { ask: AskId; basis: string } | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
 
 export interface Tables {
   conversations: {
     id: ConversationId;
     title: string;
+    /** The owner gave the title, so it stays. */
+    named?: true;
     titleMessage?: string;
+    /** Counts from the next message. */
+    choice?: Choice;
     updated?: string;
     request: string;
     at: Time;
@@ -102,6 +109,11 @@ export interface Tables {
     at: Time;
     text: string;
     via: import("@runvo/core").Entry;
+    /** What it was sent with, and what the CLI called that model. */
+    choice?: Choice & { name: string };
+    files?: FileId[];
+    /** The agent got the record of the conversation with it. */
+    fresh?: true;
     state: "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
     order: string;
     retried?: string[];
@@ -111,6 +123,23 @@ export interface Tables {
     problem?: string;
     began?: Time;
     ended?: Time;
+  };
+  chat_files: {
+    id: FileId;
+    conversation: ConversationId;
+    at: Time;
+    name: string;
+    size: number;
+    /** All of it is safely on disk. */
+    hash?: string;
+    picture?: PictureType;
+    message?: string;
+    /** Its name in the agent's folder. */
+    as?: string;
+    /** To be deleted, here and in the agent's folder. */
+    gone?: true;
+    /** The restored backup did not have it. */
+    missing?: true;
   };
 
   idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };

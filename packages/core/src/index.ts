@@ -2,6 +2,7 @@
 export * from "./access";
 export * from "./agents";
 export * from "./agents/pick";
+export * from "./chatFiles";
 export * from "./events";
 export * from "./knowledge";
 export * from "./notifications";
@@ -11,6 +12,7 @@ export * from "./pipeline/footer";
 export * from "./pipeline/tools";
 export * from "./queue";
 export * from "./runs";
+export { failureText } from "./runs/words";
 export { type RunTriggerEnding, readRunTrigger, runEndings, runInputRef } from "./runTriggers";
 export * from "./schedules";
 export * from "./skills";

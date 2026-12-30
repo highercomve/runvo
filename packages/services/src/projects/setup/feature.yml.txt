@@ -1,5 +1,6 @@
 version: 1
 name: Build a feature
+title: "${{ inputs.title }}"
 inputs:
   branch: { type: string, required: true }
   title: { type: string, required: true }
@@ -26,6 +27,7 @@ __INSTALL__
     type: agent
     pick_from: __MODELS__
     timeout: 3h
+    knowledge: suggest
     prompt: |
       Read the repository instructions. Implement this task with tests:
       ${{ inputs.task }}
@@ -35,6 +37,7 @@ __INSTALL__
 
       Keep these paths untouched: __PROTECTED_PROMPT__.
       Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
+      If you learned something that a later run would get wrong again and that can't be read from the repository, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
       Leave the changes uncommitted and report what you tested.
   # Without a change there is nothing to review, and "fix" would build it with nobody looking.
   - id: changed
@@ -84,10 +87,12 @@ __INSTALL__
     type: agent
     pick_from: __MODELS__
     timeout: 2h
+    knowledge: suggest
     prompt: |
       The uncommitted change in /workspace was reviewed. Read the repository instructions. Check each finding and fix those that are right.
       Keep these paths untouched: __PROTECTED_PROMPT__. Leave changes uncommitted.
       Run tests with TMPDIR=/dev/shm. Never write gigabytes to the disk.
+      If you learned something that a later run would get wrong again and that can't be read from the repository, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
       End with one line for each finding: fixed, or why not.
 
       The task was: ${{ inputs.task }}
@@ -149,7 +154,7 @@ __CHECKS__
       ref="refs/heads/__BRANCH_PREFIX__/$BRANCH"
       previous=$(git rev-parse --verify --quiet "refs/remotes/origin/__BRANCH_PREFIX__/$BRANCH" || :)
       # Update the branch and its record together, so a retry after a PR error can verify the push.
-      record="refs/tags/__BRANCH_PREFIX__-pushed/$BRANCH"
+      record="refs/runvo/__BRANCH_PREFIX__-pushed/$BRANCH"
       recorded=$(git -c http.followRedirects=false ls-remote --refs origin "$record")
       recorded=${recorded%%[[:space:]]*}
       if [ -n "$previous" ] && [ "$previous" != "$recorded" ]; then

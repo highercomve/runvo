@@ -2,6 +2,7 @@ import type { Message } from "@runvo/api";
 import type { Activity, Result } from "@runvo/core";
 import { chatStatus, foldRows, inBackground, parseSafeMarkdown, showHiddenChars, type TimelineRow, textOfBlock, timelineRows, turnLine } from "@runvo/screens";
 import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { MessageFiles } from "./ChatFiles";
 import { CopyButton } from "./CodeBlock";
 import { CallRow, Elapsed, TimelineRows, TurnProvider, useOpened } from "./Timeline";
 
@@ -42,6 +43,7 @@ export const ChatTurn = memo(function ChatTurn({ message, paused, crowded, ahead
             {showHiddenChars(text)}
           </p>
         ))}
+        <MessageFiles files={message.files} />
         {status ? <span className="text-xs text-[var(--muted)]">{status}</span> : null}
         {message.problem ? <p className="text-xs">{showHiddenChars(message.problem)}</p> : null}
         {message.state === "not_sent" ? (

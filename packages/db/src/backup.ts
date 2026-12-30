@@ -422,6 +422,7 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     let artifacts: { id: string; removedAt?: number; deleted?: true }[] = [];
     let generations: { id: string; state: string }[] = [];
     let executions: { id: string; position: number; logDeleted?: true }[] = [];
+    let attachments: { id: string; hash?: string; gone?: true; missing?: true }[] = [];
     let dbFingerprint: string;
     try {
       const savedOriginals = readJsonRow<{ value?: unknown }>(snap, "settings", "originals")?.value;
@@ -437,6 +438,7 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       artifacts = readAllJsonRows(snap, "artifacts");
       generations = readAllJsonRows(snap, "generations");
       executions = readAllJsonRows(snap, "executions");
+      if (tableExists(snap, "chat_files")) attachments = readAllJsonRows(snap, "chat_files");
     } finally {
       snap.close(true);
     }
@@ -468,6 +470,18 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       if (!stat.isFile()) continue;
       seenFiles.add(gen.id);
       parts.push({ kind: "file", name: gen.id, path: p, size: stat.size });
+    }
+
+    for (const { id, hash, gone, missing: lost } of attachments) {
+      if (!hash || gone || lost || !safeName(id) || seenFiles.has(id)) continue;
+      const path = join(options.filesDir, id);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat?.isFile()) {
+        missing.push(id);
+        continue;
+      }
+      seenFiles.add(id);
+      parts.push({ kind: "file", name: id, path, size: stat.size });
     }
 
     // 3. Execution logs, exactly up to `execution.position` from the snapshot
@@ -1099,6 +1113,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       for (const id of missing) {
         if (savedFiles.has(id)) continue;
         runSql("UPDATE artifacts SET body = json_set(body, '$.removedAt', ?, '$.deleted', json('true')) WHERE id = ?", now, id);
+        if (tableExists(db, "chat_files")) runSql("UPDATE chat_files SET body = json_set(body, '$.missing', json('true')) WHERE id = ?", id);
       }
 
       // The restored server has no live helper or login to rejoin.

@@ -6,6 +6,8 @@ type Description = { name: string; label: string; help: string; kind: Field["kin
 const describe = (name: string, label: string, kind: Field["kind"], inGroup: string, help = ""): Description => ({ name, label, kind, inGroup, help });
 export const pipelineFields = [
   describe("name", "Name", "text", "Pipeline"),
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: refers to pipeline YAML syntax
+  describe("title", "Runs are called", "text", "Pipeline", "For example, #${{ inputs.number }} ${{ steps.fetch.output.title }}."),
   describe("inputs", "Inputs", "inputs", "Pipeline", "For example, a required branch name."),
   describe("workspace.connection", "Connection", "text", "Workspace"),
   describe("workspace.repo", "Repository", "text", "Workspace"),

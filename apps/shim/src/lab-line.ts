@@ -127,4 +127,4 @@ export async function line(folder: string, after = 0, hello: object = { token, a
   };
 }
 export const done = { done: true } as const;
-export const no = (why: "too_late" | "turn_active" | "newer_turn") => ({ done: false, why }) as const;
+export const no = (why: "too_late" | "turn_active" | "newer_turn" | "no_picture") => ({ done: false, why }) as const;

@@ -1,5 +1,6 @@
 version: 1
 name: Validate a pull request
+title: "#${{ inputs.pull_request }} ${{ steps.fetch.output.title }}"
 inputs:
   pull_request: { type: number, required: true }
   # Only if the text of the pull request isn't the definition.
@@ -44,7 +45,7 @@ steps:
         if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
         const answer = await fetch(`__API__/pulls/${PR}`, { redirect: "error", headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
         if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
-        const { body, base, head, state } = await answer.json();
+        const { title, body, base, head, state } = await answer.json();
         if (head.repo?.full_name?.toLowerCase() !== "__REPOSITORY__" || base.ref !== process.env.BASE_BRANCH) throw Error("Only pull requests from a branch of this repository into the chosen target branch are checked.");
         if (COMMIT && state !== "open") throw Error("The pull request is closed already. There is nothing to check.");
         fs.writeFileSync("/tmp/pr-state", state);
@@ -65,7 +66,7 @@ steps:
         const listed = [...(said.at(-1) ?? "").matchAll(/^\*\*(R[1-9]\d*)\*\* (.*)$/gm)].sort(([, a], [, b]) => number(a) - number(b));
         const earlier = listed.map(([, id, text]) => `${id}: ${text}`).join("\n") || "None. This is the first check.";
         const found = said.slice(-3).flatMap((text) => text.split("### Not met\n")[1]?.split(/\n\n(?:### Unclear|### For later|<details>)/)[0].slice(0, 8000) ?? []).join("\n\n---\n\n") || "Nothing.";
-        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ definition, earlier, found, body: body ?? "", head: head.sha, main: process.argv[2], state }));
+        fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({ title, definition, earlier, found, body: body ?? "", head: head.sha, main: process.argv[2], state }));
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
       url=__REPO_URL__

@@ -1,9 +1,14 @@
 import type { Client } from "@runvo/client";
 import type { ConversationId } from "@runvo/core";
-import { chatTitle, openChat } from "@runvo/screens";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { chatDraftName, chatTitle, openChat } from "@runvo/screens";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChatBox } from "./ChatBox";
+import { Icon } from "./ChatFiles";
+import { ChatNotes } from "./ChatModelMenu";
+import { ChatTitle } from "./ChatTitle";
 import { Announcer, Background, ChatTurn, type TurnActions } from "./ChatTurn";
 import { PageShell, ProblemsList } from "./components";
+import { browserDevice } from "./device";
 import { useScreen } from "./useScreen";
 
 /** What stands at the upper edge of the messages, so that it can stay there. */
@@ -15,14 +20,14 @@ function anchorOf(log: HTMLElement): { element: Element; top: number } | undefin
   }
 }
 
-export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onAgents(): void }) {
+type Props = { client: Client; id?: ConversationId; onHome(): void; onOpen(id?: ConversationId): void; onAgents(): void; openTerminal(id: string): void };
+export function ChatPage({ client, id, onHome, onOpen, onAgents, openTerminal }: Props) {
   const { screen, state } = useScreen(() => openChat(client, id), [client, id]);
   const [threads, setThreads] = useState(false);
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
   const lastBottom = useRef<number | undefined>(undefined);
   const lastMessages = useRef<unknown>(undefined);
-  const field = useRef<HTMLTextAreaElement>(null);
   const page = useRef<HTMLDivElement>(null);
   const anchor = useRef<ReturnType<typeof anchorOf>>(undefined);
   /** Whether the person is further up, and whether something came since. */
@@ -37,6 +42,8 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
   );
   const selected = state?.conversation;
   const conversation = selected?.is === "ready" ? selected.value : undefined;
+  // What waits stands at the box.
+  const messages = conversation?.messages.filter(({ state }) => state !== "waiting") ?? [];
   const list = state?.conversations;
   const show = (next?: ConversationId) => {
     setThreads(false);
@@ -60,12 +67,25 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
     lastBottom.current = bottom;
     lastMessages.current = conversation.messages;
   }, [conversation]);
+  const shown = conversation !== undefined;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!shown || !el) return;
+    // The box below grows with its text, its files and the messages that wait.
+    const watch = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [shown]);
   useEffect(() => {
     const viewport = window.visualViewport;
     const element = page.current?.closest<HTMLElement>(".chat-shell");
     if (!viewport || !element) return;
     const resize = () => {
       element.style.setProperty("--chat-height", `${viewport.height}px`);
+      // A phone scrolls the page to the field when its keyboard opens; now everything fits above it.
+      window.scrollTo(0, 0);
       const el = scroller.current;
       if (el && follow.current) el.scrollTop = el.scrollHeight;
       // A larger window can show the end without any scrolling.
@@ -75,11 +95,10 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
     resize();
     return () => viewport.removeEventListener("resize", resize);
   }, []);
-  const send = () => {
+  const toEnd = () => {
     follow.current = true;
     lastBottom.current = undefined;
     setAway("no");
-    void screen?.send();
   };
   /** Where the person is now. */
   const look = () => {
@@ -100,9 +119,9 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
   return (
     <PageShell onHome={onHome} wide chat>
       <div className="chat-page" ref={page}>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="chat-heading flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-bold mr-auto">Chat</h1>
-          <button type="button" className="btn min-h-11 sm:hidden" aria-expanded={threads} aria-controls="chat-conversations" onClick={() => setThreads(!threads)}>
+          <button type="button" className="btn min-h-11 chat-show-list" aria-expanded={threads} aria-controls="chat-conversations" onClick={() => setThreads(!threads)}>
             Conversations
           </button>
           <button
@@ -118,7 +137,7 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
             New conversation
           </button>
         </div>
-        {state?.setup ? (
+        {state?.setup && !id ? (
           <p className="text-sm text-[var(--muted)]">
             {state.setup}{" "}
             <button type="button" className="underline min-h-11 cursor-pointer" onClick={onAgents}>
@@ -150,15 +169,10 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
             {selected?.is === "failed" ? <ProblemsList problems={selected.problems} /> : null}
             {conversation ? (
               <>
-                <header className="flex items-center flex-wrap gap-2 p-2 border-b border-[var(--line)]">
-                  <h2 className="font-semibold min-w-0 mr-auto wrap-anywhere">{chatTitle(conversation.title)}</h2>
-                  {conversation.working ? (
-                    <button type="button" className="btn btn-danger min-h-11" disabled={state?.stopping} onClick={() => void screen?.stop()}>
-                      Stop
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn min-h-11" onClick={() => screen?.askDelete(true)}>
-                    Delete
+                <header className="flex items-center gap-1 px-2 py-1 border-b border-[var(--line)]">
+                  <ChatTitle title={conversation.title} rename={async (title) => (await screen?.rename(title)) ?? false} />
+                  <button type="button" className="chat-round" aria-label="Delete" title="Delete" onClick={() => screen?.askDelete(true)}>
+                    <Icon name="delete" />
                   </button>
                 </header>
                 {state?.confirmDelete ? (
@@ -170,7 +184,9 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
                         className="btn btn-danger min-h-11"
                         onClick={() =>
                           void screen?.remove().then((deleted) => {
-                            if (deleted) show();
+                            if (!deleted) return;
+                            browserDevice.remember.set(chatDraftName(conversation.id), "");
+                            show();
                           })
                         }
                       >
@@ -196,11 +212,15 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
                   >
                     <div className="chat-transcript">
                       {conversation.restored ? <p className="text-sm text-[var(--muted)]">The saved agent session was unavailable. The agent uses the conversation record.</p> : null}
-                      {conversation.messages.map((message) => (
-                        <ChatTurn key={message.id} message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                      {messages.map((message, place) => (
+                        <Fragment key={message.id}>
+                          <ChatNotes before={messages[place - 1]?.model} message={message} />
+                          <ChatTurn message={message} paused={conversation.paused} crowded={conversation.crowded} ahead={state?.ahead ?? 0} actions={actions} />
+                        </Fragment>
                       ))}
+                      <ChatNotes before={messages.at(-1)?.model} message={{ model: conversation.model }} />
                       {conversation.awake ? (
-                        <Background messages={conversation.messages} ahead={state?.ahead ?? 0} stopping={state?.stopping ?? false} stop={() => void screen?.stop()} whole={actions.whole} />
+                        <Background messages={conversation.messages} ahead={state?.ahead ?? 0} stopping={state?.busy ?? false} stop={() => void screen?.stop()} whole={actions.whole} />
                       ) : null}
                     </div>
                   </section>
@@ -212,34 +232,7 @@ export function ChatPage({ client, id, onHome, onOpen, onAgents }: { client: Cli
                   )}
                 </div>
                 <Announcer key={conversation.id} messages={conversation.messages} />
-                <form
-                  className="chat-compose"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    send();
-                  }}
-                >
-                  <textarea
-                    ref={field}
-                    className="textarea chat-draft"
-                    rows={2}
-                    maxLength={64_000}
-                    value={state?.draft ?? ""}
-                    aria-label="Message the main agent"
-                    placeholder="Message the main agent"
-                    disabled={!state?.available}
-                    onChange={(event) => screen?.type(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !window.matchMedia("(pointer: coarse)").matches) {
-                        event.preventDefault();
-                        send();
-                      }
-                    }}
-                  />
-                  <button type="submit" className="btn btn-primary min-h-11" disabled={!state?.available || !state.draft.trim() || state.busy}>
-                    Send
-                  </button>
-                </form>
+                <ChatBox client={client} id={conversation.id} onSend={toEnd} openTerminal={openTerminal} />
               </>
             ) : !selected ? (
               <p className="p-4 text-sm text-[var(--muted)]">Open a conversation or start a new one.</p>

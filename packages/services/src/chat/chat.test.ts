@@ -39,6 +39,18 @@ export async function chatWorld(think: (heard: string[], step: string) => Turn =
   return { ...world, engine, program, login, create, send, states, boxes, read, status, chat, system };
 }
 
+type World = Awaited<ReturnType<typeof chatWorld>>;
+/** What the CLI offers from now on. */
+function offer(w: World, models: { id: string; name: string; efforts: string[] }[], agent = "claude") {
+  w.store.change((tx) => {
+    const row = tx.table("logins").find({ agent, main: true })[0];
+    if (row) tx.table("logins").replace(row, { ...row, models });
+  });
+}
+const choose = async (w: World, id: ConversationId, model: string, effort?: string, agent: "claude" | "codex" = "claude") =>
+  value(await w.chat["chat.choose"](who, { id, choice: { agent, model, effort } }, request(w.clock.newId())));
+const launches = (w: World) => w.boxes().map(({ spec }) => [spec.agent?.agent, spec.agent?.model, spec.agent?.effort, spec.agent?.session !== undefined]);
+
 test("main agent signs in separately and accepts only models and effort from that login", async () => {
   const w = await chatWorld();
   const { agents } = w.program.services;
@@ -99,6 +111,19 @@ test("saves instantly, deduplicates submissions, stops waiting messages and only
   expect(await w.pass(80, () => w.states(c)[1] === "answered")).toBe(true);
   expect(w.states(c)).toEqual(["stopped", "answered", "answered"]);
   expect([...w.cli.conversations.values()].flat().filter((text) => text.endsWith("send me later"))).toHaveLength(1);
+  await w.engine.stop();
+});
+
+test("Send now for a message whose model is gone is refused, and the running turn goes on", async () => {
+  const w = await chatWorld((heard) => (heard.at(-1)?.endsWith("hold") ? { holds: true } : {}));
+  await w.login();
+  const c = await w.create();
+  await w.send(c, "hold");
+  expect(await w.pass(80, () => [...w.cli.conversations.values()].flat().length === 1)).toBe(true);
+  const { id: message } = await w.send(c, "next");
+  offer(w, [{ id: "newer", name: "Newer", efforts: [] }]);
+  expect(await w.chat["chat.pending"](who, { id: c, message, action: "now" }, request("now"))).toMatchObject({ ok: false });
+  expect(w.states(c)).toEqual(["running", "waiting"]);
   await w.engine.stop();
 });
 
@@ -379,28 +404,33 @@ test("a rejected sign-in leads back to Agents and leaves the login of the steps 
   await w.pass(20, () => false);
   expect(w.states(c)).toEqual(["failed", "waiting"]);
   const settings = value(await w.chat["chat.settings"](who, {}, request("settings")));
+  expect(await w.status(c)).toMatchObject({ messages: [{}, { state: "waiting", problem: expect.stringContaining("sign in") }] });
   expect(settings.agents.find(({ agent }) => agent === "claude")).toMatchObject({ state: "signed_out", problem: expect.stringContaining("Sign in again") });
   expect(await w.chat["chat.send"](who, { to: c, text: "again" }, request("again"))).toMatchObject({ ok: false });
   expect(w.store.read((tx) => tx.table("logins").get(LOGIN))?.expired).toBeUndefined();
   await w.engine.stop();
 });
 
-test("a model that is no longer offered is named, refuses new messages, and waiting ones go on after another choice", async () => {
+test("a model that is no longer offered is named and never replaced: new messages are refused, a waiting one says why, and goes on with another choice", async () => {
   const w = await chatWorld((heard) => (heard.at(-1)?.endsWith("hold") ? { holds: true } : {}));
   await w.login();
   const { c, end } = await working(w, "hold");
-  await w.send(c, "next");
-  w.store.change((tx) => {
-    const row = tx.table("logins").find({ agent: "claude", main: true })[0];
-    if (row) tx.table("logins").replace(row, { ...row, models: [{ id: "newer", name: "Newer", efforts: [] }] });
-  });
+  const next = await w.send(c, "next");
+  offer(w, [{ id: "newer", name: "Newer", efforts: [] }]);
   end("Done");
   await w.pass(40, () => false);
-  expect(w.states(c)).toEqual(["answered", "waiting"]);
+  expect(w.states(c)).toEqual(["answered", "not_sent"]);
+  const gone = expect.stringContaining('doesn\'t offer the model "offered"');
+  expect(await w.status(c)).toMatchObject({ problem: gone, model: { model: "offered" }, messages: [{}, { problem: gone }] });
+  expect(await w.chat["chat.pending"](who, { id: c, message: next.id, action: "send" }, request("too early"))).toMatchObject({ ok: false });
   expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).problem).toContain('doesn\'t offer the model "offered"');
   expect(await w.chat["chat.send"](who, { to: c, text: "more" }, request("more"))).toMatchObject({ ok: false });
-  value(await w.chat["chat.configure"](who, { agent: "claude", model: "newer" }, request("newer")));
-  expect(value(await w.chat["chat.settings"](who, {}, request("settings"))).problem).toBeUndefined();
+  expect(await w.chat["chat.choose"](who, { id: c, choice: { agent: "claude", model: "offered" } }, request("old"))).toMatchObject({ ok: false });
+  await choose(w, c, "newer");
+  const chosen = await w.status(c);
+  expect(chosen).toMatchObject({ model: { model: "newer", name: "Newer" } });
+  expect(chosen.problem).toBeUndefined();
+  value(await w.chat["chat.pending"](who, { id: c, message: next.id, action: "send" }, request("again")));
   expect(await w.pass(120, () => w.states(c)[1] === "answered")).toBe(true);
   await w.engine.stop();
 });
@@ -633,5 +663,109 @@ test("what a turn leaves in the background ends in its place, by itself or with 
   expect(await w.pass(80, () => !w.store.read((tx) => tx.table("conversations").get(c))?.box)).toBe(true);
   expect(await calls()).toMatchObject([{ status: "done" }, { status: "failed", result: "It was still running when the agent ended." }]);
   expect(w.states(c)).toEqual(["answered"]);
+  await w.engine.stop();
+});
+
+test("the choice belongs to the conversation and counts from the next message; the same agent keeps its session", async () => {
+  const w = await chatWorld((heard) => (heard.at(-1)?.endsWith("hold") ? { holds: true } : {}));
+  await w.login();
+  offer(w, [
+    { id: "offered", name: "Offered by CLI", efforts: ["deep", "low"] },
+    { id: "other", name: "Other", efforts: ["low"] },
+  ]);
+  const { c, end } = await working(w, "hold");
+  await w.send(c, "sent before the change");
+  await choose(w, c, "other", "low");
+  await w.send(c, "sent after the change");
+  expect(launches(w)).toEqual([["claude", "offered", "deep", false]]);
+  end("Done");
+  expect(await w.pass(200, () => w.states(c)[2] === "answered")).toBe(true);
+  expect(launches(w)).toEqual([
+    ["claude", "offered", "deep", false],
+    ["claude", "other", "low", true],
+  ]);
+  const open = await w.status(c);
+  expect(open.restored).toBe(false);
+  expect(open.messages.map(({ model, fresh }) => [model?.name, model?.effort, fresh])).toEqual([
+    ["Offered by CLI", "deep", undefined],
+    ["Offered by CLI", "deep", undefined],
+    ["Other", "low", undefined],
+  ]);
+  expect(w.cli.conversations.size).toBe(1);
+  const messages = [...w.runner.shims.values()].map(({ commands }) => commands.flatMap((command) => (command.do === "message" ? [command.id] : [])));
+  expect(messages).toEqual([w.read(c).slice(0, 2), w.read(c).slice(2)].map((part) => part.map(({ id }) => id)));
+  const untouched = await w.create();
+  expect((await w.status(untouched)).model).toMatchObject({ model: "offered", effort: "deep" });
+  value(await w.chat["chat.configure"](who, { agent: "claude", model: "other" }, request("for new ones")));
+  expect((await w.status(await w.create())).model).toMatchObject({ model: "other" });
+  expect((await w.status(untouched)).model).toMatchObject({ model: "offered" });
+  expect((await w.status(c)).model).toMatchObject({ model: "other", effort: "low" });
+  await w.engine.stop();
+});
+
+test("another agent begins a new session with the record of the conversation, and the message says so", async () => {
+  const w = await chatWorld();
+  await w.login("codex");
+  await w.login();
+  const c = await w.create();
+  await w.send(c, "first question");
+  expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
+  await choose(w, c, "offered", "deep", "codex");
+  await w.send(c, "second question");
+  expect(await w.pass(160, () => w.states(c)[1] === "answered")).toBe(true);
+  expect(launches(w).map(([agent, , , session]) => [agent, session])).toEqual([
+    ["claude", false],
+    ["codex", false],
+  ]);
+  expect([...w.cli.conversations.values()].at(-1)?.[0]).toContain('"owner":"first question"');
+  const open = await w.status(c);
+  expect(open.restored).toBe(false);
+  expect(open.messages.map(({ fresh }) => fresh)).toEqual([undefined, true]);
+  await w.engine.stop();
+});
+
+test("Send now ends the running turn and goes before the others, which stay in order", async () => {
+  const w = await chatWorld((heard) => (heard.at(-1)?.endsWith("hold") ? { holds: true } : {}));
+  await w.login();
+  const { c } = await working(w, "hold");
+  await w.send(c, "one");
+  const two = await w.send(c, "two");
+  await w.send(c, "three");
+  for (let i = 0; i < 2; i++) value(await w.chat["chat.pending"](who, { id: c, message: two.id, action: "now" }, request("now")));
+  const order = async () => (await w.status(c)).messages.map(({ parts, state }) => [parts[0]?.is === "text" && parts[0].markdown, state]);
+  expect(await order()).toEqual([
+    ["hold", "stopped"],
+    ["two", "waiting"],
+    ["one", "waiting"],
+    ["three", "waiting"],
+  ]);
+  value(await w.chat["chat.send"](who, { to: c, text: "at once", now: true }, request("at once")));
+  expect((await order()).slice(1).map(([text]) => text)).toEqual(["at once", "two", "one", "three"]);
+  expect(
+    await w.pass(240, () =>
+      w
+        .states(c)
+        .slice(1)
+        .every((state) => state === "answered"),
+    ),
+  ).toBe(true);
+  expect(
+    [...w.cli.conversations.values()]
+      .flat()
+      .slice(1)
+      .map((text) => text.split("\n").at(-1)),
+  ).toEqual(["at once", "two", "one", "three"]);
+  await w.engine.stop();
+});
+
+test("a title that the owner gave stays", async () => {
+  const w = await chatWorld();
+  await w.login();
+  const c = await w.create();
+  value(await w.chat["chat.rename"](who, { id: c, title: "My plan" }, request("rename")));
+  await w.send(c, "hello");
+  expect((await w.status(c)).title).toBe("My plan");
+  expect(value(await w.chat["chat.list"](who, {}, request("list"))).items[0]?.title).toBe("My plan");
+  expect(await w.chat["chat.rename"](who, { id: w.clock.newId() as ConversationId, title: "x" }, request("nobody"))).toMatchObject({ ok: false });
   await w.engine.stop();
 });

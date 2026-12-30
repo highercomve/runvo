@@ -219,7 +219,29 @@ function PairsField({ field, id, onSet }: { field: Extract<Field, { kind: "pairs
   );
 }
 
-function InputsField({ field, id, onSet }: { field: Extract<Field, { kind: "inputs" }>; id: string; onSet: (value: unknown) => void }) {
+/** Renames when it is left, since every letter would change the templates that use the name. */
+function InputName({ name, onRename }: { name: string; onRename: (to: string) => void }) {
+  const [text, setText] = useState(name);
+  const save = () => {
+    if (text.trim() !== name) onRename(text.trim());
+    setText(name);
+  };
+  return (
+    <input
+      type="text"
+      className="input ed-input flex-1 min-w-0 font-mono"
+      aria-label={`Input ${name}`}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+function InputsField({ field, id, onSet, onRename }: { field: Extract<Field, { kind: "inputs" }>; id: string; onSet: (value: unknown) => void; onRename: (input: string, to: string) => void }) {
   const [newName, setNewName] = useState("");
   const current = asRecord(field.value);
   const typeChoices = field.choices.is === "ready" ? field.choices.value : [];
@@ -244,7 +266,7 @@ function InputsField({ field, id, onSet }: { field: Extract<Field, { kind: "inpu
       {entries.map((entry) => (
         <div key={entry.name} className="rounded-lg border p-2 space-y-1.5" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-semibold">{showHiddenChars(entry.name)}</span>
+            <InputName name={entry.name} onRename={(to) => onRename(entry.name, to)} />
             <button
               type="button"
               className="btn ed-btn-sm"
@@ -618,7 +640,7 @@ function FieldRow({
       ) : field.kind === "pairs" ? (
         <PairsField field={field} id={id} onSet={set} />
       ) : field.kind === "inputs" ? (
-        <InputsField field={field} id={id} onSet={set} />
+        <InputsField field={field} id={id} onSet={set} onRename={(input, to) => screen.edit({ do: "rename_input", input, to })} />
       ) : field.kind === "condition" ? (
         <ConditionField field={field} id={id} onSet={set} />
       ) : null}

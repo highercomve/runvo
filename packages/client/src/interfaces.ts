@@ -1,5 +1,5 @@
 // The library that talks to the server. Knows no React and no browser. How requests travel: packages/api/src/web.ts
-import type { LiveEvent, Operations, Topic } from "@runvo/api";
+import type { ChatFile, LiveEvent, Operations, Topic } from "@runvo/api";
 import type * as c from "@runvo/core";
 
 /** What differs between a browser, a phone and a terminal. Each program brings its own small version. */
@@ -7,6 +7,8 @@ export interface Platform {
   request(path: string, options: { method: "GET" | "POST"; body?: string; headers?: Record<string, string> }): Promise<{ status: number; body: string }>;
   /** A file. Throws if the server refuses it; ending the loop stops the transfer. */
   download(path: string, headers: Record<string, string>): Promise<AsyncIterable<Uint8Array>>;
+  /** Sends the bytes with `PUT`; `sent` hears how many have gone. Only where people attach files. */
+  upload?(path: string, bytes: unknown, headers: Record<string, string>, sent: (bytes: number) => void): { reply: Promise<{ status: number; body: string }>; stop(): void };
   /** The first item has empty `data` and says that the line is open. Ending the loop closes it. */
   stream(path: string, after: number | undefined): AsyncIterable<{ number: number; data: string }>;
   socket(path: string): Promise<{ send(data: Uint8Array | string): void; received: AsyncIterable<Uint8Array>; close(): void }>;
@@ -39,6 +41,8 @@ export interface LiveLine {
   state: Watched<"connected" | "connecting" | "offline">;
 }
 export interface Transfers {
+  /** An attachment that `chat.upload` announced. `bytes` is what the platform can send: a `Blob` or a text in a browser. */
+  upload(file: c.FileId, bytes: unknown, sent: (bytes: number) => void): { answer: Promise<c.Result<ChatFile>>; stop(): void };
   download(file: c.FileId): Promise<AsyncIterable<Uint8Array>>;
   downloadKnowledge(input: Operations["knowledge.export"]["in"]): Promise<AsyncIterable<Uint8Array>>;
   terminal(id: string): Promise<{ type(keys: Uint8Array): void; resize(columns: number, rows: number): void; shown: AsyncIterable<Uint8Array>; close(): void }>;

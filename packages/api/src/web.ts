@@ -76,6 +76,8 @@ export const CSRF_HEADER = "x-runvo-csrf";
 export const LIVE_PATH = "/api/live";
 /** The bytes as a download (`attachment`), status 200, or a `Result` with its status. */
 export const filePath = (file: string): string => `/api/files/${file}`;
+/** An attachment of the main agent's chat, only for the signed-in owner. `PUT` with the bytes answers with a `Result<ChatFile>`. `GET` shows a picture and downloads anything else. */
+export const chatFilePath = (file: string): string => `/api/chat/files/${file}`;
 /** A WebSocket: binary messages with keys from the client, with output from the server. A text message from the client is `{ columns, rows }`. */
 export const terminalPath = (id: string): string => `/api/terminals/${encodeURIComponent(id)}`;
 const status: Record<Problem["code"], number> = { invalid: 400, signed_out: 401, not_allowed: 403, not_found: 404, changed_meanwhile: 409, paused: 409, locked: 423, unavailable: 503 };

@@ -60,7 +60,7 @@ export type RunLine = {
   end?: c.Time;
   trust: c.Trust;
   waitingFor?: { id: c.RunId; name: string };
-  /** What tells this run from the others of its pipeline: the input `title`, or else the first text that was given. */
+  /** What tells this run from the others of its pipeline: the pipeline's own `title`, or else the input `title` or the first text that was given. */
   title?: string;
   progress: StepLine[];
 };
@@ -73,6 +73,8 @@ export type StepLine = {
   continuedAnyway?: true;
   fixResult?: true;
   reason?: string;
+  /** The last line of a script that failed, beside its reason. */
+  words?: string;
   doing?: { title: string; kind?: c.ActivityKind; at?: c.Time };
   begin?: c.Time;
   end?: c.Time;
@@ -89,6 +91,8 @@ export type StepView = {
   attempt?: c.AttemptId;
   state: c.AttemptState | "waiting";
   reason?: string;
+  /** The last line of a script that failed, beside its reason. */
+  words?: string;
   begin?: c.Time;
   end?: c.Time;
   tool?: { name: c.ToolName; login?: string };
@@ -177,6 +181,8 @@ export type StepGiven =
 export type Ask = {
   id: c.AskId;
   run?: c.RunId;
+  /** What the run is called in every list. */
+  runName?: string;
   step?: c.StepName;
   kind: c.AskKind;
   waitLeavesUnclear?: true;
@@ -314,15 +320,28 @@ export type MessagePart =
   | { is: "ask"; ask: c.AskId }
   | { is: "proposal"; id: c.ProposalId; action: c.Action; shown: string; needs: c.Verdict; basis: string };
 export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+/** A file that the owner attached. `picture` was decided by its first bytes. */
+export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.PictureType /** A restored backup did not have it. */; missing?: true };
+/** `name` is what the CLI calls the model. */
+export type ChatModel = c.ModelChoice & { name: string };
 export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId };
 export type MainAgent = { agents: MainAgentLogin[]; choice?: c.ModelChoice /** Why no turn can begin with this choice now. */; problem?: string };
 export type OpenConversation = Conversation & {
   messages: Message[];
   paused: boolean;
   working: boolean;
-  restored: boolean /** Other conversations use all containers. */;
-  crowded: boolean /** The agent's container is up, so what it left in the background may go on. */;
-  awake: boolean /** The server's clock. */;
+  restored: boolean;
+  /** Other conversations use all containers. */
+  crowded: boolean;
+  /** Counts from the next message. */
+  model?: ChatModel;
+  /** Why no message can be sent with this model now. */
+  problem?: string;
+  /** Attachments that are here but belong to no message yet. */
+  unsent: ChatFile[];
+  /** The agent's container is up, so what it left in the background may go on. */
+  awake: boolean;
+  /** The server's clock. */
   now: c.Time;
 };
 export type Message = {
@@ -330,12 +349,20 @@ export type Message = {
   from: "person" | "agent";
   via: c.Entry;
   at: c.Time;
-  state?: ChatMessageState /** When the turn began and ended. */;
+  state?: ChatMessageState;
+  /** When the turn began and ended. */
   began?: c.Time;
   ended?: c.Time;
   problem?: string;
   reply?: MessagePart[];
   parts: MessagePart[];
+  files?: ChatFile[];
+  /** The id of the request that sent it, so that a page that lost the answer knows. */
+  request?: string;
+  /** What it was sent with. */
+  model?: ChatModel;
+  /** The agent began a new session here, with the record of the conversation. */
+  fresh?: true;
 };
 export type Conversation = { id: c.ConversationId; title: string; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
@@ -473,6 +500,10 @@ export interface Outputs {
   "knowledge.link": null;
   "chat.settings": MainAgent;
   "chat.configure": null;
+  "chat.choose": null;
+  "chat.rename": null;
+  "chat.upload": ChatFile;
+  "chat.drop_file": null;
   "chat.get": OpenConversation;
   /** One activity with everything that `held` kept back. */
   "chat.activity": c.Activity;

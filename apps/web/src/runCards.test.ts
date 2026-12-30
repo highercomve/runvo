@@ -70,7 +70,7 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     line(3, {
       title: "Skills that every agent step knows",
       state: "failed",
-      progress: steps((index) => (index === 0 ? { state: "succeeded" } : index === 1 ? { state: "failed", reason: "The agent stopped." } : {})),
+      progress: steps((index) => (index === 0 ? { state: "succeeded" } : index === 1 ? { state: "failed", reason: "exit code 1", words: "main moved." } : {})),
     }),
   ];
   const lines = new Map<ReadableStreamDefaultController<string>, string>();
@@ -134,7 +134,7 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     await now.getByText("Read the diff").waitFor();
     await now.getByText("no news for 3m").waitFor();
     await now.getByText(/^1m \d+s$/).waitFor();
-    await page.getByText("build: The agent stopped.").waitFor();
+    await page.getByText("build: “main moved.”").waitFor();
     await page.getByText("1 waiting for you, 1 running, 1 in line").first().waitFor();
     await page
       .getByRole("region", { name: "Waiting for you" })

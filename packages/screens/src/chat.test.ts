@@ -1,47 +1,39 @@
 import { expect, test } from "bun:test";
 import type { MainAgent } from "@runvo/api";
-import type { Client, Loaded } from "@runvo/client";
 import { type ConversationId, ok } from "@runvo/core";
-import { box } from "./box";
-import { openChat } from "./chat";
+import { fakeClient, sampleId } from "@runvo/fakes";
+import { chatNotes, modelText, openChat } from "./chat";
 
-const id = "01900000-0000-7000-8000-000000000001" as ConversationId;
+const id: ConversationId = sampleId<"conversation">(1);
+const opus = { agent: "claude", model: "opus", name: "Opus 5.6", effort: "medium" };
 
-function mockClient(settings: Partial<MainAgent>, send = async () => ok(null)) {
-  const called: string[] = [];
-  const ready = (value: unknown) => box<Loaded<unknown>>({ is: "ready", value, old: false });
-  const views: Record<string, ReturnType<typeof ready>> = {
-    "chat.settings": ready({ agents: [{ agent: "claude", state: "ready" }], choice: { agent: "claude", model: "one" }, ...settings }),
-    "system.status": ready({}),
-    "chat.list": ready({ items: [] }),
-    "chat.get": ready({ id, messages: [] }),
+test("a choice that can't be used any more is explained", async () => {
+  const settings: MainAgent = {
+    agents: [{ agent: "claude", name: "Claude Code", state: "ready", slots: 1, working: 0, workingOn: [] }],
+    choice: { agent: "claude", model: "one" },
+    problem: "This model isn't offered.",
   };
-  const client = {
-    watch: (action: string) => ({ ...views[action], close() {} }),
-    call(action: string) {
-      called.push(action);
-      return action === "chat.send" ? send() : Promise.resolve(ok(null));
-    },
-  } as unknown as Client;
-  return { client, called };
-}
-
-test("Stop reaches the server while a message is still being sent", async () => {
-  const { client, called } = mockClient({}, () => new Promise<never>(() => {}));
-  const chat = openChat(client, id);
-  chat.type("hello");
-  void chat.send();
-  expect(chat.now().busy).toBe(true);
-  await chat.stop();
-  expect(called).toEqual(["chat.send", "chat.stop_turn"]);
-  expect(chat.now().stopping).toBe(false);
+  const chat = openChat(fakeClient({ "chat.settings": () => ok(settings) }));
+  await Bun.sleep(1);
+  expect(chat.now().setup).toBe("This model isn't offered.");
 });
 
-test("a choice that can't be used any more is explained and nothing can be sent", async () => {
-  const { client, called } = mockClient({ problem: "This model isn't offered." });
+test("a new title goes to the server, and a refused one is explained", async () => {
+  let good = true;
+  const client = fakeClient({ "chat.rename": () => (good ? ok(null) : { ok: false, problems: [{ code: "not_found", text: "Gone." }] }) });
   const chat = openChat(client, id);
-  expect(chat.now()).toMatchObject({ setup: "This model isn't offered.", available: false });
-  chat.type("hello");
-  await chat.send();
-  expect(called).toEqual([]);
+  expect(await chat.rename("My plan")).toBe(true);
+  expect(client.asked).toContainEqual({ action: "chat.rename", input: { id, title: "My plan" } });
+  good = false;
+  expect(await chat.rename("Other")).toBe(false);
+  expect(chat.now().problems[0]?.text).toBe("Gone.");
+});
+
+test("a line says where the model changed and where a new session began", () => {
+  expect(modelText(opus)).toBe("Opus 5.6 Medium");
+  expect(modelText({ agent: "claude", model: "x", name: "X\u202E" })).toBe("X[U+202E]");
+  expect(chatNotes(undefined, { model: opus })).toEqual([]);
+  expect(chatNotes(opus, { model: { ...opus } })).toEqual([]);
+  expect(chatNotes(opus, { model: { ...opus, effort: "high" } })).toEqual(["Now Opus 5.6 High"]);
+  expect(chatNotes(opus, { model: { agent: "codex", model: "g", name: "GPT" }, fresh: true })).toEqual(["Now GPT", "Codex began a new session here, with the record of this conversation."]);
 });

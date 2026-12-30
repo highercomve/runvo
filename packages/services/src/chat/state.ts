@@ -1,10 +1,14 @@
-import type { MessagePart } from "@runvo/api";
-import { type Activity, type ConversationId, type ExecutionId, type LoginId, type ModelChoice, modelChoice, ok, type Result, refuse, type Time } from "@runvo/core";
+import type { ChatModel, MessagePart } from "@runvo/api";
+import { type Activity, type ConversationId, type ExecutionId, type LoginId, type ModelChoice, modelChoice, ok, type Result, refuse, type Time, visibleName } from "@runvo/core";
 import type { AgentCatalog, Clock, ReadTx, Row, Tx } from "@runvo/ports";
 import { modelOffered } from "../agents/steps";
 import { lighten } from "../held";
+import { dropFiles, filesOf } from "./files";
 
+/** What the Agents page says, for new conversations. */
 export const choiceOf = (tx: ReadTx): ModelChoice | undefined => modelChoice.safeParse(tx.table("settings").get("main_agent")?.value).data;
+
+export const choiceFor = (tx: ReadTx, { choice }: Row<"conversations">) => choice ?? choiceOf(tx);
 
 export const mainProvider = (agent: string) => agent === "claude" || agent === "codex";
 export const chatTitleOf = (text: string) => text.split(/\s+/u).join(" ").slice(0, 80);
@@ -13,13 +17,27 @@ export const CHAT_HISTORY = 90 * 24 * 60 * 60_000;
 const TURNS = 2;
 type Hide = (text: string) => string;
 
+export function signedInFor(tx: ReadTx, agents: AgentCatalog | undefined, agent: string | undefined) {
+  const login = agent !== undefined && agents?.list().includes(agent) ? mainLogin(tx, agent) : undefined;
+  return login?.folder && !login.expired ? { ...login, folder: login.folder } : undefined;
+}
+
 /** The choice and its login, if a turn could begin with them now. */
-export function mainSetup(tx: ReadTx, agents: AgentCatalog | undefined): Result<{ choice: ModelChoice; login: Row<"logins"> & { folder: string } }> {
-  const choice = choiceOf(tx);
-  const login = choice && mainLogin(tx, choice.agent);
-  if (!choice || !login?.folder || login.expired || !agents?.list().includes(choice.agent)) return refuse("unavailable", "Choose a model and sign in to the main agent on the Agents page.");
-  const offered = modelOffered(choice, agents.facts(choice.agent).name, login, "on the Agents page");
-  return offered.ok ? ok({ choice, login: { ...login, folder: login.folder } }) : offered;
+export function mainSetup(
+  tx: ReadTx,
+  agents: AgentCatalog | undefined,
+  choice: ModelChoice | undefined,
+  where = "at the message box",
+): Result<{ choice: ModelChoice; login: Row<"logins"> & { folder: string } }> {
+  const login = signedInFor(tx, agents, choice?.agent);
+  if (!choice || !login || !agents) return refuse("unavailable", `Choose a model and sign in to the main agent ${where}.`);
+  const offered = modelOffered(choice, agents.facts(choice.agent).name, login, where);
+  return offered.ok ? ok({ choice, login }) : offered;
+}
+
+/** With the name that the CLI gives the model. */
+export function namedChoice(tx: ReadTx, choice: ModelChoice): ChatModel {
+  return { ...choice, name: mainLogin(tx, choice.agent)?.models?.find(({ id }) => id === choice.model)?.name ?? choice.model };
 }
 
 /** The containers that a new one has to wait for. A Codex login serves one at a time. */
@@ -84,12 +102,43 @@ export function stopMainLogin(tx: Tx, clock: Clock, login: LoginId) {
   for (const row of tx.table("conversations").find()) if (row.box?.login === login) stoppingChat(tx, clock, row, "The main agent signed out.");
 }
 
+export const titleFor = (tx: ReadTx, message: Row<"chat_messages">) => chatTitleOf(message.text.trim() || visibleName(filesOf(tx, message)[0]?.name ?? "New conversation"));
+
+/** Ends only the running turn; what waits goes on waiting. */
+export function endTurn(tx: Tx, clock: Clock, id: ConversationId) {
+  const row = tx.table("conversations").get(id);
+  const active = row?.box?.message && tx.table("chat_messages").get(row.box.message);
+  if (!row?.box || !active) return;
+  if (active.state === "running") tx.table("chat_messages").replace(active, { ...active, state: "stopped" });
+  tx.table("conversations").replace(row, { ...row, box: { ...row.box, stop: true } });
+  chatChanged(tx, clock.now());
+}
+
+export const waiting = (tx: ReadTx, conversation: ConversationId) =>
+  tx
+    .table("chat_messages")
+    .find({ conversation, state: "waiting" })
+    .sort((a, b) => a.order.localeCompare(b.order));
+
+/** Before the others that wait, which keep their order. */
+export function putFirst(tx: Tx, clock: Clock, message: Row<"chat_messages">) {
+  const others = waiting(tx, message.conversation).filter(({ id }) => id !== message.id);
+  for (const row of [message, ...others]) tx.table("chat_messages").replace(row, { ...row, order: clock.newId() });
+}
+
 export function deleteChat(tx: Tx, clock: Clock, row: Row<"conversations">) {
   stoppingChat(tx, clock, row);
   const rows = tx.table("conversations");
   const current = rows.get(row.id);
   if (current) rows.replace(current, { ...current, deleted: true });
   for (const { id } of tx.table("chat_messages").find({ conversation: row.id })) tx.table("chat_messages").remove(id);
+  dropFiles(
+    tx,
+    tx
+      .table("chat_files")
+      .find({ conversation: row.id })
+      .filter(({ gone }) => !gone),
+  );
   wakeChat(tx, row.id);
 }
 
@@ -97,13 +146,17 @@ export function ageChat(tx: Tx, clock: Clock) {
   const cutoff = clock.now() - CHAT_HISTORY;
   const conversations = tx.table("conversations");
   const messages = tx.table("chat_messages");
-  for (const row of messages.find()) if (row.at <= cutoff) messages.remove(row.id);
+  for (const row of messages.find()) {
+    if (row.at > cutoff) continue;
+    dropFiles(tx, filesOf(tx, row));
+    messages.remove(row.id);
+  }
   for (const row of conversations.find()) {
     if (row.deleted) continue;
     if (row.at <= cutoff) deleteChat(tx, clock, row);
     else if (row.titleMessage && !messages.get(row.titleMessage)) {
       const next = messages.find({ conversation: row.id }).findLast(({ removed }) => !removed);
-      conversations.replace(row, { ...row, title: next ? chatTitleOf(next.text) : "New conversation", titleMessage: next?.id });
+      conversations.replace(row, { ...row, ...(!row.named && { title: next ? titleFor(tx, next) : "New conversation" }), titleMessage: next?.id });
       chatChanged(tx, clock.now());
     }
   }

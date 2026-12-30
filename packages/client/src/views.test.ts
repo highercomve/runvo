@@ -19,6 +19,7 @@ test("a changed part of a reply is put into the open conversation; only a gap lo
     crowded: false,
     awake: true,
     now: 0,
+    unsent: [],
     messages: [{ ...message, id: "other" }, message],
   };
   const asked: string[] = [];

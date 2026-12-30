@@ -3,12 +3,11 @@ import { afterAll, expect, test } from "bun:test";
 import { copyFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { RunId } from "@runvo/core";
-import { closeOpenLabs, docker, Lab, until, value } from "./lab";
+import { closeOpenLabs, docker, HELPER, Lab, until, value } from "./lab";
 import { WebLab, waitForRelease } from "./web-lab";
 
 afterAll(closeOpenLabs, 45_000);
-const image = "debian:stable-slim";
-const step = (id: string, script: string, fields = "") => `  - id: ${id}\n    type: script\n    image: ${image}\n    network: []\n${fields}    run: ${JSON.stringify(script)}\n`;
+const step = (id: string, script: string, fields = "") => `  - id: ${id}\n    type: script\n    image: ${HELPER}\n    network: []\n${fields}    run: ${JSON.stringify(script)}\n`;
 const group = (id: string, fields: string, ...steps: string[]) => `  - id: ${id}\n${fields}    parallel:\n${steps.join("").replace(/^ +/gm, (space) => `${space}    `)}`;
 
 async function withWeb(work: (lab: WebLab) => Promise<void>) {

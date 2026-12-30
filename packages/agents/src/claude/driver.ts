@@ -352,12 +352,13 @@ function conversation(options: StartOptions): AgentSession {
 
   return {
     events: said.values,
-    async send(text, id) {
+    async send(text, id, pictures = []) {
+      const shown = pictures.map(({ type, bytes }) => ({ type: "image", source: { type: "base64", media_type: type, data: Buffer.from(bytes).toString("base64") } }));
       const uuid = uuidOf(id);
       if (!working) turn = newTurn();
       working = true;
       waiting.set(uuid, id);
-      write({ type: "user", uuid, session_id: "", parent_tool_use_id: null, message: { role: "user", content: [{ type: "text", text }] } });
+      write({ type: "user", uuid, session_id: "", parent_tool_use_id: null, message: { role: "user", content: [{ type: "text", text }, ...shown] } });
     },
     decide(id, allow) {
       const ask = asks.get(id);

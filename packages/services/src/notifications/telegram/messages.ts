@@ -1,7 +1,8 @@
 import type { AskId, RunTriggerEnding } from "@runvo/core";
-import { reached } from "@runvo/core";
+import { failureText, reached } from "@runvo/core";
 import type { Clock, Ports, ReadTx, Row, TelegramAction, TelegramButton, TelegramItem, TelegramResult, Tx } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../../connections";
+import { causeOf } from "../../runs/ending";
 import { titleOf } from "../../runs/view";
 import type { PushTask } from "../index";
 import { projectNotices } from "../project";
@@ -74,12 +75,8 @@ export function telegramEnding(tx: Tx, clock: Clock, run: Run, state: RunTrigger
   const bot = target(tx, run);
   const chosen = projectNotices(tx, run.project, "telegram");
   if (!bot || !(chosen ? chosen.includes(state) : state !== "stopped" && bot.notices.includes(state))) return;
-  const wanted = state === "unclear" ? "lost" : state;
-  const previous = new Map(before?.facts.attempts.map((attempt) => [attempt.id, attempt.state]));
-  const current = [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt])).values()];
-  const causes = current.filter((attempt) => attempt.state === wanted && !attempt.toleratedBy);
-  const attempt = causes.findLast((attempt) => previous.get(attempt.id) !== attempt.state) ?? causes.at(-1);
-  queue(tx, clock, bot, { run: run.id, state, step: attempt?.step, reason: attempt?.reason, ...(attempt?.agent && { agent: true }) });
+  const attempt = causeOf(run, state, before);
+  queue(tx, clock, bot, { run: run.id, state, step: attempt?.step, reason: attempt?.reason, ...(attempt?.words && { words: attempt.words }), ...(attempt?.agent && { agent: true }) });
 }
 
 export function telegramAsk(tx: Tx, clock: Clock, ask: Ask, run: Run) {
@@ -125,7 +122,8 @@ export function telegramLink(ports: Ports, path: string) {
   }
 }
 
-function privateRun(tx: ReadTx, run: Run) {
+/** Its texts may come from somebody else, so they stay in the app. */
+export function privateRun(tx: ReadTx, run: Run) {
   const start = tx.table("start_requests").get(run.startKey);
   return run.trust !== "trusted" || start?.origin.starter === "stranger" || start?.origin.text.some(({ by }) => by !== "trusted");
 }
@@ -155,7 +153,8 @@ function section(tx: ReadTx, ports: Ports, item: TelegramItem, tokenMask: (text:
   const where = [brief(project, 70), brief(run.facts.compiled.pipeline.name, 70), title && brief(title, 90), step && brief(step, 70)].filter(Boolean).join(" · ");
   const header = `${where}\n${label}`;
   if (closed || !ask) {
-    const reason = "run" in item && item.reason ? `\n${item.agent ? "Agent: " : ""}${brief(item.reason, 140)}` : "";
+    const why = "run" in item ? failureText(item) : undefined;
+    const reason = why && "run" in item ? `\n${item.agent ? "Agent: " : ""}${brief(why, item.words ? 220 : 140)}` : "";
     return { text: header + reason + opened };
   }
 

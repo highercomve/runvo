@@ -207,9 +207,11 @@ test.skipIf(!enabled)(
         "--rm",
         "--label",
         label,
+        "--user",
+        "0:0",
         "-v",
         `${newId}-keys:/keys:ro`,
-        "oven/bun:1.5.0-slim",
+        "runvo-helper-test",
         "stat",
         "-c",
         "%u:%g %a %n",
@@ -357,13 +359,13 @@ test.skipIf(!enabled)(
       const envFile = join(install, ".runvo.env");
       const id = envId(envFile);
       expect(docker(["volume", "rm", `${id}-keys`]).exitCode).toBe(0);
-      const oldRunning = docker(["run", "-d", "--name", `runvo-old-${id}`, "--label", label, "--label", `runvo.installation=${id}`, "oven/bun:1.5.0-slim", "sleep", "300"]);
+      const oldRunning = docker(["run", "-d", "--name", `runvo-old-${id}`, "--label", label, "--label", `runvo.installation=${id}`, "runvo-helper-test", "sleep", "300"]);
       expect(oldRunning.exitCode, oldRunning.stderr.toString()).toBe(0);
       const mustStop = Bun.spawnSync([join(install, "start")], { cwd: install, env: { ...process.env, PATH: "/usr/bin:/bin", RUNVO_TS_WAIT_SECONDS: "0", RUNVO_BUILD_LABEL: label } });
       expect(mustStop.exitCode).not.toBe(0);
       expect(mustStop.stderr.toString()).toContain("./start stop");
       expect(docker(["rm", "-f", oldRunning.stdout.toString().trim()]).exitCode).toBe(0);
-      writeFileSync(envFile, `${readFileSync(envFile, "utf8").replace(/^RUNVO_LABELS=.*$/m, "RUNVO_LABELS=")}RUNVO_TAILSCALE_IMAGE=oven/bun:1.5.0-slim\nRUNVO_OUTSIDE_ADDRESSES=1.1.1.1\n`);
+      writeFileSync(envFile, `${readFileSync(envFile, "utf8").replace(/^RUNVO_LABELS=.*$/m, "RUNVO_LABELS=")}RUNVO_TAILSCALE_IMAGE=runvo-helper-test\nRUNVO_OUTSIDE_ADDRESSES=1.1.1.1\n`);
       const compose = join(install, "docker/compose.prod.yml");
       writeFileSync(compose, readFileSync(compose, "utf8").replace('entrypoint: ["/bin/sh", "/tailscale-entry.sh"]', 'entrypoint: ["sleep", "300"]'));
       const started = Bun.spawnSync([join(install, "start")], { cwd: install, env: { ...process.env, PATH: "/usr/bin:/bin", RUNVO_TS_WAIT_SECONDS: "0", RUNVO_BUILD_LABEL: label } });
@@ -501,7 +503,7 @@ test.skipIf(!enabled)(
       });
       expect(restored.exitCode, `${restored.stdout.toString()}\n${restored.stderr.toString()}`).toBe(0);
       const id = envId(join(install, ".runvo.env"));
-      const keyStats = docker(["run", "--rm", "--label", label, "-v", `${id}-keys:/keys:ro`, "oven/bun:1.5.0-slim", "stat", "-c", "%u:%g %a", "/keys/master.1"]);
+      const keyStats = docker(["run", "--rm", "--label", label, "--user", "0:0", "-v", `${id}-keys:/keys:ro`, "runvo-helper-test", "stat", "-c", "%u:%g %a", "/keys/master.1"]);
       expect(keyStats.exitCode, keyStats.stderr.toString()).toBe(0);
       expect(keyStats.stdout.toString().trim()).toBe("2000:2000 600");
     } finally {
@@ -546,7 +548,7 @@ test.skipIf(!enabled)("real Docker: an orphaned live claim can be released by it
       "runvo.role=live_claim",
       "--label",
       `runvo.live=${holder}`,
-      "oven/bun:1.5.0-slim",
+      "runvo-helper-test",
       "true",
     ]);
     expect(made.exitCode, made.stderr.toString()).toBe(0);

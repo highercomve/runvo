@@ -24,7 +24,7 @@ function topicOf(action: Action, input: object): Topic {
 const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
   projects: ["project.", "notification.webhook_list", "knowledge.search", "knowledge.ideas", "agent.saved"],
   pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
-  agents: ["agent.", "run.get", "chat.settings"],
+  agents: ["agent.", "run.get", "chat.settings", "chat.get"],
   chat: ["chat.list", "chat.get"],
   tools: ["tool."],
   skills: ["skill."],
@@ -40,7 +40,7 @@ function madeOld(event: LiveEvent, action: string, input: unknown): boolean {
     case "run":
       return (
         (action === "run.get" || action === "run.files" || action === "run.given" ? about("id", event.run.id) : action === "run.list") ||
-        starts("project.", "pipeline.list", "pipeline.get") ||
+        starts("project.", "pipeline.list", "pipeline.get", "inbox.list") ||
         (action === "knowledge.ideas" && !!event.run.idea) ||
         (action === "knowledge.idea_compare" && about("pipeline", event.run.pipeline))
       );

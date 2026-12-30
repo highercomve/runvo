@@ -142,6 +142,12 @@ export type InputRule = z.infer<typeof inputRule>;
 export const pipeline = z.strictObject({
   version: z.literal(1),
   name: z.string().min(1).max(100),
+  /** What a run is called, as a template. */
+  title: z
+    .string()
+    .min(1)
+    .regex(/^[^\r\n]*$/, "Use one line.")
+    .optional(),
   inputs: z.record(z.string(), inputRule).optional(),
   workspace: z.strictObject({ connection: z.string(), repo: z.string(), ref: z.string() }).optional(),
   concurrency: z.strictObject({ key: z.string(), on_conflict: z.enum(["cancel_previous", "queue", "skip"]) }).optional(),
@@ -175,6 +181,8 @@ export interface PipelineText {
   /** Replaces every `${{ }}`. */
   /** `empty` stands where a value is missing or empty. */
   fill(text: string, known: Known, empty?: string): Result<string>;
+  /** The same, but undefined as long as a value isn't there, or if its step failed or was skipped. */
+  fillKnown(text: string, known: Known): string | undefined;
   /** `false`: skip. A missing field of a step that succeeded is a problem, not `false`. */
   matches(when: Condition, known: Known): Result<boolean>;
 }
@@ -185,6 +193,7 @@ export type Edit =
   | { do: "move"; step: StepName; at: Place }
   | { do: "remove"; step: StepName }
   | { do: "rename"; step: StepName; to: StepName }
+  | { do: "rename_input"; input: string; to: string }
   | { do: "change"; step: StepName; fields: Record<string, unknown> }
   | { do: "settings"; fields: Partial<Omit<Pipeline, "steps" | "version">> };
 /** Changes to a pipeline as plain steps. Used by drag and drop, by proposals of the main agent and to show a difference. */

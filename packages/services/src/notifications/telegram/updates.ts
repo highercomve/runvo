@@ -1,9 +1,9 @@
 import type { RunLine } from "@runvo/api";
-import type { Caller, PipelineId, RequestId, RunState } from "@runvo/core";
+import { type Caller, failureText, type PipelineId, type RequestId, type RunState } from "@runvo/core";
 import type { Ports, Row, TelegramAction } from "@runvo/ports";
 import type { Services, Visitor } from "../../interfaces";
 import type { PushTask } from "../index";
-import { telegramLink, visibleTelegramText } from "./messages";
+import { privateRun, telegramLink, visibleTelegramText } from "./messages";
 import { activeBot, requeueMessage, saveMessage } from "./poll";
 import { botOf, MINUTE } from "./settings";
 
@@ -42,13 +42,16 @@ async function listRuns(services: Services, who: Visitor, states: RunState[], co
   return result.flat().sort((a, b) => (b.end ?? b.begin) - (a.end ?? a.begin) || b.id.localeCompare(a.id));
 }
 
-function runLabel(ports: Ports, row: RunLine) {
-  return ports.store.read((tx) => {
+/** What a run is called, and the last words of the step that failed. */
+function describeRun(ports: Ports, row: RunLine) {
+  const hidden = ports.store.read((tx) => {
     const run = tx.table("runs").get(row.id);
-    const start = run && tx.table("start_requests").get(run.startKey);
-    if (row.trust !== "trusted" || start?.origin.starter === "stranger" || start?.origin.text.some(({ by }) => by !== "trusted")) return "Run";
-    return [row.name, row.title].flatMap((text) => (text ? [clean(text)] : [])).join(" · ");
+    return !run || privateRun(tx, run);
   });
+  if (hidden) return "Run";
+  const label = [row.name, row.title].flatMap((text) => (text ? [clean(text)] : [])).join(" · ");
+  const step = row.state === "failed" ? row.progress.find(({ state, words, continuedAnyway }) => state === "failed" && words && !continuedAnyway) : undefined;
+  return step ? `${label}\n${visibleTelegramText(`${step.name}: ${failureText(step)}`)}` : label;
 }
 
 async function command(ports: Ports, services: Services, who: Visitor, text: string): Promise<Reply> {
@@ -66,7 +69,7 @@ async function command(ports: Ports, services: Services, who: Visitor, text: str
       const line = (row: RunLine) => {
         const link = telegramLink(ports, `/runs/${row.id}`);
         const state = row.state === "interrupted" || row.progress.some((step) => step.state === "lost") ? "unclear" : row.state;
-        return `${state} · ${runLabel(ports, row)}${link ? `\n${link}` : ""}`;
+        return `${state} · ${describeRun(ports, row)}${link ? `\n${link}` : ""}`;
       };
       return { text: [...(running.length ? running.map(line) : ["No running or waiting runs on this page."]), ...more, ...(last.length ? ["Last ended", ...last.map(line)] : [])].join("\n") };
     }
@@ -78,7 +81,7 @@ async function command(ports: Ports, services: Services, who: Visitor, text: str
           const link = telegramLink(ports, `/runs/${id}`);
           return [
             {
-              text: `${index + 1}. ${runLabel(ports, run.value)}${link ? `\n${link}` : ""}`,
+              text: `${index + 1}. ${describeRun(ports, run.value)}${link ? `\n${link}` : ""}`,
               button: { label: running.length === 1 ? "Stop run" : `Stop run ${index + 1}`, action: { kind: "stop" as const, run: id, basis: run.value.basis } },
             },
           ];

@@ -107,6 +107,11 @@ export function AskCard({
             </span>
           </div>
           <h3 className="text-base font-semibold break-words">{showHiddenChars(ask.title)}</h3>
+          {ask.runName && onOpenRun ? (
+            <p className="text-sm break-words" style={{ color: "var(--muted)" }}>
+              {showHiddenChars(ask.runName)}
+            </p>
+          ) : null}
         </div>
         {ask.run && onOpenRun ? (
           <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px] shrink-0" onClick={() => ask.run && onOpenRun(ask.run)}>

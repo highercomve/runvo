@@ -3,13 +3,12 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PipelineId, Point, RunId } from "@runvo/core";
-import { closeOpenLabs, docker, labs, until, value } from "./lab";
+import { closeOpenLabs, docker, HELPER, labs, until, value } from "./lab";
 import { WebLab, waitForRelease } from "./web-lab";
 
 const outputEnv = (id: string) => `    env: { COPIED: "\${{ steps.${id}.output }}" }\n`;
 const hold = "trap 'exit 0' TERM\nwhile :; do sleep 0.1; done";
-const image = "debian:stable-slim";
-const step = (id: string, script: string, fields = "") => `  - id: ${id}\n    type: script\n    image: ${image}\n    network: []\n${fields}    run: ${JSON.stringify(script)}\n`;
+const step = (id: string, script: string, fields = "") => `  - id: ${id}\n    type: script\n    image: ${HELPER}\n    network: []\n${fields}    run: ${JSON.stringify(script)}\n`;
 const group = (id: string, ...steps: string[]) => `  - id: ${id}\n    parallel:\n${steps.join("").replace(/^ +/gm, (space) => `${space}    `)}`;
 const pendingStart = (lab: WebLab, pipeline: PipelineId) => lab.client.call("start.now", { pipeline, inputs: {} });
 const runOf = async (lab: WebLab, pipeline: PipelineId) =>

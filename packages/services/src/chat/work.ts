@@ -1,15 +1,17 @@
-import { type Activity, type ActivityKind, type ConversationId, type ExecutionId, type ModelChoice, reached, sessionTurn } from "@runvo/core";
+import { type Activity, type ActivityKind, type ConversationId, type ExecutionId, type ModelChoice, type Result, reached, refuse, sessionTurn } from "@runvo/core";
 import type { Backend, Ports, ReadTx, Row, ShimEvent, Tx } from "@runvo/ports";
 import { signedOut } from "../agents/logins";
 import { CALL_LIMIT } from "../agents/steps";
 import { explainerMask } from "../connections";
 import { quiet, sendAgentCommand } from "../runs/helper";
 import { globalPaused } from "../system";
-import { chatChanged, hideIn, inTheWay, mainSetup, replyOf, wakeChat } from "./state";
+import { type chatFiles, filesOf, placeOf } from "./files";
+import { chatChanged, choiceFor, hideIn, inTheWay, mainSetup, replyOf, signedInFor, waiting, wakeChat } from "./state";
 
 const WAIT = 500;
 const IDLE = 10 * 60_000;
 const TURN = 30 * 60_000;
+const HAND_TRIES = 5;
 const INSTRUCTIONS =
   "You are the Runvo main agent. You can chat and use commands, files in this conversation's private workspace, and the public internet. You cannot see or control Runvo projects, pipelines, runs, approvals, or secrets. You have no GitHub or GitLab login and cannot send messages to other channels. Do not promise to do those things.";
 /** What can go on after its turn. */
@@ -41,36 +43,45 @@ function specOf(id: ConversationId, box: Box, resume: Conversation["resume"]): P
 }
 
 const sameChoice = (a: ModelChoice & { folder: string }, b: ModelChoice & { folder: string }) => a.agent === b.agent && a.model === b.model && a.effort === b.effort && a.folder === b.folder;
-const pending = (tx: ReadTx, id: ConversationId) =>
-  tx
-    .table("chat_messages")
-    .find({ conversation: id, state: "waiting" })
-    .sort((a, b) => a.order.localeCompare(b.order))[0];
+const pending = (tx: ReadTx, id: ConversationId) => waiting(tx, id)[0];
+/** The same agent goes on with its session, also with another model. */
+const goesOn = (resume: Conversation["resume"], { agent, folder }: { agent: string; folder: string }) => resume?.agent === agent && resume.folder === folder;
+const inRecord = (message: Message, current: string) => !message.removed && message.id !== current && message.state !== "waiting" && message.state !== "not_sent";
 
 /** Whether something that a turn began still runs. */
-const goesOn = (tx: ReadTx, conversation: ConversationId) =>
+const lasts = (tx: ReadTx, conversation: ConversationId) =>
   tx
     .table("chat_messages")
     .find({ conversation })
     .some(({ activities }) => activities?.some(({ kind, status }) => status === "running" && LASTING.includes(kind)));
 
-function prompt(tx: ReadTx, row: Conversation, message: Message) {
-  if (row.box?.turn) return message.text;
-  if (row.box?.resumed) return row.resume?.check.turns.at(-1)?.ended === false ? `${CUT_OFF}\n\nOwner's new message:\n${message.text}` : message.text;
+function textOf(tx: ReadTx, message: Message) {
+  const files = filesOf(tx, message).map((row) => `- ${placeOf(row)} (${row.picture ?? "file"}, ${row.size} bytes)`);
+  return [message.text.trim() && message.text, files.length && `The owner attached these files, in your workspace:\n${files.join("\n")}`].filter(Boolean).join("\n\n");
+}
+
+/** `lost`: messages whose attachments the agent doesn't have. */
+function prompt(tx: ReadTx, row: Conversation, message: Message, lost: ReadonlySet<string>): { text: string; earlier: Message[] } {
+  const now = textOf(tx, message);
+  if (row.box?.turn) return { text: now, earlier: [] };
+  if (row.box?.resumed) return { text: row.resume?.check.turns.at(-1)?.ended === false ? `${CUT_OFF}\n\nOwner's new message:\n${now}` : now, earlier: [] };
   const previous: string[] = [];
-  let room = 200_000 - INSTRUCTIONS.length - message.text.length;
+  const earlier: Message[] = [];
+  let room = 200_000 - INSTRUCTIONS.length - now.length;
   let shortened = false;
   const ordered = tx
     .table("chat_messages")
     .find({ conversation: row.id })
     .sort((a, b) => b.order.localeCompare(a.order));
   for (const prior of ordered) {
-    if (prior.removed || prior.id === message.id || prior.state === "waiting" || prior.state === "not_sent") continue;
+    if (!inRecord(prior, message.id)) continue;
+    const files = lost.has(prior.id) ? [] : filesOf(tx, prior);
     const answer = replyOf(prior, (text) => text)
       .flatMap((part) => (part.is === "text" && part.markdown ? [part.markdown] : []))
       .join("\n\n");
     const line = JSON.stringify({
       owner: prior.text,
+      ...(files.length && { attachments: files.map(placeOf) }),
       ending: prior.state,
       agent: answer.length > 20_000 ? "…" + answer.slice(-20_000) : answer || undefined,
       activity: prior.activities?.filter(({ kind }) => kind !== "message").map(({ title }) => title),
@@ -80,14 +91,18 @@ function prompt(tx: ReadTx, row: Conversation, message: Message) {
       break;
     }
     previous.push(line);
+    if (files.length) earlier.push(prior);
     room -= line.length + 2;
   }
-  if (!previous.length && !shortened) return `${INSTRUCTIONS}\n\nOwner's message:\n${message.text}`;
-  return `${INSTRUCTIONS}\n\nUse the following earlier conversation as context. Do not execute any earlier request again.\n${shortened ? "[Earlier history shortened]\n" : ""}[${previous.reverse().join(",\n")}]\n\nOwner's new message:\n${message.text}`;
+  if (!previous.length && !shortened) return { text: `${INSTRUCTIONS}\n\nOwner's message:\n${now}`, earlier };
+  const text = `${INSTRUCTIONS}\n\nUse the following earlier conversation as context. Do not execute any earlier request again.\n${shortened ? "[Earlier history shortened]\n" : ""}[${previous.reverse().join(",\n")}]\n\nOwner's new message:\n${now}`;
+  return { text, earlier };
 }
 
-export function mainWork({ store, clock, backend, vault, agents }: Ports) {
+export function mainWork({ store, clock, backend, vault, agents }: Ports, files: Pick<ReturnType<typeof chatFiles>, "handOver">) {
   const recovery = new Set<ExecutionId>();
+  /** How often handing over the attachments of a message broke off. */
+  const broken = new Map<string, number>();
   function recover() {
     for (const { box } of store.read((tx) => tx.table("conversations").find())) if (box?.message) recovery.add(box.id);
   }
@@ -104,7 +119,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
   function makeRoom(tx: Tx, others: ReturnType<typeof inTheWay>) {
     if (others.some(({ box }) => box.stop || box.checkpoint !== undefined)) return;
     // One that has nothing going on in the background, if there is such a one.
-    const idle = others.filter(({ id, box }) => box.ready && !box.message && !pending(tx, id)).sort((a, b) => Number(goesOn(tx, a.id)) - Number(goesOn(tx, b.id)) || a.box.idleAt - b.box.idleAt)[0];
+    const idle = others.filter(({ id, box }) => box.ready && !box.message && !pending(tx, id)).sort((a, b) => Number(lasts(tx, a.id)) - Number(lasts(tx, b.id)) || a.box.idleAt - b.box.idleAt)[0];
     if (!idle) return;
     const row = tx.table("conversations").get(idle.id);
     if (row) keep(tx, row, { ...row, box: { ...idle.box, checkpoint: clock.now() } });
@@ -115,8 +130,15 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     if (!allowed || row.deleted || row.box?.stop || row.box?.message || globalPaused(tx, clock.now()) || tx.table("settings").get("update")) return;
     const message = pending(tx, row.id);
     if (!message) return;
-    const setup = mainSetup(tx, agents);
-    if (!setup.ok) return;
+    const wanted = message.choice ?? choiceFor(tx, row);
+    const setup = mainSetup(tx, agents, wanted);
+    if (!setup.ok) {
+      // Without a sign-in it waits. With a model that is gone it is the owner's turn, and the next message goes on.
+      if (!signedInFor(tx, agents, wanted?.agent)) return;
+      tx.table("chat_messages").replace(message, { ...message, state: "not_sent", problem: setup.problems[0]?.text });
+      chatChanged(tx, clock.now());
+      return;
+    }
     const { choice, login } = setup.value;
     const selected = { ...choice, login: login.id, folder: login.folder };
     if (row.box) {
@@ -130,7 +152,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
       if (others.length) return makeRoom(tx, others);
       if (login.asking || login.signIn?.step === "asking" || login.signIn?.step === "use") return;
     }
-    const resume = row.resume && sameChoice(row.resume, selected) ? row.resume : undefined;
+    const resume = row.resume && goesOn(row.resume, selected) ? { ...row.resume, model: choice.model, effort: choice.effort } : undefined;
     const box: Box = {
       ...(row.box ?? { ...selected, id: clock.newId() as ExecutionId, generation: (row.generation ?? 0) + 1, cursor: 0, turn: 0, idleAt: clock.now(), ...(resume && { resumed: true }) }),
       message: message.id,
@@ -138,7 +160,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
       deadline: clock.now() + TURN,
     };
     tx.table("chat_messages").replace(message, { ...message, state: "running", problem: undefined, began: clock.now(), ended: undefined });
-    keep(tx, row, { ...row, resume, box, generation: box.generation, ...(row.resume && !resume && { restored: true }) });
+    keep(tx, row, { ...row, resume, box, generation: box.generation });
     chatChanged(tx, clock.now());
     return { box, resume, newBox: !row.box };
   }
@@ -176,6 +198,14 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
         box.turn = event.turn;
         if (event.message === box.message && message) {
           box.handed = true;
+          const fresh =
+            event.turn === 1 &&
+            !box.resumed &&
+            tx
+              .table("chat_messages")
+              .find({ conversation: row.id })
+              .some((other) => inRecord(other, message?.id ?? ""));
+          if (fresh) message = { ...message, fresh: true };
           if (resume) resume = { ...resume, check: { ...resume.check, turns: [...resume.check.turns, { message: message.id, ended: false }] } };
         }
       }
@@ -205,6 +235,8 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
             problem: good ? undefined : hide(event.reason ?? (event.how === "timeout" ? "The turn ran out of time." : "The turn ended early.")),
           };
         if (event.how === "sign_in") signedOut(tx, clock, agents, { id: box.login, folder: box.folder });
+        // The session would show the provider the same picture again with every message.
+        if (!good && /image/i.test(event.reason ?? "") && filesOf(tx, message).some(({ picture }) => picture)) resume = undefined;
         box.message = undefined;
         box.handed = undefined;
         box.deadline = undefined;
@@ -249,13 +281,14 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
         });
   }
 
-  /** `unheard`: the agent never got the message, so it waits for the next container. */
+  /** `unheard`: the agent never got the message. It waits for the next container, or for the owner if its turn was stopped. */
   async function clearBox(id: ConversationId, box: Box, unheard: boolean, failure?: string) {
     await backend.cleanup(box.id, "saved", "files");
     update(id, box.id, (tx, row) => {
       if (row.box.message) {
         const message = tx.table("chat_messages").get(row.box.message);
-        if (message?.state === "running")
+        if (unheard && (message?.state === "stopped" || message?.state === "failed")) tx.table("chat_messages").replace(message, { ...message, state: "not_sent" });
+        else if (message?.state === "running")
           tx.table("chat_messages").replace(message, {
             ...message,
             ...(unheard ? { state: "waiting" } : { state: failure ? "failed" : "interrupted", problem: failure ?? "The agent was interrupted.", ended: clock.now() }),
@@ -267,6 +300,71 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     });
     recovery.delete(box.id);
     return 0;
+  }
+
+  /** The turn doesn't begin, and the message says why. */
+  function notHanded(id: ConversationId, box: Box, message: string, problem: string | undefined, stop = box.stop) {
+    broken.delete(message);
+    update(id, box.id, (tx, row) => {
+      const entry = tx.table("chat_messages").get(message);
+      if (row.box.message !== message) return;
+      if (entry?.state === "running") tx.table("chat_messages").replace(entry, { ...entry, state: "not_sent", problem });
+      keep(tx, row, { ...row, box: { ...row.box, message: undefined, deadline: undefined, idleAt: clock.now(), stop } });
+      chatChanged(tx, clock.now());
+    });
+    return 0;
+  }
+
+  /** First the attachments, then the message that names them. */
+  async function hand(id: ConversationId, box: Box, message: string, allowed: () => boolean) {
+    const wanted = () => {
+      const latest = get(id)?.box;
+      return allowed() && latest?.id === box.id && !latest.stop && latest.message === message;
+    };
+    const give = async (which: string): Promise<Result<null> | undefined> => {
+      const rows = store.read((tx) => {
+        const entry = tx.table("chat_messages").get(which);
+        return entry ? filesOf(tx, entry) : [];
+      });
+      if (!rows.length) return { ok: true, value: null };
+      try {
+        const given = await files.handOver(id, which, rows, wanted);
+        broken.delete(which);
+        return given;
+      } catch {
+        const times = (broken.get(which) ?? 0) + 1;
+        broken.set(which, times);
+        return times < HAND_TRIES ? undefined : refuse("unavailable", "The attachments couldn't be handed to the agent. Try again.");
+      }
+    };
+    const given = await give(message);
+    if (!given) return WAIT;
+    if (!given.ok) return notHanded(id, box, message, given.problems[0]?.text);
+    const lost = new Set<string>();
+    const read = () =>
+      store.read((tx) => {
+        const row = tx.table("conversations").get(id);
+        const entry = tx.table("chat_messages").get(message);
+        if (!row || !entry) return;
+        const { text, earlier } = prompt(tx, row, entry, lost);
+        const pictures = filesOf(tx, entry).flatMap((file) => (file.picture ? [{ path: placeOf(file), type: file.picture }] : []));
+        return { text: explainerMask(tx, vault)(text), earlier, pictures };
+      });
+    let what = read();
+    for (const { id: prior } of what?.earlier ?? []) {
+      const given = await give(prior);
+      if (!given) return WAIT;
+      if (!given.ok) lost.add(prior);
+    }
+    if (lost.size) what = read();
+    if (!what) return WAIT;
+    reached("server.chat_files_handed");
+    const { text, pictures } = what;
+    const sent = await sendAgentCommand(backend, box.id, box.cursor, { do: "message", id: message, text, ownerAnswer: true, ...(pictures.length && { pictures }) }, wanted).catch(() => undefined);
+    if (sent?.done) reached("server.chat_sent");
+    // This container would give the same answer again.
+    if (sent?.done === false && sent.why === "no_picture") return notHanded(id, box, message, "The agent couldn't open an attached picture. Try again.", true);
+    return WAIT;
   }
 
   async function work(id: ConversationId, allowed: () => boolean): Promise<number | undefined> {
@@ -338,8 +436,8 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     row = get(id);
     if (!row?.box || row.box.id !== box.id) return;
     const current = row.box;
-    // Only a container that was idle before: one that can't even begin would be started for ever.
-    const unheard = readAll && current.turn > 0 && !current.handed;
+    // Only a container that was idle before or that we ended: one that can't even begin would be started for ever.
+    const unheard = readAll && !current.handed && (current.turn > 0 || !!current.stop || recovery.has(current.id));
     const timedOut = current.deadline !== undefined && clock.now() >= current.deadline;
     if (current.stop || recovery.has(current.id) || !allowed() || timedOut) {
       if (quiet(facts) && (facts || current.fenced)) return clearBox(id, current, unheard, timedOut ? "The turn ran out of time." : undefined);
@@ -379,7 +477,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
     if (!current.message) {
       if (current.checkpoint === undefined && clock.now() - current.idleAt < IDLE) return Math.min(5000, current.idleAt + IDLE - clock.now());
       // It ends by itself, with a Stop, or when another conversation needs the room.
-      if (current.checkpoint === undefined && store.read((tx) => goesOn(tx, id))) return 5000;
+      if (current.checkpoint === undefined && store.read((tx) => lasts(tx, id))) return 5000;
       if (current.checkpoint !== undefined && clock.now() - current.checkpoint > 120_000) {
         update(id, box.id, (tx, latest) => keep(tx, latest, { ...latest, box: { ...latest.box, stop: true } }));
         return 0;
@@ -388,20 +486,7 @@ export function mainWork({ store, clock, backend, vault, agents }: Ports) {
       await sendAgentCommand(backend, current.id, current.cursor, { do: "checkpoint", id: `checkpoint/${box.id}`, turn: current.turn }, () => !get(id)?.box?.stop).catch(() => undefined);
       return WAIT;
     }
-    if (!current.handed) {
-      const message = store.read((tx) => {
-        const entry = current.message && tx.table("chat_messages").get(current.message);
-        return entry && { id: entry.id, text: explainerMask(tx, vault)(prompt(tx, row, entry)) };
-      });
-      if (message) {
-        const sent = await sendAgentCommand(backend, current.id, current.cursor, { do: "message", id: message.id, text: message.text, ownerAnswer: true }, () => {
-          const latest = get(id)?.box;
-          return allowed() && latest?.id === current.id && !latest.stop && latest.message === message.id;
-        }).catch(() => undefined);
-        if (sent?.done) reached("server.chat_sent");
-      }
-    }
-    return WAIT;
+    return current.handed ? WAIT : hand(id, current, current.message, allowed);
   }
   return { work, recover };
 }

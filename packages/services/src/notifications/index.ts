@@ -1,11 +1,12 @@
-import { ok, type PushItem, type PushNotice, type RunTriggerEnding, refuse, notificationRules as rules, type UserId } from "@runvo/core";
-import type { Clock, Ports, ReadTx, Row, Tx } from "@runvo/ports";
+import { failureText, ok, type PushItem, type PushNotice, type RunTriggerEnding, refuse, notificationRules as rules, type UserId } from "@runvo/core";
+import type { Clock, Ports, ReadTx, Row, Tx, Vault } from "@runvo/ports";
+import { explainerMask, maskRunText } from "../connections";
 import type { Handles } from "../interfaces";
 import { ownerOf } from "../people";
 import { unfinished } from "../projects";
-import { runEnding } from "../runs/ending";
+import { causeOf, runEnding } from "../runs/ending";
 import { projectNotices } from "./project";
-import { telegramAsk } from "./telegram/messages";
+import { privateRun, telegramAsk, visibleTelegramText } from "./telegram/messages";
 import { telegramSettings } from "./telegram/settings";
 import { runWebhook, webhookHandlers } from "./webhooks";
 
@@ -161,14 +162,25 @@ export function notificationHandlers(ports: Ports, session: string): Handles<"no
   };
 }
 
-function message(tx: ReadTx, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
+/** The step that failed and its last words. */
+function whyFailed(tx: ReadTx, vault: Vault | undefined, run: Row<"runs">): { why?: string } {
+  const attempt = causeOf(run, "failed");
+  if (!attempt?.words || privateRun(tx, run)) return {};
+  const text = `${attempt.step}: ${failureText(attempt)}`;
+  return { why: visibleTelegramText(explainerMask(tx, vault)(maskRunText(tx, vault, run.id)(text))) };
+}
+
+function message(tx: ReadTx, vault: Vault | undefined, batch: Batch, active: NonNullable<Batch["active"]>, now: number) {
   const items = active.items.flatMap<PushNotice>((item) => {
     if ("backup" in item) return [{ kind: "backup", text: item.backup }];
     if ("test" in item) return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
-    if ("failed" in item) return tx.table("runs").get(item.failed)?.state === "failed" ? [{ kind: "failed", run: item.failed }] : [];
+    if ("failed" in item) {
+      const run = tx.table("runs").get(item.failed);
+      return run?.state === "failed" ? [{ kind: "failed", run: item.failed, ...whyFailed(tx, vault, run) }] : [];
+    }
     if ("ended" in item) {
       const run = tx.table("runs").get(item.ended);
-      return run && runEnding(run) === item.ending ? [{ kind: "ending", ending: item.ending, run: item.ended }] : [];
+      return run && runEnding(run) === item.ending ? [{ kind: "ending", ending: item.ending, run: item.ended, ...(item.ending === "failed" && whyFailed(tx, vault, run)) }] : [];
     }
     const row = tx.table("asks").get(item.ask);
     if (!row || !rules.waits(row.state, row.until, now) || !row.mayAnswer.includes(batch.user)) return [];
@@ -200,7 +212,7 @@ export async function sendPush({ store, clock, push, vault }: Ports, id: string,
         .map((row) => row.id),
       failures: 0,
     };
-    const content = message(tx, batch, active, now);
+    const content = message(tx, vault, batch, active, now);
     const devices = active.devices.flatMap((device) => {
       const row = tx.table("push_subscriptions").get(device);
       return row?.user === batch.user ? [row] : [];

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { type Activity, type AskId, id as idType, ok, type Result, type SessionCheck } from "@runvo/core";
 import { AGENT_HOMES } from "@runvo/protocol";
 import { short } from "../claude/activity";
@@ -304,11 +305,12 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
 
   return ok<AgentSession>({
     events: said.stream,
-    async send(text, id) {
+    async send(text, id, pictures = []) {
+      const input = [{ type: "text", text, text_elements: [] }, ...pictures.map(({ path }) => ({ type: "localImage", path: join(folder, path) }))];
       lastMessage = id;
       ++sending;
       try {
-        await wire.request("turn/start", { threadId: session, clientUserMessageId: uuidOf(id), ...(options.learner && { environments: [] }), input: [{ type: "text", text, text_elements: [] }] });
+        await wire.request("turn/start", { threadId: session, clientUserMessageId: uuidOf(id), ...(options.learner && { environments: [] }), input });
       } catch {
         // Spool already says it was handed over. Ending the process leaves the turn unclear.
         if (open) cli.kill();
