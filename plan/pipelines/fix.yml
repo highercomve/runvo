@@ -131,7 +131,13 @@ steps:
         echo "Bun could not be installed. Check access to the npm registry and available disk space." >&2
         exit 75
       }
-      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc > /tmp/install.log 2>&1 || {
+        cat /tmp/install.log
+        # A lock file that doesn't fit is a fault of the code. A registry that doesn't answer isn't.
+        grep -qE 'downloading tarball|GET .* - (429|5[0-9][0-9])|[Nn]o ?[Ss]pace ?[Ll]eft|ENOSPC' /tmp/install.log || exit 1
+        echo "The packages could not be downloaded. Check access to the npm registry and available disk space." >&2
+        exit 75
+      }
   # The repairer sees a fault of the real pages as the reviewers did. Without a browser it can still repair the rest.
   - id: browser
     type: script

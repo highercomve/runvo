@@ -941,7 +941,10 @@ test("Telegram commands show live and recent runs, require confirmation for star
   expect(use(await f.call("run.list", {})).items[0]?.state).toBe("waiting");
   f.tap("Stop run", stop);
   await f.until(() => f.remote.feedback.length === 3, "stop reply");
-  expect(use(await f.call("run.list", {})).items[0]?.state).toBe("stopped");
+  expect(use(await f.call("run.list", {})).items[0]).toMatchObject({
+    state: "stopped",
+    stop: expect.stringMatching(/^Stopped by .+ · Telegram · /),
+  });
   f.remote.text("/runs");
   await f.until(() => f.remote.sent.some(({ text }) => text.includes("Last ended")), "recent runs");
   expect(f.remote.sent.find(({ text }) => text.includes("Last ended"))?.text).toContain(
@@ -952,11 +955,26 @@ test("Telegram commands show live and recent runs, require confirmation for star
     const basis = String(f.store.read((tx) => tx.table("runs").get(run)?.facts.basis));
     use(await f.call("run.press", { id: run, button: "stop_run", basis }));
     await f.tick(1000);
+    if (name === "Newest")
+      f.store.change((tx) => {
+        const row = tx.table("runs").get(run);
+        if (!row) throw new Error("No run.");
+        const attempts = row.facts.attempts.map((attempt) => ({
+          ...attempt,
+          state: "failed" as const,
+          couldntCheck: true as const,
+          reason: "Chromium is missing.",
+        }));
+        const facts = { ...row.facts, wantStop: false, attempts };
+        tx.table("runs").replace(row, { ...row, state: "failed", facts });
+      });
   }
   f.remote.text("/runs");
   await f.until(() => f.remote.sent.some(({ text }) => text.includes("Newest")), "the last three");
   const ended =
     f.remote.sent.find(({ text }) => text.includes("Newest"))?.text.split("Last ended")[1] ?? "";
+  expect(ended).toMatch(/couldn’t check · Newest\n.*: Chromium is missing\./);
+  expect(ended).not.toContain("failed");
   expect(["Newest", "Newer", "Older", "Oldest"].map((name) => ended.indexOf(name) > 0)).toEqual([
     true,
     true,

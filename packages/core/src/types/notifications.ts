@@ -85,13 +85,7 @@ export type WebhookMessage =
       state: "waiting";
     };
 
-export const telegramNotices = [
-  "failed",
-  "unclear",
-  "waiting",
-  "succeeded",
-  "couldnt_check",
-] as const;
+export const telegramNotices = ["failed", "unclear", "waiting", "succeeded"] as const;
 export type TelegramNotice = (typeof telegramNotices)[number];
 
 export type TelegramPreferences = {

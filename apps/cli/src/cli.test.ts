@@ -26,13 +26,14 @@ afterEach(() => {
 /** Runs the program. `during` gets a function that presses Ctrl+C. */
 async function runvo(
   argv: string[],
-  { key = KEY, during = (_quit: () => void): unknown => undefined } = {},
+  { key = KEY, color = false, during = (_quit: () => void): unknown => undefined } = {},
 ) {
   let out = "";
   let err = "";
   let quit = () => {};
   const work = runCli(argv, {
     configDir: dir,
+    color,
     stdout: async (text) => {
       out += text;
     },
@@ -195,6 +196,17 @@ test("the list of runs says when there are more, apart from the JSON", async () 
     err: "Only the newest 1 runs are shown.\n",
   });
   expect(JSON.parse((await runvo(["runs", "--json"])).out)).toHaveLength(1);
+});
+
+test("the list of runs names a real failure before a check that couldn't run", async () => {
+  const gap = { name: "types", state: "failed", couldntCheck: true, reason: "volume is in use" };
+  const progress = [gap, { name: "rules", state: "failed", reason: "exit code 1" }];
+  server.answers["run.list"] = () => ({
+    items: [{ id: RUN, state: "failed", name: "Checks", progress }],
+  });
+  const { out } = await runvo(["runs"]);
+  expect(out).toContain("(rules: exit code 1)");
+  expect(out).not.toContain("types");
 });
 
 test("the list of runs says what each is about and why one failed", async () => {
@@ -385,6 +397,9 @@ test("watch reports an unavailable check with its reason and returns 75", async 
     code: 75,
     out: "[step] check: couldn’t check (Chromium is missing.)\n[run] couldn’t check\n",
   });
+  expect((await runvo(["watch", RUN], { color: true })).out).toContain(
+    "[run] \x1b[33mcouldn’t check\x1b[0m",
+  );
 });
 
 test("stop sends a reason and watch shows the recorded stop", async () => {

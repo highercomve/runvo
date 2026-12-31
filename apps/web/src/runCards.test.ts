@@ -61,7 +61,10 @@ test("a running run shows its steps and what its agent does, and a failed one wh
               begin: Date.now() - 30_000,
             }
           : index === 5
-            ? { state: "running" }
+            ? {
+                state: "stopped",
+                reason: "Stopped by Sam · Key Laptop · 2026-12-31T12:00:00.000Z · Maintenance",
+              }
             : {},
     ),
   });
@@ -253,6 +256,7 @@ test("a running run shows its steps and what its agent does, and a failed one wh
         .filter({ hasText: "pull_request" })
         .getByText("Not yet")
         .waitFor();
+      await now.getByText(/^Stopped by Sam · Key Laptop · .*Dec.* · Maintenance$/).waitFor();
       await now.getByRole("button", { name: "Hide steps" }).click();
     }
 

@@ -90,7 +90,7 @@ export type GroupSummary = {
   reason?: string;
   couldntCheck?: true;
   failFast: boolean;
-  barrier: "waiting" | "passed" | "blocked" | "skipped";
+  barrier: "waiting" | "passed" | "blocked" | "unchecked" | "skipped";
   barrierText: string;
   blockedBy: c.StepName[];
 };
@@ -156,7 +156,8 @@ export function summarizeGroup(
     barrier = "passed";
     barrierText = anyActive ? "Waiting for active steps" : "All done · the next step can go on";
   } else if (blockedBy.length > 0) {
-    barrier = "blocked";
+    const unchecked = members.every((m) => !blockedBy.includes(m.name) || m.couldntCheck);
+    barrier = unchecked ? "unchecked" : "blocked";
     barrierText = `Blocked by ${blockedBy.join(", ")}`;
   } else {
     barrier = "waiting";

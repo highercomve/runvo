@@ -234,23 +234,22 @@ async function press(client: Client, id: RunId, button: ButtonName, stopReason?:
 function whyFailed({ state, progress, ending, stop }: RunLine): string | undefined {
   if (stop) return stop;
   if (ending === "couldnt_check") {
-    const issue = progress.find((step) => step.couldntCheck);
+    const issue = progress.find((step) => step.couldntCheck && !step.continuedAnyway);
     return issue?.reason;
   }
-  const step =
-    state === "failed"
-      ? progress.find(
-          (step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway,
-        )
-      : undefined;
+  if (state !== "failed") return undefined;
+  const broken = progress.filter(
+    (step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway,
+  );
+  const step = broken.find((step) => !step.couldntCheck) ?? broken[0];
   const text = step && failureText(step);
   return step && text && `(${step.name}: ${text})`;
 }
 
-/** 0 only if the run succeeded. */
 const couldNotCheck = (io: CliIo) =>
   io.color ? "\x1b[33mcouldn’t check\x1b[0m" : "couldn’t check";
 
+/** 0 only if the run succeeded, 75 if its checks could not run. */
 async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): Promise<number> {
   const quit = new AbortController();
   const stopListening = io.onInterrupt(() => quit.abort());

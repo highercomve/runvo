@@ -57,6 +57,10 @@ function describeRun(ports: Ports, row: RunLine) {
     return !run || privateRun(tx, run);
   });
   if (hidden) return "Run";
+  const issue =
+    row.ending === "couldnt_check"
+      ? row.progress.find((step) => step.couldntCheck && !step.continuedAnyway)
+      : undefined;
   const label = [row.name, row.title].flatMap((text) => (text ? [clean(text)] : [])).join(" · ");
   const step =
     row.state === "failed"
@@ -64,6 +68,7 @@ function describeRun(ports: Ports, row: RunLine) {
           ({ state, words, continuedAnyway }) => state === "failed" && words && !continuedAnyway,
         )
       : undefined;
+  if (issue?.reason) return `${label}\n${visibleTelegramText(`${issue.name}: ${issue.reason}`)}`;
   return step ? `${label}\n${visibleTelegramText(`${step.name}: ${failureText(step)}`)}` : label;
 }
 
@@ -104,7 +109,9 @@ async function command(
         const state =
           row.state === "interrupted" || row.progress.some((step) => step.state === "lost")
             ? "unclear"
-            : row.state;
+            : row.ending === "couldnt_check"
+              ? "couldn’t check"
+              : row.state;
         return `${state} · ${describeRun(ports, row)}${link ? `\n${link}` : ""}`;
       };
       return {

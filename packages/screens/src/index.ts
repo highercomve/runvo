@@ -65,6 +65,7 @@ export {
   type PipelineHooks,
 } from "./pipeline";
 export {
+  brokenStep,
   describeDoing,
   describeLive,
   endedRuns,

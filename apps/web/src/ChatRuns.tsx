@@ -91,7 +91,7 @@ export function ChatRunLine({
               : state === "pending"
                 ? "Waiting"
                 : words.state(state).label}
-            {reason ? ` · ${showHiddenChars(reason)}` : ""}
+            {reason ? ` · ${showHiddenChars(localTimes(reason))}` : ""}
           </li>
         ))}
       </ul>

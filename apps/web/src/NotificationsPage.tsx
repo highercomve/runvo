@@ -14,8 +14,7 @@ import { Notifications } from "./Notifications";
 import { useWatch } from "./useScreen";
 
 const labels: Record<TelegramNotice, string> = {
-  failed: "Run failed",
-  couldnt_check: "Run couldn’t check",
+  failed: "Run failed or couldn’t check",
   unclear: "Run stopped as unclear",
   waiting: "Waiting for you",
   succeeded: "Run succeeded",

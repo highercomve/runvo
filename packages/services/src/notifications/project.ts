@@ -18,7 +18,6 @@ export function projectNotices(
         value === "failed" ||
         value === "succeeded" ||
         value === "unclear" ||
-        value === "couldnt_check" ||
         value === "stopped",
     );
 }
@@ -37,6 +36,7 @@ export function saveProjectNotices(
   else table.add(row);
 }
 
+/** Who wants to hear about failures also hears about checks that couldn't run. */
 export function wantsEnding(
   chosen: readonly (RunTriggerEnding | "waiting")[],
   ending: RunTriggerEnding,

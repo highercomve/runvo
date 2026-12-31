@@ -713,6 +713,12 @@ steps:
   expect(blocked.barrier).toBe("blocked");
   expect(blocked.blockedBy).toEqual(["lint_and_format_check"]);
   expect(blocked.barrierText).toContain("lint_and_format_check");
+  const uncheckedMap = new Map(
+    [...blockedMap].map(([name, step]) => [name, { ...step, couldntCheck: true as const }]),
+  );
+  expect(summarizeGroup([...uncheckedMap.keys()], uncheckedMap, compiled).barrier).toBe(
+    "unchecked",
+  );
 
   const continuedMap = new Map([
     [

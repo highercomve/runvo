@@ -425,7 +425,12 @@ test("Stop everything stops each run", async () => {
   await world.pass(50, () => false);
   expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({
     ok: true,
-    value: { items: [{ state: "stopped" }, { state: "stopped" }] },
+    value: {
+      items: ["one", "two"].map(() => ({
+        state: "stopped",
+        stop: expect.stringContaining("Stop everything"),
+      })),
+    },
   });
 });
 
@@ -1223,6 +1228,8 @@ test.each([
     "ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
   ],
   ["No free network", "No execution network subnets available"],
+  ["Taken port", "Bind for 127.0.0.1:8080 failed: port is already allocated"],
+  ["Taken address", "listen tcp 127.0.0.1:8080: bind: address already in use"],
 ])("%s shows the reason and needs no code explanation", async (_case, reason) => {
   const { world, run, view } = await start(pipeline(script("one")), undefined, (runner) => ({
     async launch(spec) {
@@ -1322,8 +1329,16 @@ test.each(["before recording the ending", "during backoff"] as const)(
     const recovered = world.live();
     world.boot(recovered);
     expect(await world.pass(100, scheduled)).toBe(true);
+    // Its log stays in reach while it waits.
     expect(await view(recovered.services)).toMatchObject({
-      steps: [{ couldntCheck: true, retryAt: expect.any(Number), reason: "Chromium is missing." }],
+      steps: [
+        {
+          couldntCheck: true,
+          retryAt: expect.any(Number),
+          reason: "Chromium is missing.",
+          currentExecution: first,
+        },
+      ],
     });
     expect(world.launched("one")).toHaveLength(1);
     expect(await world.pass(330, () => world.launched("one").length === 2)).toBe(true);

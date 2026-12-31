@@ -117,7 +117,7 @@ function StepMap({ run, now, silent }: { run: RunLine; now?: number; silent?: Se
               return (
                 <div
                   key={step.name}
-                  title={`${showHiddenChars(step.name)}: ${step.couldntCheck ? `Couldn’t check. ${step.reason ?? ""}` : step.continuedAnyway ? "Failed, and the run went on" : words.state(step.state).label}`}
+                  title={`${showHiddenChars(step.name)}: ${step.couldntCheck ? `Couldn’t check. ${step.reason ?? ""}` : step.continuedAnyway ? "Failed, and the run went on" : step.state === "stopped" && step.reason ? localTimes(step.reason) : words.state(step.state).label}`}
                 >
                   <div
                     className={`bar ${silent?.has(step.name) ? "bar-full" : bar}`}
@@ -222,8 +222,12 @@ function StepList({ run, now, silent }: { run: RunLine; now: number; silent: Set
         >
           {column.steps.map((step) => {
             const { sign, color } = look(step);
+            const ended = step.state === "stopped" || step.couldntCheck ? step.reason : undefined;
             return (
-              <div key={step.name} className="flex items-baseline justify-between gap-3">
+              <div
+                key={step.name}
+                className="flex flex-wrap items-baseline justify-between gap-x-3"
+              >
                 <span className="min-w-0 break-words" style={{ color }}>
                   {sign || "○"} {showHiddenChars(step.name)}
                 </span>
@@ -240,6 +244,14 @@ function StepList({ run, now, silent }: { run: RunLine; now: number; silent: Set
                     <span style={{ color: "var(--asks-ink)" }}>, no news</span>
                   ) : null}
                 </span>
+                {ended ? (
+                  <span
+                    className="basis-full [overflow-wrap:anywhere]"
+                    style={{ color: "var(--muted)" }}
+                  >
+                    {showHiddenChars(localTimes(ended))}
+                  </span>
+                ) : null}
               </div>
             );
           })}
@@ -486,7 +498,8 @@ export function InLine({ runs, projects, onOpenRun }: Omit<Shown, "client">) {
 
 /** How a run ended. One that went on without a failed step isn't as good as the others. */
 function EndBadge({ run }: { run: RunLine }) {
-  const { broken } = runProgress(run);
+  const { broken, unchecked } = runProgress(run);
+  const failed = broken.length - unchecked;
   if (run.ending === "couldnt_check") return <StateBadge state={run.ending} />;
   if (run.state !== "succeeded" || broken.length === 0) return <StateBadge state={run.state} />;
   return (
@@ -494,7 +507,10 @@ function EndBadge({ run }: { run: RunLine }) {
       className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border border-dashed 2xl:text-sm"
       style={{ color: "var(--asks-ink)", borderColor: "var(--asks-ink)" }}
     >
-      Done, {broken.length} failed
+      Done,{" "}
+      {[failed && `${failed} failed`, unchecked && `${unchecked} not checked`]
+        .filter(Boolean)
+        .join(", ")}
     </span>
   );
 }
@@ -514,7 +530,7 @@ function RunRow({
   const { note, broken } = runProgress(run);
   const title = showHiddenChars(run.title ?? run.name);
   return (
-    <div className="card-open relative w-full px-4 py-3 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[7rem_minmax(0,3fr)_minmax(10rem,2fr)_auto] items-center gap-x-4 gap-y-2">
+    <div className="card-open relative w-full px-4 py-3 grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[8.5rem_minmax(0,3fr)_minmax(10rem,2fr)_auto] items-center gap-x-4 gap-y-2">
       <button
         type="button"
         onClick={() => onOpen()}

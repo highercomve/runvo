@@ -600,12 +600,13 @@ export function PageShell({
 }
 
 const barrierStyles: Record<
-  "waiting" | "passed" | "blocked" | "skipped",
+  "waiting" | "passed" | "blocked" | "unchecked" | "skipped",
   { bg: string; color: string; border: string }
 > = {
   waiting: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
   passed: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },
   blocked: { bg: "var(--bad-soft)", color: "var(--bad)", border: "var(--bad)" },
+  unchecked: { bg: "var(--asks-soft)", color: "var(--asks-ink)", border: "var(--asks)" },
   skipped: { bg: "var(--quiet-soft)", color: "var(--muted)", border: "var(--line)" },
 };
 

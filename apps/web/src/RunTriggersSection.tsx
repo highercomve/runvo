@@ -304,7 +304,9 @@ export function RunTriggersSection({ client, project, pipeline, inputRules }: Pr
               <div className="min-w-0 break-words">
                 <h3 className="font-semibold text-sm">{name}</h3>
                 <p className="text-xs" style={{ color: "var(--muted)" }}>
-                  {settings.value.endings.join(", ")}
+                  {settings.value.endings
+                    .map((one) => (one === "couldnt_check" ? "couldn’t check" : one))
+                    .join(", ")}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

@@ -328,6 +328,19 @@ function stepView(
   const ask = asks.find((item) => item.attempt === attempt?.id);
   const own = executions.filter((entry) => !entry.explanation && entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
+  // While a check waits to be tried again, or was stopped then, its last try is what there is to read.
+  const before =
+    attempt &&
+    !current &&
+    facts.attempts.findLast(
+      (old) =>
+        old.step === step.id &&
+        old.epoch === attempt.epoch &&
+        old.id !== attempt.id &&
+        old.couldntCheck,
+    );
+  const shown =
+    current ?? (before ? own.findLast((entry) => entry.attempt === before.id) : undefined);
   const used = own.findLast(
     (entry) =>
       entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started",
@@ -433,7 +446,7 @@ function stepView(
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
-    ...(current && { currentExecution: current.id }),
+    ...(shown && { currentExecution: shown.id }),
     ...((used?.memories?.entries.length || used?.fittingKnowledge?.length) && {
       memories: [
         ...new Set(

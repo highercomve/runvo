@@ -234,7 +234,7 @@ test("the parallel try group follows the checks and skips without a page change"
   expect(prepare.when).toEqual({ "steps.try-scope.output.required": true });
   expect(group.when).toEqual({ "steps.try-browser.status": "succeeded" });
   expect(group.parallel.map(({ id }) => id)).toEqual(["try-phone", "try-much", "try-interruptions", "try-access"]);
-  expect(group.parallel.every((step) => step.type === "agent" && step.workspace === "read_only" && step.max_tool_calls === 150)).toBe(true);
+  expect(group.parallel.every((step) => step.type === "agent" && step.workspace === "read_only" && step.max_tool_calls === 300)).toBe(true);
   const duration = (step: { timeout?: string }) => parseDuration(step.timeout ?? "") ?? Infinity;
   expect(duration(scope) + duration(prepare) + Math.max(...group.parallel.map((step) => duration("timeout" in step ? step : {})))).toBeLessThanOrEqual(25 * 60_000);
 });
