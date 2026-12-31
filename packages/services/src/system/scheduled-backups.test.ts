@@ -13,9 +13,22 @@ function world() {
   const store = fakeStore();
   const clock = fakeClock(start);
   const calls: { automatic: boolean; at: number }[] = [];
-  const state: { lastGood?: number; error?: string; unchanged?: boolean; published?: { at: number; slot: number }[]; blocked?: string; inspectionError?: string } = {};
+  const state: {
+    lastGood?: number;
+    error?: string;
+    unchanged?: boolean;
+    published?: { at: number; slot: number }[];
+    blocked?: string;
+    inspectionError?: string;
+  } = {};
   function open() {
-    const { system } = makeServices({ store, clock, backend: fakeBackend(), files: fakeFiles(), logs: fakeLogs() });
+    const { system } = makeServices({
+      store,
+      clock,
+      backend: fakeBackend(),
+      files: fakeFiles(),
+      logs: fakeLogs(),
+    });
     system.configureBackup({
       backupsDir: "/test",
       createBackup: async ({ to }) => ({ path: to, size: 1, sealed: true }),
@@ -28,7 +41,8 @@ function world() {
             automaticBytes: 0,
             totalBytes: 0,
             freeBytes: 10000,
-            lastGood: state.lastGood === undefined ? undefined : { name: "local.rvb", at: state.lastGood },
+            lastGood:
+              state.lastGood === undefined ? undefined : { name: "local.rvb", at: state.lastGood },
             published: state.published,
             blocked: state.blocked,
           };
@@ -38,14 +52,25 @@ function world() {
           if (state.error) throw new Error(state.error);
           if (state.unchanged) return undefined;
           state.lastGood = at;
-          return { name: "local.rvb", source: automatic ? "automatic" : "manual", sealed: true, size: 1, at };
+          return {
+            name: "local.rvb",
+            source: automatic ? "automatic" : "manual",
+            sealed: true,
+            size: 1,
+            at,
+          };
         },
       },
     });
     return system;
   }
-  store.change((tx) => tx.table("users").add({ id: owner.actor.user, name: "Owner", secret: "", createdAt: start }));
-  const confirm = () => store.change((tx) => tx.table("settings").add({ id: "recovery", value: { confirmedAt: clock.now() } }));
+  store.change((tx) =>
+    tx.table("users").add({ id: owner.actor.user, name: "Owner", secret: "", createdAt: start }),
+  );
+  const confirm = () =>
+    store.change((tx) =>
+      tx.table("settings").add({ id: "recovery", value: { confirmedAt: clock.now() } }),
+    );
   return { store, clock, calls, state, open, confirm };
 }
 
@@ -63,7 +88,12 @@ test("waits for the owner's 04:00 and catches up once on restart", async () => {
   await Promise.all([restarted.tickBackups(), restarted.tickBackups()]);
   await restarted.tickBackups();
   expect(w.calls).toHaveLength(2);
-  expect(await restarted["system.backups"](owner, {}, request)).toMatchObject({ value: { last: { text: "Backup saved." }, settings: { hour: 4, frequency: "daily", limitBytes: 2_000_000_000 } } });
+  expect(await restarted["system.backups"](owner, {}, request)).toMatchObject({
+    value: {
+      last: { text: "Backup saved." },
+      settings: { hour: 4, frequency: "daily", limitBytes: 2_000_000_000 },
+    },
+  });
 });
 
 test("a confirmed key and a live installation permit scheduling; off and weekly use saved settings", async () => {
@@ -71,7 +101,9 @@ test("a confirmed key and a live installation permit scheduling; off and weekly 
   let system = w.open();
   w.clock.pass(hour);
   await system.tickBackups();
-  expect(await system["system.backups"](owner, {}, request)).toMatchObject({ value: { recoveryRequired: true } });
+  expect(await system["system.backups"](owner, {}, request)).toMatchObject({
+    value: { recoveryRequired: true },
+  });
   expect(w.calls).toHaveLength(0);
   w.confirm();
   w.store.change((tx) => tx.table("settings").add({ id: "standby", value: {} }));
@@ -79,10 +111,19 @@ test("a confirmed key and a live installation permit scheduling; off and weekly 
   w.clock.pass(day);
   await system.tickBackups();
   expect(w.calls).toHaveLength(0);
-  const weekly = { frequency: "weekly" as const, hour: 6, timeZone: "America/New_York", limitBytes: 500 };
-  expect(await system["system.backup_settings"](owner, weekly, request)).toMatchObject({ ok: false });
+  const weekly = {
+    frequency: "weekly" as const,
+    hour: 6,
+    timeZone: "America/New_York",
+    limitBytes: 500,
+  };
+  expect(await system["system.backup_settings"](owner, weekly, request)).toMatchObject({
+    ok: false,
+  });
   w.store.change((tx) => tx.table("settings").remove("standby"));
-  expect(await system["system.backup_settings"](owner, weekly, request)).toMatchObject({ ok: true });
+  expect(await system["system.backup_settings"](owner, weekly, request)).toMatchObject({
+    ok: true,
+  });
   await system.tickBackups();
   expect(w.calls).toHaveLength(0);
   w.clock.pass(hour + 60_000);
@@ -94,7 +135,9 @@ test("a confirmed key and a live installation permit scheduling; off and weekly 
   expect(w.calls).toHaveLength(1);
   await system["system.backup_now"](owner, {}, request);
   expect(w.calls.at(-1)?.automatic).toBe(false);
-  expect(await system["system.backup"](owner, {}, request)).toMatchObject({ value: { path: "local.rvb" } });
+  expect(await system["system.backup"](owner, {}, request)).toMatchObject({
+    value: { path: "local.rvb" },
+  });
 });
 
 test("unchanged checks keep a verified backup current while it exists", async () => {
@@ -105,11 +148,17 @@ test("unchanged checks keep a verified backup current while it exists", async ()
   w.state.unchanged = true;
   w.clock.pass(4 * day);
   await system.tickBackups();
-  expect(await system["system.status"](owner, {}, request)).not.toHaveProperty("value.backupProblem");
-  expect(await system["system.backups"](owner, {}, request)).toMatchObject({ value: { last: { text: "Nothing changed since the last backup." } } });
+  expect(await system["system.status"](owner, {}, request)).not.toHaveProperty(
+    "value.backupProblem",
+  );
+  expect(await system["system.backups"](owner, {}, request)).toMatchObject({
+    value: { last: { text: "Nothing changed since the last backup." } },
+  });
   w.state.lastGood = undefined;
   await system.tickBackups();
-  expect(await system["system.status"](owner, {}, request)).toMatchObject({ value: { backupProblem: "The last good backup is overdue." } });
+  expect(await system["system.status"](owner, {}, request)).toMatchObject({
+    value: { backupProblem: "The last good backup is overdue." },
+  });
 });
 
 test("one alert is queued when a device becomes available and remains deduplicated during a size block", async () => {
@@ -122,7 +171,17 @@ test("one alert is queued when a device becomes available and remains deduplicat
   const batches = () => w.store.read((tx) => tx.table("push_batches").find());
   const desktop = () => w.store.read((tx) => tx.table("desktop_notifications").find());
   expect(batches()).toHaveLength(0);
-  w.store.change((tx) => tx.table("api_keys").add({ id: w.clock.newId(), user: owner.actor.user, name: "Desktop", may: "desktop_notifications", hash: "", projects: "all", createdAt: w.clock.now() }));
+  w.store.change((tx) =>
+    tx.table("api_keys").add({
+      id: w.clock.newId(),
+      user: owner.actor.user,
+      name: "Desktop",
+      may: "desktop_notifications",
+      hash: "",
+      projects: "all",
+      createdAt: w.clock.now(),
+    }),
+  );
   await system.tickBackups();
   expect(desktop()).toHaveLength(1);
   expect(batches()).toHaveLength(0);
@@ -154,16 +213,28 @@ test("scheduled failures are audited; disabling backups or recovering the folder
   w.state.inspectionError = "Could not read the backup folder.";
   w.clock.pass(hour);
   await system.tickBackups();
-  expect(await system["system.status"](owner, {}, request)).toMatchObject({ value: { backupProblem: w.state.inspectionError } });
+  expect(await system["system.status"](owner, {}, request)).toMatchObject({
+    value: { backupProblem: w.state.inspectionError },
+  });
   w.state.inspectionError = undefined;
   w.state.error = "The disk is full.";
   await system.tickBackups();
-  expect(w.store.read((tx) => tx.table("audit").find())).toContainEqual(expect.objectContaining({ action: "system.backup_scheduled", allowed: false, about: w.state.error }));
+  expect(w.store.read((tx) => tx.table("audit").find())).toContainEqual(
+    expect.objectContaining({
+      action: "system.backup_scheduled",
+      allowed: false,
+      about: w.state.error,
+    }),
+  );
   const settings = { frequency: "off" as const, hour: 4, timeZone: "UTC", limitBytes: 1000 };
   await system["system.backup_settings"](owner, settings, request);
-  expect(await system["system.status"](owner, {}, request)).not.toHaveProperty("value.backupProblem");
+  expect(await system["system.status"](owner, {}, request)).not.toHaveProperty(
+    "value.backupProblem",
+  );
   await system["system.backup_now"](owner, {}, request);
-  expect(await system["system.status"](owner, {}, request)).toMatchObject({ value: { backupProblem: "The disk is full." } });
+  expect(await system["system.status"](owner, {}, request)).toMatchObject({
+    value: { backupProblem: "The disk is full." },
+  });
 });
 
 test("a restart counts only the archive for the same appointment", async () => {
@@ -179,16 +250,28 @@ test("a restart counts only the archive for the same appointment", async () => {
   w.state.published = [{ slot: start + day + 60_000, at }];
   await w.open().tickBackups();
   expect(w.calls).toHaveLength(1);
-  expect(await restarted["system.backups"](owner, {}, request)).toMatchObject({ value: { last: { at, text: "Backup saved." } } });
+  expect(await restarted["system.backups"](owner, {}, request)).toMatchObject({
+    value: { last: { at, text: "Backup saved." } },
+  });
 });
 
 test("an existing owner adopts the browser zone once and explicit settings take precedence", async () => {
   const w = world();
   const system = w.open();
-  expect(await system["system.status"](owner, {}, request)).toMatchObject({ value: { backupTimeZoneNeeded: true } });
+  expect(await system["system.status"](owner, {}, request)).toMatchObject({
+    value: { backupTimeZoneNeeded: true },
+  });
   await system["system.backup_settings"](owner, { browserTimeZone: "Asia/Tokyo" }, request);
   await system["system.backup_settings"](owner, { browserTimeZone: "UTC" }, request);
-  expect(await system["system.backups"](owner, {}, request)).toMatchObject({ value: { settings: { timeZone: "Asia/Tokyo" } } });
-  await system["system.backup_settings"](owner, { frequency: "daily", hour: 4, timeZone: "UTC", limitBytes: 500 }, request);
-  expect(await system["system.backups"](owner, {}, request)).toMatchObject({ value: { settings: { timeZone: "UTC" } } });
+  expect(await system["system.backups"](owner, {}, request)).toMatchObject({
+    value: { settings: { timeZone: "Asia/Tokyo" } },
+  });
+  await system["system.backup_settings"](
+    owner,
+    { frequency: "daily", hour: 4, timeZone: "UTC", limitBytes: 500 },
+    request,
+  );
+  expect(await system["system.backups"](owner, {}, request)).toMatchObject({
+    value: { settings: { timeZone: "UTC" } },
+  });
 });

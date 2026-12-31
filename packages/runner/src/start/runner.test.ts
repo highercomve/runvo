@@ -6,7 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ExecutionId, id, savedTool } from "@runvo/core";
 import { fakeDisk, fakeNetworks, fakeStepFiles } from "@runvo/fakes";
-import { explainerHosts, type LaunchSpec, launchSpec, SHIM_FILES, type ShimEvent } from "@runvo/protocol";
+import {
+  explainerHosts,
+  type LaunchSpec,
+  launchSpec,
+  SHIM_FILES,
+  type ShimEvent,
+} from "@runvo/protocol";
 import type { ContainerFacts, Images } from "../interfaces";
 import { agentFiles, loginPath } from "./agent-files";
 import { LogProblem, nameOf, type RunnerContainers } from "./containers";
@@ -43,7 +49,14 @@ function specOf(change: object = {}): LaunchSpec {
 }
 
 function setUp() {
-  type Box = { state: ContainerFacts["state"]; exit?: number; endedAt?: number; oom?: boolean; wrote?: number; begins?: number | "gone" | "unreadable" | "empty" };
+  type Box = {
+    state: ContainerFacts["state"];
+    exit?: number;
+    endedAt?: number;
+    oom?: boolean;
+    wrote?: number;
+    begins?: number | "gone" | "unreadable" | "empty";
+  };
   const boxes = new Map<string, Box>();
   const asked: string[] = [];
   const docker: {
@@ -87,14 +100,22 @@ function setUp() {
       asked.push(how);
       const answer = await docker.signal(id);
       if (answer !== undefined) return answer;
-      if (how === "kill" || docker.term) boxes.set(id, { ...boxes.get(id), state: "exited", exit: 137 });
+      if (how === "kill" || docker.term)
+        boxes.set(id, { ...boxes.get(id), state: "exited", exit: 137 });
       return true;
     },
     async look(id) {
       reach();
       const box = boxes.get(id);
       docker.looked?.();
-      return { id, state: box?.state ?? "missing", started: box?.state === "running" || box?.state === "exited", exit: box?.exit, endedAt: box?.endedAt, oom: box?.oom };
+      return {
+        id,
+        state: box?.state ?? "missing",
+        started: box?.state === "running" || box?.state === "exited",
+        exit: box?.exit,
+        endedAt: box?.endedAt,
+        oom: box?.oom,
+      };
     },
     async remove(id) {
       reach();
@@ -104,7 +125,8 @@ function setUp() {
     async *log() {},
     wroteMoreThan: async (id, bytes) => {
       reach();
-      while (boxes.get(id)?.state === "running" && (boxes.get(id)?.wrote ?? 0) <= bytes) await Bun.sleep(20);
+      while (boxes.get(id)?.state === "running" && (boxes.get(id)?.wrote ?? 0) <= bytes)
+        await Bun.sleep(20);
       return (boxes.get(id)?.wrote ?? 0) > bytes;
     },
     async beginning(id) {
@@ -116,10 +138,16 @@ function setUp() {
     },
     async list() {
       reach();
-      return [...boxes.keys()].map((id) => ({ id, execution: executionId.parse(id.slice("runvo-".length)) }));
+      return [...boxes.keys()].map((id) => ({
+        id,
+        execution: executionId.parse(id.slice("runvo-".length)),
+      }));
     },
     installations: async () => [],
-    claimLive: async (firstOriginal) => ({ ok: true, value: { container: `runvo-live-${firstOriginal}` } }),
+    claimLive: async (firstOriginal) => ({
+      ok: true,
+      value: { container: `runvo-live-${firstOriginal}` },
+    }),
     releaseLive: async () => null,
     witness: async () => docker.witness,
     proxy: async () => docker.proxy,
@@ -147,33 +175,68 @@ function setUp() {
   const networks = fakeNetworks();
   const files = fakeStepFiles();
   /** Also what happens after a crash: the journal and Docker are all that is left. */
-  async function boot(agents?: ReturnType<typeof agentFiles>, tools?: StartParts["tools"], helperImage?: string) {
+  async function boot(
+    agents?: ReturnType<typeof agentFiles>,
+    tools?: StartParts["tools"],
+    helperImage?: string,
+  ) {
     const gate = makeGate({ journal });
     await gate.atBoot();
     const disk = fakeDisk(() => docker.freeMb);
-    return makeRunner({ journal, gate, containers, images, networks, files, disk, agents, tools, helperImage }, 0.3, 0.6);
+    return makeRunner(
+      { journal, gate, containers, images, networks, files, disk, agents, tools, helperImage },
+      0.3,
+      0.6,
+    );
   }
+
   /** An execution as an earlier runner left it. */
-  function left(state: Entry["state"], box?: ContainerFacts["state"], more: Partial<Entry> = {}, exit?: number, extra: Partial<Box> = {}): ExecutionId {
+  function left(
+    state: Entry["state"],
+    box?: ContainerFacts["state"],
+    more: Partial<Entry> = {},
+    exit?: number,
+    extra: Partial<Box> = {},
+  ): ExecutionId {
     const { execution } = specOf();
     const containerId = state === "unknown" ? undefined : nameOf(execution);
-    journal.write({ execution, key: execution, epoch: 1, owner: "run/build", state, containerId, witness: "boot 1", ...more });
+    journal.write({
+      execution,
+      key: execution,
+      epoch: 1,
+      owner: "run/build",
+      state,
+      containerId,
+      witness: "boot 1",
+      ...more,
+    });
     if (box) boxes.set(nameOf(execution), { state: box, exit, ...extra });
     return execution;
   }
   return { boxes, asked, docker, journal, networks, files, images, boot, left };
 }
+
 async function until(check: () => unknown): Promise<void> {
-  for (const end = Date.now() + 30_000; !(await check()); await Bun.sleep(20)) if (Date.now() > end) throw new Error("it didn't happen");
+  for (const end = Date.now() + 30_000; !(await check()); await Bun.sleep(20))
+    if (Date.now() > end) throw new Error("it didn't happen");
 }
-const over = (runner: Awaited<ReturnType<ReturnType<typeof setUp>["boot"]>>, execution: ExecutionId) =>
-  until(async () => ["over", "never_started"].includes((await runner.inspect(execution))?.state ?? "")).then(() => runner.inspect(execution));
+
+const over = (
+  runner: Awaited<ReturnType<ReturnType<typeof setUp>["boot"]>>,
+  execution: ExecutionId,
+) =>
+  until(async () =>
+    ["over", "never_started"].includes((await runner.inspect(execution))?.state ?? ""),
+  ).then(() => runner.inspect(execution));
 
 test.concurrent("a script that handles a child's OOM still succeeds and keeps its result", async () => {
   const lab = setUp();
   const execution = lab.left("start_sent", "exited", {}, 0, { oom: true });
   const runner = await lab.boot();
-  expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: true }, result: "complete" });
+  expect(await over(runner, execution)).toMatchObject({
+    ending: { known: true, success: true },
+    result: "complete",
+  });
 });
 
 test.concurrent("throwaway folders are deleted before the step's files are saved to the disk", async () => {
@@ -200,7 +263,10 @@ test.concurrent("fenced, no start sent: quiet, and removed also when it appears 
   const { execution } = specOf();
   await runner.stop(execution, "stopped");
   expect(await runner.inspect(execution)).toMatchObject({ state: "never_started", why: "stopped" });
-  expect(await runner.launch(specOf({ execution }))).toMatchObject({ admitted: true, facts: { state: "never_started" } });
+  expect(await runner.launch(specOf({ execution }))).toMatchObject({
+    admitted: true,
+    facts: { state: "never_started" },
+  });
   await until(() => t.journal.row(execution)?.cleaned);
   t.boxes.set(nameOf(execution), { state: "created" });
   await until(() => t.boxes.size === 0);
@@ -212,14 +278,21 @@ test.concurrent("fenced, start sent, running: asked to end, then killed", async 
   const execution = t.left("fenced_started", "running", { reason: "stopped" });
   const facts = await over(await t.boot(), execution);
   expect(t.asked.slice(0, 2)).toEqual(["term", "kill"]);
-  expect(facts).toMatchObject({ state: "over", ending: { known: true, success: false, endedBeforeSignal: false, reason: "stopped" } });
+  expect(facts).toMatchObject({
+    state: "over",
+    ending: { known: true, success: false, endedBeforeSignal: false, reason: "stopped" },
+  });
 });
 test.concurrent("fenced, start sent, still created: removed, ends as recorded, may have run", async () => {
   const t = setUp();
   const execution = t.left("fenced_started", "created", { reason: "stopped" });
   const facts = await over(await t.boot(), execution);
   expect(t.boxes.size).toBe(0);
-  expect(facts).toMatchObject({ state: "over", why: "It may have run for a moment.", ending: { known: true, success: false, reason: "stopped" } });
+  expect(facts).toMatchObject({
+    state: "over",
+    why: "It may have run for a moment.",
+    ending: { known: true, success: false, reason: "stopped" },
+  });
 });
 test.concurrent("create sent, no reply: fenced, never started, and the next generation may start", async () => {
   const t = setUp();
@@ -251,7 +324,11 @@ test.concurrent("start sent, no reply, has started: followed to its result, neve
   await runner.launch(spec);
   await until(async () => (await runner.inspect(spec.execution))?.state === "running");
   t.boxes.set(nameOf(spec.execution), { state: "exited", exit: 0 });
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "over", ending: { known: true, success: true }, result: "complete" });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "over",
+    ending: { known: true, success: true },
+    result: "complete",
+  });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true, facts: { state: "over" } });
   expect(t.asked.filter((what) => what === "start")).toHaveLength(1);
 });
@@ -270,7 +347,11 @@ test.concurrent("start sent, Docker refused: removed, failed with Docker's messa
   const runner = await t.boot();
   const spec = specOf();
   await runner.launch(spec);
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "over", why: "no space left on device", ending: { known: true, success: false, reason: "no space left on device" } });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "over",
+    why: "no space left on device",
+    ending: { known: true, success: false, reason: "no space left on device" },
+  });
   expect(t.boxes.size).toBe(0);
 });
 test.concurrent("only a definitive scratch mount refusal can start a replacement with plain mounts", async () => {
@@ -302,7 +383,9 @@ test.concurrent("only a definitive scratch mount refusal can start a replacement
     };
     const runner = await t.boot();
     await runner.launch(spec);
-    expect(await over(runner, spec.execution)).toMatchObject({ ending: refused ? { known: true, success: true } : { known: false } });
+    expect(await over(runner, spec.execution)).toMatchObject({
+      ending: refused ? { known: true, success: true } : { known: false },
+    });
     expect(fallbacks).toBe(refused ? 1 : 0);
     expect(t.asked.filter((call) => call === "start")).toHaveLength(refused ? 2 : 1);
   }
@@ -311,7 +394,11 @@ test.concurrent("only a definitive scratch mount refusal can start a replacement
 test.concurrent("start sent, id unknown: unclear, and quiet", async () => {
   const t = setUp();
   const execution = t.left("start_sent");
-  expect(await over(await t.boot(), execution)).toMatchObject({ state: "over", ending: { known: false }, log: "lost" });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    state: "over",
+    ending: { known: false },
+    log: "lost",
+  });
 });
 
 test.concurrent("while Docker can't be reached nothing is released, and a Stop still counts", async () => {
@@ -324,23 +411,32 @@ test.concurrent("while Docker can't be reached nothing is released, and a Stop s
   expect(await runner.inspect(execution)).toMatchObject({ state: "running" });
   await expect(runner.cleanup(execution, "saved", "nothing")).rejects.toThrow("still running");
   t.docker.up = true;
-  expect(await over(runner, execution)).toMatchObject({ ending: { success: false, reason: "stopped" } });
+  expect(await over(runner, execution)).toMatchObject({
+    ending: { success: false, reason: "stopped" },
+  });
 });
 test.concurrent("a Stop of a script that had just ended keeps its real result", async () => {
   const t = setUp();
   const execution = t.left("fenced_started", "exited", { reason: "stopped" }, 0);
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: true, success: true, endedBeforeSignal: true } });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: true, success: true, endedBeforeSignal: true },
+  });
 });
 test.concurrent("killed after the signal: it still ends stopped, whatever the exit code", async () => {
   const t = setUp();
   const execution = t.left("fenced_started", "exited", { reason: "stopped", signalled: true }, 0);
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: true, success: false, reason: "stopped" } });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: true, success: false, reason: "stopped" },
+  });
 });
 test.concurrent("an exit code after a restart of Docker proves nothing", async () => {
   const t = setUp();
   const execution = t.left("start_sent", "exited", { ran: true }, 0);
   t.docker.witness = "boot 2";
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: false }, result: "lost" });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: false },
+    result: "lost",
+  });
 });
 test.concurrent("files that can't be saved are never a success", async () => {
   const t = setUp();
@@ -348,14 +444,19 @@ test.concurrent("files that can't be saved are never a success", async () => {
     throw new Error("disk full");
   };
   const execution = t.left("start_sent", "exited", {}, 0);
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: false }, result: "lost" });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: false },
+    result: "lost",
+  });
 });
 test.concurrent("a script that takes too long is ended without the server", async () => {
   const t = setUp();
   const runner = await t.boot();
   const spec = specOf({ limits: { ...specOf().limits, seconds: 0.2 } });
   await runner.launch(spec);
-  expect(await over(runner, spec.execution)).toMatchObject({ ending: { known: true, success: false, reason: "timeout" } });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    ending: { known: true, success: false, reason: "timeout" },
+  });
 });
 
 test.concurrent("a Stop while the container is being created: it never starts", async () => {
@@ -377,7 +478,11 @@ test.concurrent("the same launch again, also under another id, starts nothing tw
   const t = setUp();
   const runner = await t.boot();
   const spec = specOf();
-  await Promise.all([runner.launch(spec), runner.launch(spec), runner.launch({ ...spec, execution: specOf().execution })]);
+  await Promise.all([
+    runner.launch(spec),
+    runner.launch(spec),
+    runner.launch({ ...spec, execution: specOf().execution }),
+  ]);
   await until(async () => (await runner.inspect(spec.execution))?.state === "running");
   expect(t.asked.filter((what) => what === "start")).toHaveLength(1);
 });
@@ -388,17 +493,27 @@ test.concurrent("a new epoch ends the old one and refuses its launches, also aft
   const runner = await t.boot();
   await runner.raise_epoch({ owner: "run/build", epoch: 2 });
   await runner.raise_epoch({ owner: "run/build", epoch: 1 });
-  expect(await over(runner, execution)).toMatchObject({ ending: { success: false, reason: "replaced" } });
-  expect(await (await t.boot()).launch(specOf())).toEqual({ admitted: false, why: "old_epoch", again: false });
+  expect(await over(runner, execution)).toMatchObject({
+    ending: { success: false, reason: "replaced" },
+  });
+  expect(await (await t.boot()).launch(specOf())).toEqual({
+    admitted: false,
+    why: "old_epoch",
+    again: false,
+  });
   expect(await runner.inspect(other)).toMatchObject({ state: "running" });
-  expect(await runner.publish(execution, fileId, { owner: "run/build", epoch: 1 })).toMatchObject({ ok: false });
+  expect(await runner.publish(execution, fileId, { owner: "run/build", epoch: 1 })).toMatchObject({
+    ok: false,
+  });
 });
 test.concurrent("lock is for good and stops everything", async () => {
   const t = setUp();
   const execution = t.left("start_sent", "running");
   await (await t.boot()).lock("the databases don't fit");
   const runner = await t.boot();
-  expect(await over(runner, execution)).toMatchObject({ ending: { success: false, reason: "locked" } });
+  expect(await over(runner, execution)).toMatchObject({
+    ending: { success: false, reason: "locked" },
+  });
   expect(await runner.launch(specOf())).toEqual({ admitted: false, why: "locked", again: false });
 });
 test.concurrent("update mode refuses for now and is quiet once everything is over", async () => {
@@ -421,12 +536,20 @@ test.concurrent("a blocked secret, a login that moved on and the start key of an
   const parsed = specOf({ secrets: [secret] });
   await runner.block({ secret: parsed.secrets[0]?.id, version: 1 });
   expect(await runner.launch(parsed)).toEqual({ admitted: false, why: "blocked", again: false });
-  expect(await runner.launch(specOf({ generation: 2, secrets: [{ ...secret, version: 2 }] }))).toEqual({ admitted: true });
+  expect(
+    await runner.launch(specOf({ generation: 2, secrets: [{ ...secret, version: 2 }] })),
+  ).toEqual({ admitted: true });
   const login = specOf({ generation: 3, login: { id: Bun.randomUUIDv7(), folder: "old" } });
   if (login.login) await runner.use_login(login.login.id, "new");
-  expect(await runner.launch(login)).toEqual({ admitted: false, why: "login_changed", again: true });
+  expect(await runner.launch(login)).toEqual({
+    admitted: false,
+    why: "login_changed",
+    again: true,
+  });
   await runner.launch(specOf({ generation: 4, startKey: "hook/1", run: Bun.randomUUIDv7() }));
-  expect(await runner.launch(specOf({ generation: 5, startKey: "hook/1", run: Bun.randomUUIDv7() }))).toEqual({ admitted: false, why: "other_run", again: false });
+  expect(
+    await runner.launch(specOf({ generation: 5, startKey: "hook/1", run: Bun.randomUUIDv7() })),
+  ).toEqual({ admitted: false, why: "other_run", again: false });
 });
 test.concurrent("an image that isn't approved never runs, and approvals outlive the runner", async () => {
   const t = setUp();
@@ -434,7 +557,10 @@ test.concurrent("an image that isn't approved never runs, and approvals outlive 
   const runner = await t.boot();
   const spec = specOf();
   await runner.launch(spec);
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", why: "The image isn't approved." });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "never_started",
+    why: "The image isn't approved.",
+  });
   expect(t.asked).not.toContain("create");
 });
 test.concurrent("Docker's message never shows a secret", async () => {
@@ -443,9 +569,14 @@ test.concurrent("Docker's message never shows a secret", async () => {
     throw new Refused(400, "invalid environment variable: =hunter2");
   };
   const runner = await t.boot();
-  const spec = specOf({ secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "", value: "hunter2" }] });
+  const spec = specOf({
+    secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "", value: "hunter2" }],
+  });
   await runner.launch(spec);
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", why: "invalid environment variable: =***" });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "never_started",
+    why: "invalid environment variable: =***",
+  });
 });
 test.concurrent("clean-up needs quiet, removes everything and can be repeated", async () => {
   const t = setUp();
@@ -459,7 +590,10 @@ test.concurrent("clean-up needs quiet, removes everything and can be repeated", 
   await runner.cleanup(spec.execution, "saved", "nothing");
   await runner.cleanup(spec.execution, "saved", "nothing");
   expect(t.boxes.size + t.networks.made.size).toBe(0);
-  expect(await runner.launch(spec)).toMatchObject({ admitted: true, facts: { state: "over", cleaned: true } });
+  expect(await runner.launch(spec)).toMatchObject({
+    admitted: true,
+    facts: { state: "over", cleaned: true },
+  });
 });
 
 test.concurrent("after a Stop that couldn't be written nothing starts that was admitted before, and it doesn't stay open", async () => {
@@ -498,7 +632,9 @@ test.concurrent("when a lock can't be written everything gets its signal, also w
   await until(() => signalled.length === 2);
   t.journal.together = together;
   expect(signalled.sort()).toEqual(all.map(nameOf).sort());
-  expect(await Promise.race([runner.stop(specOf().execution, "stopped"), Bun.sleep(2000)])).toEqual({ confirmed: true });
+  expect(await Promise.race([runner.stop(specOf().execution, "stopped"), Bun.sleep(2000)])).toEqual(
+    { confirmed: true },
+  );
 });
 test.concurrent("what was never started and is prepared by nobody is fenced and cleaned, also when that couldn't be written at first", async () => {
   const t = setUp();
@@ -525,7 +661,9 @@ test.concurrent("a script that ended by itself just before the signal keeps its 
     return false;
   };
   const execution = t.left("fenced_started", "running", { reason: "stopped" });
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: true, success: true, endedBeforeSignal: true } });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: true, success: true, endedBeforeSignal: true },
+  });
 });
 test.concurrent("but one that got a signal before a crash of the runner stays stopped, when the next one comes too late", async () => {
   const t = setUp();
@@ -534,7 +672,9 @@ test.concurrent("but one that got a signal before a crash of the runner stays st
     return false;
   };
   const execution = t.left("fenced_started", "running", { reason: "stopped", signalled: true });
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { success: false, reason: "stopped" } });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { success: false, reason: "stopped" },
+  });
 });
 test.concurrent("a script over its log limit is ended, and is no success if it ends first", async () => {
   const t = setUp();
@@ -543,8 +683,14 @@ test.concurrent("a script over its log limit is ended, and is no success if it e
   const ended = t.left("start_sent", "exited", { logMb: 1 }, 0, { wrote: tooMuch });
   const within = t.left("start_sent", "exited", { logMb: 3 }, 0, { wrote: tooMuch });
   const runner = await t.boot();
-  expect(await over(runner, running)).toMatchObject({ log: "complete", ending: { known: true, success: false, endedBeforeSignal: false, reason: "log_limit" } });
-  expect(await over(runner, ended)).toMatchObject({ log: "complete", ending: { known: true, success: false, reason: "log_limit" } });
+  expect(await over(runner, running)).toMatchObject({
+    log: "complete",
+    ending: { known: true, success: false, endedBeforeSignal: false, reason: "log_limit" },
+  });
+  expect(await over(runner, ended)).toMatchObject({
+    log: "complete",
+    ending: { known: true, success: false, reason: "log_limit" },
+  });
   expect(await over(runner, within)).toMatchObject({ log: "complete", ending: { success: true } });
 });
 test.concurrent("a log without its beginning is never a success, also when the script wrote our marker again", async () => {
@@ -553,23 +699,37 @@ test.concurrent("a log without its beginning is never a success, also when the s
   const forged = t.left("start_sent", "exited", { logMb: 1, logBegins: 5 }, 0, { begins: 6 });
   const running = t.left("start_sent", "running", { logMb: 1 }, undefined, { begins: "gone" });
   const runner = await t.boot();
-  for (const execution of [gone, forged, running]) expect(await over(runner, execution)).toMatchObject({ log: "lost", ending: { known: true, success: false, reason: "log_limit" } });
+  for (const execution of [gone, forged, running])
+    expect(await over(runner, execution)).toMatchObject({
+      log: "lost",
+      ending: { known: true, success: false, reason: "log_limit" },
+    });
 });
 test.concurrent("a timeout counts when it was noted, or when the script ended after its deadline", async () => {
   const t = setUp();
   const now = Date.now();
   const noted = t.left("fenced_started", "exited", { reason: "timeout" }, 0);
-  const late = t.left("start_sent", "exited", { seconds: 10, sentAt: now - 20_000 }, 0, { endedAt: now - 9000 });
-  const inTime = t.left("start_sent", "exited", { seconds: 10, sentAt: now - 20_000 }, 0, { endedAt: now - 11_000 });
+  const late = t.left("start_sent", "exited", { seconds: 10, sentAt: now - 20_000 }, 0, {
+    endedAt: now - 9000,
+  });
+  const inTime = t.left("start_sent", "exited", { seconds: 10, sentAt: now - 20_000 }, 0, {
+    endedAt: now - 11_000,
+  });
   const runner = await t.boot();
-  for (const execution of [noted, late]) expect(await over(runner, execution)).toMatchObject({ ending: { known: true, success: false, reason: "timeout" } });
+  for (const execution of [noted, late])
+    expect(await over(runner, execution)).toMatchObject({
+      ending: { known: true, success: false, reason: "timeout" },
+    });
   expect(await over(runner, inTime)).toMatchObject({ ending: { success: true } });
 });
 test.concurrent("when nothing proves that Docker ran on, the ending isn't known", async () => {
   const t = setUp();
   t.docker.witness = undefined;
   const execution = t.left("start_sent", "exited", { witness: undefined }, 0);
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: false }, result: "lost" });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: false },
+    result: "lost",
+  });
 });
 test.concurrent("the refusal of a start never shows a secret", async () => {
   const t = setUp();
@@ -577,7 +737,9 @@ test.concurrent("the refusal of a start never shows a secret", async () => {
     throw new Refused(500, "can't run with hunter2");
   };
   const runner = await t.boot();
-  const spec = specOf({ secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "TOKEN", value: "hunter2" }] });
+  const spec = specOf({
+    secrets: [{ id: Bun.randomUUIDv7(), version: 1, as: "TOKEN", value: "hunter2" }],
+  });
   await runner.launch(spec);
   expect(JSON.stringify(await over(runner, spec.execution))).not.toContain("hunter2");
 });
@@ -586,13 +748,17 @@ test.concurrent("a look during which Docker was restarted counts for nothing", a
   const t = setUp();
   const execution = t.left("start_sent", "running", { ran: true });
   const state = t.boxes.get(nameOf(execution));
-  // It says "running" from before the restart; the restart ends the script; the next question already meets the new Docker.
+  // It says "running" from before the restart; the restart ends the script; the next question
+  // already meets the new Docker.
   t.docker.looked = () => {
     t.docker.looked = undefined;
     t.docker.witness = "boot 2";
     t.boxes.set(nameOf(execution), { ...state, state: "exited", exit: 0 });
   };
-  expect(await over(await t.boot(), execution)).toMatchObject({ ending: { known: false }, result: "lost" });
+  expect(await over(await t.boot(), execution)).toMatchObject({
+    ending: { known: false },
+    result: "lost",
+  });
   expect(t.journal.row(execution)?.witness).toBe("boot 1");
 });
 test.concurrent("a log that may have gaps says why: after a restart, on a full disk, when Docker can't read it", async () => {
@@ -601,15 +767,25 @@ test.concurrent("a log that may have gaps says why: after a restart, on a full d
   const unreadable = t.left("start_sent", "exited", { ran: true }, 0, { begins: "unreadable" });
   const fine = t.left("start_sent", "exited", { ran: true }, 0);
   const runner = await t.boot();
-  expect(await over(runner, restarted)).toMatchObject({ log: "complete", logGap: expect.stringContaining("restarted") });
-  expect(await over(runner, unreadable)).toMatchObject({ log: "lost", logGap: expect.stringContaining("problem with the log"), ending: { success: true } });
+  expect(await over(runner, restarted)).toMatchObject({
+    log: "complete",
+    logGap: expect.stringContaining("restarted"),
+  });
+  expect(await over(runner, unreadable)).toMatchObject({
+    log: "lost",
+    logGap: expect.stringContaining("problem with the log"),
+    ending: { success: true },
+  });
   expect((await over(runner, fine))?.logGap).toBeUndefined();
   t.docker.freeMb = 0;
   const full = specOf();
   await runner.launch(full);
   await until(async () => (await runner.inspect(full.execution))?.logGap);
   t.boxes.set(nameOf(full.execution), { state: "exited", exit: 0 });
-  expect(await over(runner, full.execution)).toMatchObject({ ending: { success: true }, logGap: expect.stringContaining("disk was full") });
+  expect(await over(runner, full.execution)).toMatchObject({
+    ending: { success: true },
+    logGap: expect.stringContaining("disk was full"),
+  });
 });
 
 test("after a restart of the proxy every running step gets its rules back", async () => {
@@ -640,7 +816,12 @@ test("item 1: a saved Stop still sends TERM and KILL when noting signalled fails
   expect(t.asked).toContain("term");
   expect(t.asked).toContain("kill");
   const facts = await over(runner, execution);
-  expect(facts?.ending).toEqual({ known: true, success: false, endedBeforeSignal: false, reason: "stopped" });
+  expect(facts?.ending).toEqual({
+    known: true,
+    success: false,
+    endedBeforeSignal: false,
+    reason: "stopped",
+  });
 });
 
 test("item 3: proxy restart with live-restore on still restores rules", async () => {
@@ -659,7 +840,11 @@ test("item 5: an empty log of a script that started is not complete and shows a 
   const t = setUp();
   const execution = t.left("start_sent", "exited", { ran: true }, 0, { begins: "empty" });
   const facts = await over(await t.boot(), execution);
-  expect(facts).toMatchObject({ log: "lost", ending: { known: true, success: true }, logGap: expect.any(String) });
+  expect(facts).toMatchObject({
+    log: "lost",
+    ending: { known: true, success: true },
+    logGap: expect.any(String),
+  });
 });
 
 test("item 6: a final preparation refusal reports final: true", async () => {
@@ -671,7 +856,11 @@ test("item 6: a final preparation refusal reports final: true", async () => {
   const spec = specOf();
   await runner.launch(spec);
   await until(async () => (await runner.inspect(spec.execution))?.state === "never_started");
-  expect(await runner.inspect(spec.execution)).toMatchObject({ state: "never_started", final: true, why: "No such image" });
+  expect(await runner.inspect(spec.execution)).toMatchObject({
+    state: "never_started",
+    final: true,
+    why: "No such image",
+  });
 });
 
 test("an approved image that is missing here is fetched again before the step starts", async () => {
@@ -687,13 +876,24 @@ test("an approved image that is missing here is fetched again before the step st
 test("item 7: files.sync failing three times sets filesUnsafe on stopped and failed scripts too", async () => {
   const t = setUp();
   const failed = t.left("start_sent", "exited", { ran: true }, 2);
-  const stopped = t.left("fenced_started", "exited", { ran: true, signalled: true, reason: "stopped" }, 137);
+  const stopped = t.left(
+    "fenced_started",
+    "exited",
+    { ran: true, signalled: true, reason: "stopped" },
+    137,
+  );
   t.files.sync = async () => {
     throw new Error("EIO");
   };
   const runner = await t.boot();
-  expect(await over(runner, failed)).toMatchObject({ ending: { known: true, success: false }, filesUnsafe: true });
-  expect(await over(runner, stopped)).toMatchObject({ ending: { known: true, success: false }, filesUnsafe: true });
+  expect(await over(runner, failed)).toMatchObject({
+    ending: { known: true, success: false },
+    filesUnsafe: true,
+  });
+  expect(await over(runner, stopped)).toMatchObject({
+    ending: { known: true, success: false },
+    filesUnsafe: true,
+  });
 });
 
 test("item 8: a late set_allowed_images with an older version does not replace a newer list", async () => {
@@ -705,7 +905,9 @@ test("item 8: a late set_allowed_images with an older version does not replace a
   await runner.set_allowed_images([imgA], 1);
   const spec = specOf({ image: imgB });
   await runner.launch(spec);
-  await until(() => t.asked.includes("start") || t.journal.row(spec.execution)?.outcome !== undefined);
+  await until(
+    () => t.asked.includes("start") || t.journal.row(spec.execution)?.outcome !== undefined,
+  );
   expect(t.asked).toContain("start");
 });
 
@@ -720,10 +922,30 @@ test("item 2c & 9: usage reports protocolVersion and locked reason", async () =>
 
 test("item 3 witness: runner or proxy restart keeps result when another service stayed up; all restarted or new boot id is unclear", async () => {
   const cases = [
-    { name: "(a) runner restarted, proxy unchanged", start: "bootA runner@t1,proxy@p1", end: "bootA runner@t2,proxy@p1", known: true },
-    { name: "(b) proxy restarted, server unchanged", start: "bootA server@s1,proxy@p1", end: "bootA server@s1,proxy@p2", known: true },
-    { name: "(c) all services restarted", start: "bootA runner@t1,proxy@p1", end: "bootA runner@t2,proxy@p2", known: false },
-    { name: "(d) another boot id", start: "bootA runner@t1,proxy@p1", end: "bootB runner@t1,proxy@p1", known: false },
+    {
+      name: "(a) runner restarted, proxy unchanged",
+      start: "bootA runner@t1,proxy@p1",
+      end: "bootA runner@t2,proxy@p1",
+      known: true,
+    },
+    {
+      name: "(b) proxy restarted, server unchanged",
+      start: "bootA server@s1,proxy@p1",
+      end: "bootA server@s1,proxy@p2",
+      known: true,
+    },
+    {
+      name: "(c) all services restarted",
+      start: "bootA runner@t1,proxy@p1",
+      end: "bootA runner@t2,proxy@p2",
+      known: false,
+    },
+    {
+      name: "(d) another boot id",
+      start: "bootA runner@t1,proxy@p1",
+      end: "bootB runner@t1,proxy@p1",
+      known: false,
+    },
   ];
   for (const { start, end, known } of cases) {
     const t = setUp();
@@ -752,75 +974,115 @@ function agentFolders() {
     proxyContainer: "",
     labels: {},
     graceSeconds: 0,
-    agent: { homes: { claude: { image: "test-image", homeFolder: home }, agy: { image: "agy-image", homeFolder: agy } }, runFolder: run, serverGroup: process.getgid?.() ?? 2000 },
+    agent: {
+      homes: {
+        claude: { image: "test-image", homeFolder: home },
+        agy: { image: "agy-image", homeFolder: agy },
+      },
+      runFolder: run,
+      serverGroup: process.getgid?.() ?? 2000,
+    },
   });
   return { run, home, agents };
 }
 
-test.concurrent.each(["explainer", "learner"] as const)("row 68: the %s refuses a command through the CLI tool interface", async (kind) => {
-  const t = setUp();
-  const { agents, home, run } = agentFolders();
-  const login = id<"login">().parse(Bun.randomUUIDv7());
-  const signedIn = t.left("start_sent", "exited", { cli: "claude", signIn: true, uses: [`login/${login}`], outcome: JSON.stringify({ ending: { known: true, success: true } }) });
-  const row = t.journal.row(signedIn);
-  if (!row) throw new Error("no login");
-  const folder = loginPath(signedIn);
-  t.journal.write({ ...row, loginFolder: folder });
-  t.journal.note(`login/${login}`, folder);
-  mkdirSync(join(home, folder), { recursive: true });
-  writeFileSync(join(home, folder, ".credentials.json"), "{}");
-  const workspace = join(run, "workspace");
-  mkdirSync(workspace);
-  const spec = specOf({
-    kind,
-    ...(kind === "learner" ? { files: { from: "none", siblings: {} } } : {}),
-    script: undefined,
-    image: "agent",
-    agent: { agent: "claude", permissions: "allow", explainer: true, ...(kind === "learner" && { learner: true }), callLimit: 50 },
-    login: { id: login, folder },
-    hosts: explainerHosts("claude"),
-  });
-  const control = join(run, "steps", spec.execution);
-  const runner = await t.boot(agents);
-  expect(await runner.launch(spec)).toEqual({ admitted: true });
-  await until(() => t.boxes.get(nameOf(spec.execution))?.state === "running");
-  const shim = Bun.spawn([process.execPath, join(import.meta.dir, "../../../../apps/shim/src/lab.ts")], {
-    env: { ...process.env, LAB: run, LAB_SHIM_FOLDER: control, LAB_AGENT_HOME: join(home, "steps/private", spec.execution) },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  try {
-    const events = () => Array.fromAsync(runner.read_spool(spec.execution, 0));
-    await until(async () => (await events().catch(() => [])).some(({ is }) => is === "ready"));
-    const socket = connect(join(control, SHIM_FILES.socket));
-    const token = readFileSync(join(control, SHIM_FILES.token), "utf8").trim();
-    const marker = join(workspace, "started");
-    socket.on("error", () => {});
+test.concurrent.each(["explainer", "learner"] as const)(
+  "row 68: the %s refuses a command through the CLI tool interface",
+  async (kind) => {
+    const t = setUp();
+    const { agents, home, run } = agentFolders();
+    const login = id<"login">().parse(Bun.randomUUIDv7());
+    const signedIn = t.left("start_sent", "exited", {
+      cli: "claude",
+      signIn: true,
+      uses: [`login/${login}`],
+      outcome: JSON.stringify({ ending: { known: true, success: true } }),
+    });
+    const row = t.journal.row(signedIn);
+    if (!row) throw new Error("no login");
+    const folder = loginPath(signedIn);
+    t.journal.write({ ...row, loginFolder: folder });
+    t.journal.note(`login/${login}`, folder);
+    mkdirSync(join(home, folder), { recursive: true });
+    writeFileSync(join(home, folder, ".credentials.json"), "{}");
+    const workspace = join(run, "workspace");
+    mkdirSync(workspace);
+    const spec = specOf({
+      kind,
+      ...(kind === "learner" ? { files: { from: "none", siblings: {} } } : {}),
+      script: undefined,
+      image: "agent",
+      agent: {
+        agent: "claude",
+        permissions: "allow",
+        explainer: true,
+        ...(kind === "learner" && { learner: true }),
+        callLimit: 50,
+      },
+      login: { id: login, folder },
+      hosts: explainerHosts("claude"),
+    });
+    const control = join(run, "steps", spec.execution);
+    const runner = await t.boot(agents);
+    expect(await runner.launch(spec)).toEqual({ admitted: true });
+    await until(() => t.boxes.get(nameOf(spec.execution))?.state === "running");
+    const shim = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "../../../../apps/shim/src/lab.ts")],
+      {
+        env: {
+          ...process.env,
+          LAB: run,
+          LAB_SHIM_FOLDER: control,
+          LAB_AGENT_HOME: join(home, "steps/private", spec.execution),
+        },
+        stdout: "ignore",
+        stderr: "ignore",
+      },
+    );
     try {
-      socket.write(`${JSON.stringify({ token, after: 0 })}\n${JSON.stringify({ id: "hostile", do: "message", text: `run touch '${marker}'\nsay done` })}\n`);
-      await until(async () => (await events()).some(({ is }) => is === "turn_ended"));
-      expect(await events()).toContainEqual(expect.objectContaining({ is: "activity", activity: expect.objectContaining({ kind: "command", status: "failed" }) }));
-      expect(existsSync(marker)).toBe(false);
-      const ordinary = specOf({
-        owner: "another-step",
-        kind: "agent",
-        script: undefined,
-        image: "agent",
-        agent: { agent: "claude", permissions: "allow", callLimit: 50 },
-        login: { id: login, folder },
-      });
-      expect(await runner.launch(ordinary)).toMatchObject({ admitted: false, again: true, why: "blocked" });
+      const events = () => Array.fromAsync(runner.read_spool(spec.execution, 0));
+      await until(async () => (await events().catch(() => [])).some(({ is }) => is === "ready"));
+      const socket = connect(join(control, SHIM_FILES.socket));
+      const token = readFileSync(join(control, SHIM_FILES.token), "utf8").trim();
+      const marker = join(workspace, "started");
+      socket.on("error", () => {});
+      try {
+        socket.write(
+          `${JSON.stringify({ token, after: 0 })}\n${JSON.stringify({ id: "hostile", do: "message", text: `run touch '${marker}'\nsay done` })}\n`,
+        );
+        await until(async () => (await events()).some(({ is }) => is === "turn_ended"));
+        expect(await events()).toContainEqual(
+          expect.objectContaining({
+            is: "activity",
+            activity: expect.objectContaining({ kind: "command", status: "failed" }),
+          }),
+        );
+        expect(existsSync(marker)).toBe(false);
+        const ordinary = specOf({
+          owner: "another-step",
+          kind: "agent",
+          script: undefined,
+          image: "agent",
+          agent: { agent: "claude", permissions: "allow", callLimit: 50 },
+          login: { id: login, folder },
+        });
+        expect(await runner.launch(ordinary)).toMatchObject({
+          admitted: false,
+          again: true,
+          why: "blocked",
+        });
+      } finally {
+        socket.destroy();
+      }
     } finally {
-      socket.destroy();
+      shim.kill("SIGTERM");
+      await shim.exited;
+      await runner.stop(spec.execution, "stopped");
+      await over(runner, spec.execution);
+      await runner.cleanup(spec.execution, "dropped", "nothing");
     }
-  } finally {
-    shim.kill("SIGTERM");
-    await shim.exited;
-    await runner.stop(spec.execution, "stopped");
-    await over(runner, spec.execution);
-    await runner.cleanup(spec.execution, "dropped", "nothing");
-  }
-});
+  },
+);
 
 test.concurrent("after a crash an agent keeps its start fence and the spool decides its ending", async () => {
   const t = setUp();
@@ -838,7 +1100,10 @@ test.concurrent("after a crash an agent keeps its start fence and the spool deci
   ] as const) {
     const path = join(run, "steps", execution);
     mkdirSync(path, { recursive: true });
-    writeFileSync(join(path, SHIM_FILES.spool), `${JSON.stringify({ number: 1, at: 1, is: state, ...(state === "finished" && { output: "done" }) })}\n`);
+    writeFileSync(
+      join(path, SHIM_FILES.spool),
+      `${JSON.stringify({ number: 1, at: 1, is: state, ...(state === "finished" && { output: "done" }) })}\n`,
+    );
   }
   const spool = join(run, "steps", exited);
   mkdirSync(spool, { recursive: true });
@@ -847,10 +1112,21 @@ test.concurrent("after a crash an agent keeps its start fence and the spool deci
   const runner = await t.boot(agents);
   expect(await over(runner, notStarted)).toMatchObject({ state: "never_started" });
   expect(await over(runner, vanished)).toMatchObject({ ending: { known: false }, spool: "lost" });
-  expect(await over(runner, exited)).toMatchObject({ ending: { known: true, success: true }, spool: "complete" });
-  expect(await over(runner, rebooted)).toMatchObject({ ending: { known: false }, result: "lost", spool: "complete" });
+  expect(await over(runner, exited)).toMatchObject({
+    ending: { known: true, success: true },
+    spool: "complete",
+  });
+  expect(await over(runner, rebooted)).toMatchObject({
+    ending: { known: false },
+    result: "lost",
+    spool: "complete",
+  });
   expect(await over(runner, idle)).toMatchObject({ ending: { known: false }, spool: "complete" });
-  expect(await over(runner, saveFailed)).toMatchObject({ ending: { known: true, success: false, reason: "checkpoint_failed" }, log: "complete", spool: "complete" });
+  expect(await over(runner, saveFailed)).toMatchObject({
+    ending: { known: true, success: false, reason: "checkpoint_failed" },
+    log: "complete",
+    spool: "complete",
+  });
   expect(await Array.fromAsync(runner.read_spool(exited, 0))).toEqual([finished]);
   expect(t.asked).not.toContain("start");
 });
@@ -865,8 +1141,18 @@ test.concurrent("a restart ends an unfinished sign-in and won't let an old login
   if (!pendingRow) throw new Error("Missing sign-in journal row.");
   t.journal.write({ ...pendingRow, loginFolder: loginPath(pending) });
   mkdirSync(join(home, loginPath(pending)), { recursive: true });
-  const old = t.left("start_sent", "exited", { signIn: true, uses, outcome: JSON.stringify({ ending: { known: true, success: true } }) }, 0);
-  const next = t.left("start_sent", "exited", { signIn: true, uses, outcome: JSON.stringify({ ending: { known: true, success: true } }) }, 0);
+  const old = t.left(
+    "start_sent",
+    "exited",
+    { signIn: true, uses, outcome: JSON.stringify({ ending: { known: true, success: true } }) },
+    0,
+  );
+  const next = t.left(
+    "start_sent",
+    "exited",
+    { signIn: true, uses, outcome: JSON.stringify({ ending: { known: true, success: true } }) },
+    0,
+  );
   for (const execution of [old, next]) {
     const row = t.journal.row(execution);
     if (!row) throw new Error("Missing completed sign-in journal row.");
@@ -942,7 +1228,15 @@ test.concurrent("a login and session journaled before CLI names can only be used
   t.journal.write({ ...agyRow, loginFolder: agyFolder });
   await runner.use_login(login, agyFolder);
   const previous = executionId.parse(Bun.randomUUIDv7());
-  t.journal.write({ execution: previous, key: previous, epoch: 0, state: "start_sent", agent: true, session: previous, outcome: JSON.stringify({ ending: { known: true, success: true } }) });
+  t.journal.write({
+    execution: previous,
+    key: previous,
+    epoch: 0,
+    state: "start_sent",
+    agent: true,
+    session: previous,
+    outcome: JSON.stringify({ ending: { known: true, success: true } }),
+  });
   expect(
     await runner.launch(
       specOf({
@@ -963,7 +1257,11 @@ test.concurrent("a login and session journaled before CLI names can only be used
     login: { id: login, folder },
   });
   expect(await runner.launch(unavailable)).toEqual({ admitted: true });
-  expect(await over(runner, unavailable.execution)).toMatchObject({ state: "never_started", final: true, why: "This CLI image isn't available." });
+  expect(await over(runner, unavailable.execution)).toMatchObject({
+    state: "never_started",
+    final: true,
+    why: "This CLI image isn't available.",
+  });
 });
 
 test.concurrent("SIGKILL across the agent start, sign-in create and login change keeps the journal fences", async () => {
@@ -1041,7 +1339,8 @@ test.concurrent("SIGKILL across the agent start, sign-in create and login change
       { stdin: "ignore", stdout: "ignore", stderr: "pipe", signal: AbortSignal.timeout(10_000) },
     );
     const [code, stderr] = await Promise.all([worker.exited, new Response(worker.stderr).text()]);
-    if (code !== 137) throw new Error(`Expected SIGKILL around ${operation}, received ${code}. ${stderr}`);
+    if (code !== 137)
+      throw new Error(`Expected SIGKILL around ${operation}, received ${code}. ${stderr}`);
     const journal = makeJournal({ database, installation }, 1);
     const gate = makeGate({ journal });
     const pending = journal.open()[0];
@@ -1049,7 +1348,10 @@ test.concurrent("SIGKILL across the agent start, sign-in create and login change
     if (operation === "agent") expect(pending).toMatchObject({ agent: true, state: "start_sent" });
     else if (operation === "sign-in") {
       if (!pending) throw new Error("The pending sign-in wasn't journaled.");
-      expect(journal.row(pending.execution)).toMatchObject({ state: "fenced_never", discardLogin: true });
+      expect(journal.row(pending.execution)).toMatchObject({
+        state: "fenced_never",
+        discardLogin: true,
+      });
     } else {
       const original = journal.agentRows?.()[0];
       const key = original?.uses?.[0];
@@ -1088,7 +1390,12 @@ test.concurrent("account check can verify only this login's fresh candidate befo
   const login = id<"login">().parse(Bun.randomUUIDv7());
   function completed(endedAt: number, owner = login) {
     const outcome = JSON.stringify({ ending: { known: true, success: true } });
-    const execution = t.left("start_sent", "exited", { signIn: true, sentAt: endedAt, uses: [`login/${owner}`], outcome }, 0);
+    const execution = t.left(
+      "start_sent",
+      "exited",
+      { signIn: true, sentAt: endedAt, uses: [`login/${owner}`], outcome },
+      0,
+    );
     const row = t.journal.row(execution);
     if (!row) throw new Error("The sign-in isn't recorded.");
     const folder = loginPath(execution);
@@ -1111,9 +1418,18 @@ test.concurrent("account check can verify only this login's fresh candidate befo
       ask: { agent: "claude", command: ["true"] },
       login: { id: login, folder },
     });
-  expect(await runner.launch(query(candidate, "ask_cli"))).toMatchObject({ admitted: false, why: "login_changed" });
-  expect(await runner.launch(query(expired))).toMatchObject({ admitted: false, why: "login_changed" });
-  expect(await runner.launch(query(foreign))).toMatchObject({ admitted: false, why: "login_changed" });
+  expect(await runner.launch(query(candidate, "ask_cli"))).toMatchObject({
+    admitted: false,
+    why: "login_changed",
+  });
+  expect(await runner.launch(query(expired))).toMatchObject({
+    admitted: false,
+    why: "login_changed",
+  });
+  expect(await runner.launch(query(foreign))).toMatchObject({
+    admitted: false,
+    why: "login_changed",
+  });
   await runner.block({ login, version: 1 });
   expect(await runner.launch(query(selected))).toMatchObject({ admitted: false, why: "blocked" });
   expect(await runner.launch(query(candidate))).toEqual({ admitted: true });
@@ -1131,7 +1447,13 @@ test.concurrent("a sign-in that already exited successfully at restart keeps its
   const t = setUp();
   const { agents, home } = agentFolders();
   const login = id<"login">().parse(Bun.randomUUIDv7());
-  const execution = t.left("start_sent", "exited", { signIn: true, uses: [`login/${login}`], sentAt: Date.now() - 100 }, 0, { endedAt: Date.now() - 10 });
+  const execution = t.left(
+    "start_sent",
+    "exited",
+    { signIn: true, uses: [`login/${login}`], sentAt: Date.now() - 100 },
+    0,
+    { endedAt: Date.now() - 10 },
+  );
   const row = t.journal.row(execution);
   if (!row) throw new Error("The sign-in isn't recorded.");
   const candidate = loginPath(execution);
@@ -1150,7 +1472,18 @@ test.concurrent("new sign-ins preserve the selected receipt and skip a stopped c
   const { agents } = agentFolders();
   const login = id<"login">().parse(Bun.randomUUIDv7());
   const owner = `sign-in/${login}`;
-  const old = t.left("start_sent", "exited", { owner, key: `${owner}/0//1`, signIn: true, uses: [`login/${login}`], outcome: JSON.stringify({ ending: { known: true, success: true } }) }, 0);
+  const old = t.left(
+    "start_sent",
+    "exited",
+    {
+      owner,
+      key: `${owner}/0//1`,
+      signIn: true,
+      uses: [`login/${login}`],
+      outcome: JSON.stringify({ ending: { known: true, success: true } }),
+    },
+    0,
+  );
   const row = t.journal.row(old);
   if (!row) throw new Error("Missing selected login.");
   t.journal.write({ ...row, loginFolder: loginPath(old) });
@@ -1188,17 +1521,27 @@ test("a blocked tool login fences its running and pending uses and refuses the o
     uses: [`login/${login}`],
     signedInAt: Date.now(),
     cleaned: true,
-    outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+    outcome: JSON.stringify({
+      ending: { known: true, success: true, endedBeforeSignal: true },
+      log: "complete",
+      result: "none",
+    }),
   });
   t.journal.note(`login/${login}`, folder);
   const runner = await t.boot();
   // Reserve these after boot. An unsent row from before boot is fenced by the normal boot gate.
-  const running = t.left("start_sent", "running", { toolLogin: login, toolFolder: folder, ran: true });
+  const running = t.left("start_sent", "running", {
+    toolLogin: login,
+    toolFolder: folder,
+    ran: true,
+  });
   const pending = t.left("created", "created", { toolLogin: login, toolFolder: folder });
   expect(await runner.block({ login, folder, version: 0 })).toEqual({ confirmed: true });
   expect(t.journal.row(running)?.state).toBe("fenced_started");
   expect(t.journal.row(pending)?.state).toBe("fenced_never");
-  expect(await runner.launch(specOf({ tools: [{ tool: "gh", id: login, folder }] }))).toMatchObject({ admitted: false, why: "blocked" });
+  expect(await runner.launch(specOf({ tools: [{ tool: "gh", id: login, folder }] }))).toMatchObject(
+    { admitted: false, why: "blocked" },
+  );
 });
 
 test("replacing an old tool login keeps it alive for an agent step using both logins", async () => {
@@ -1225,7 +1568,11 @@ test("replacing an old tool login keeps it alive for an agent step using both lo
       uses: [`login/${login}`],
       signedInAt,
       cleaned: true,
-      outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+      outcome: JSON.stringify({
+        ending: { known: true, success: true, endedBeforeSignal: true },
+        log: "complete",
+        result: "none",
+      }),
     });
   }
   t.journal.note(`login/${login}`, oldFolder);
@@ -1238,7 +1585,13 @@ test("replacing an old tool login keeps it alive for an agent step using both lo
       removed.push(folder);
     },
   }));
-  const agentLogin: Partial<Entry> = { agent: true, loginFolder: "agent-login", toolLogin: login, toolFolder: oldFolder, uses: [`login/${login}`] };
+  const agentLogin: Partial<Entry> = {
+    agent: true,
+    loginFolder: "agent-login",
+    toolLogin: login,
+    toolFolder: oldFolder,
+    uses: [`login/${login}`],
+  };
   const running = t.left("start_sent", "running", { ...agentLogin, ran: true });
   const pending = t.left("created", "created", agentLogin);
   await runner.use_login(login, oldFolder);
@@ -1254,7 +1607,13 @@ test("replacing an old tool login keeps it alive for an agent step using both lo
 test("a restart fences a prepared account check and stops an unfinished tool sign-in", async () => {
   const t = setUp();
   const login = id<"login">().parse(Bun.randomUUIDv7());
-  const signIn = t.left("start_sent", "running", { signIn: true, signInMethod: "token", toolLogin: login, cli: "gh", ran: true });
+  const signIn = t.left("start_sent", "running", {
+    signIn: true,
+    signInMethod: "token",
+    toolLogin: login,
+    cli: "gh",
+    ran: true,
+  });
   const check = t.left("created", "created", { cliQuestion: true, toolLogin: login });
 
   const runner = await t.boot();
@@ -1270,11 +1629,26 @@ test("a runner with no GitLab image gives a plain refusal before opening the log
   const t = setUp();
   const login = id<"login">().parse(Bun.randomUUIDv7());
   const runner = await t.boot(undefined, undefined, IMAGE);
-  expect(await runner.auth_session({ login, tool: "glab", method: "device" })).toMatchObject({ ok: false, problems: [{ text: "Paste a token to sign in to GitLab." }] });
-  expect(await runner.prepare_image("glab", "tool")).toMatchObject({ ok: false, problems: [{ text: "The GitLab CLI image is unavailable. Run ./update to install it." }] });
-  const spec = specOf({ kind: "account_check", image: "helper", toolCheck: "current", tools: [{ tool: "glab", id: login, folder: "previous", host: "gitlab.com" }] });
+  expect(await runner.auth_session({ login, tool: "glab", method: "device" })).toMatchObject({
+    ok: false,
+    problems: [{ text: "Paste a token to sign in to GitLab." }],
+  });
+  expect(await runner.prepare_image("glab", "tool")).toMatchObject({
+    ok: false,
+    problems: [{ text: "The GitLab CLI image is unavailable. Run ./update to install it." }],
+  });
+  const spec = specOf({
+    kind: "account_check",
+    image: "helper",
+    toolCheck: "current",
+    tools: [{ tool: "glab", id: login, folder: "previous", host: "gitlab.com" }],
+  });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", final: true, why: "The GitLab CLI image is unavailable." });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "never_started",
+    final: true,
+    why: "The GitLab CLI image is unavailable.",
+  });
   expect(t.asked).not.toContain("start");
 });
 
@@ -1302,7 +1676,11 @@ test("a mixed step gets only its tools' hosts and blocking the second login stop
       toolHost,
       uses: [`login/${login}`],
       cleaned: true,
-      outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+      outcome: JSON.stringify({
+        ending: { known: true, success: true, endedBeforeSignal: true },
+        log: "complete",
+        result: "none",
+      }),
     });
     t.journal.note(`login/${login}`, folder);
     selected.push({ tool, id: login, folder, host: toolHost });
@@ -1313,7 +1691,12 @@ test("a mixed step gets only its tools' hosts and blocking the second login stop
     destinations.push(hosts);
     return make(execution, hosts);
   };
-  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], sync: async () => {}, remove: async () => {} }));
+  const runner = await t.boot(undefined, () => ({
+    image: "sha256:" + "a".repeat(64),
+    prepare: async () => [],
+    sync: async () => {},
+    remove: async () => {},
+  }));
   const spec = specOf({ tools: selected, hosts: ["example.org"] });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
   await until(() => t.asked.includes("start"));
@@ -1326,7 +1709,9 @@ test("a mixed step gets only its tools' hosts and blocking the second login stop
   expect(JSON.stringify(destinations)).not.toContain("gitlab.com");
   const second = selected[1];
   if (!second) throw new Error("No second tool");
-  expect(await runner.block({ login: second.id, folder: second.folder, version: 0 })).toEqual({ confirmed: true });
+  expect(await runner.block({ login: second.id, folder: second.folder, version: 0 })).toEqual({
+    confirmed: true,
+  });
   expect(t.journal.row(spec.execution)?.state).toBe("fenced_started");
   await runner.stop(spec.execution, "stopped");
 });
@@ -1347,16 +1732,35 @@ test("an old tool image can run ordinary steps but reports why a footer step cou
     toolLogin: login,
     uses: [`login/${login}`],
     cleaned: true,
-    outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none", spool: "complete" }),
+    outcome: JSON.stringify({
+      ending: { known: true, success: true, endedBeforeSignal: true },
+      log: "complete",
+      result: "none",
+      spool: "complete",
+    }),
   });
   t.journal.note(`login/${login}`, folder);
-  const runner = await t.boot(undefined, () => ({ image: "sha256:" + "a".repeat(64), prepare: async () => [], sync: async () => {}, remove: async () => {} }));
+  const runner = await t.boot(undefined, () => ({
+    image: "sha256:" + "a".repeat(64),
+    prepare: async () => [],
+    sync: async () => {},
+    remove: async () => {},
+  }));
   const tools = [{ tool: "gh", id: login, folder }];
-  const spec = specOf({ tools, footer: { line: "Runvo run abcd", comments: true, descriptions: false } });
+  const spec = specOf({
+    tools,
+    footer: { line: "Runvo run abcd", comments: true, descriptions: false },
+  });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", final: true, why: "Update the Runvo tool images to use project footers." });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "never_started",
+    final: true,
+    why: "Update the Runvo tool images to use project footers.",
+  });
   expect(t.asked).not.toContain("start");
-  expect(await runner.launch(specOf({ owner: "run/other", tools }))).toMatchObject({ admitted: true });
+  expect(await runner.launch(specOf({ owner: "run/other", tools }))).toMatchObject({
+    admitted: true,
+  });
   await until(() => t.asked.includes("start"));
 });
 
@@ -1364,12 +1768,29 @@ test.concurrent("a prepared reuse succeeds durably without creating or starting 
   const lab = setUp();
   lab.files.prepare = async () => ({ ok: true, value: { mounts: [], reused: true } });
   const runner = await lab.boot();
-  const spec = specOf({ files: { from: fileId, siblings: {} }, reuse: { files: ["bun.lock"], project: Bun.randomUUIDv7(), trusted: true, definition: "install", candidates: {} } });
+  const spec = specOf({
+    files: { from: fileId, siblings: {} },
+    reuse: {
+      files: ["bun.lock"],
+      project: Bun.randomUUIDv7(),
+      trusted: true,
+      definition: "install",
+      candidates: {},
+    },
+  });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "over", ending: { known: true, success: true }, log: "complete", result: "complete" });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "over",
+    ending: { known: true, success: true },
+    log: "complete",
+    result: "complete",
+  });
   expect(lab.asked).not.toContain("create");
   expect(lab.asked).not.toContain("start");
-  expect(await (await lab.boot()).inspect(spec.execution)).toMatchObject({ state: "over", result: "complete" });
+  expect(await (await lab.boot()).inspect(spec.execution)).toMatchObject({
+    state: "over",
+    result: "complete",
+  });
 });
 
 test.concurrent("Stop fences reuse while the layer is being prepared", async () => {
@@ -1382,12 +1803,24 @@ test.concurrent("Stop fences reuse while the layer is being prepared", async () 
     return { ok: true, value: { mounts: [], reused: true } };
   };
   const runner = await lab.boot();
-  const spec = specOf({ files: { from: fileId, siblings: {} }, reuse: { files: ["bun.lock"], project: Bun.randomUUIDv7(), trusted: true, definition: "install", candidates: {} } });
+  const spec = specOf({
+    files: { from: fileId, siblings: {} },
+    reuse: {
+      files: ["bun.lock"],
+      project: Bun.randomUUIDv7(),
+      trusted: true,
+      definition: "install",
+      candidates: {},
+    },
+  });
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
   await preparing.promise;
   await runner.stop(spec.execution, "Stopped.");
   prepared.resolve();
-  expect(await over(runner, spec.execution)).toMatchObject({ state: "never_started", result: "none" });
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "never_started",
+    result: "none",
+  });
   expect(lab.asked).not.toContain("start");
 });
 
@@ -1423,7 +1856,11 @@ test("a renewing custom login stays leased through cleanup, and its check keeps 
     toolLogin: login,
     uses: [`login/${login}`],
     cleaned: true,
-    outcome: JSON.stringify({ ending: { known: true, success: true, endedBeforeSignal: true }, log: "complete", result: "none" }),
+    outcome: JSON.stringify({
+      ending: { known: true, success: true, endedBeforeSignal: true },
+      log: "complete",
+      result: "none",
+    }),
   });
   t.journal.note(`login/${login}`, folder);
   const syncs: string[] = [];
@@ -1433,7 +1870,16 @@ test("a renewing custom login stays leased through cleanup, and its check keeps 
     destinations.push(hosts);
     return make(execution, hosts);
   };
-  const runner = await t.boot(undefined, () => ({ image: digest, prepare: async () => [], sync: async (folder) => void syncs.push(folder), remove: async () => {} }), "helper");
+  const runner = await t.boot(
+    undefined,
+    () => ({
+      image: digest,
+      prepare: async () => [],
+      sync: async (folder) => void syncs.push(folder),
+      remove: async () => {},
+    }),
+    "helper",
+  );
   const tools = [{ tool: "probe", id: login, folder, definition }];
   const first = specOf({ tools, hosts: ["pipeline.example.org"] });
   expect(await runner.launch(first)).toMatchObject({ admitted: false, why: "tool_image_pending" });
@@ -1441,13 +1887,30 @@ test("a renewing custom login stays leased through cleanup, and its check keeps 
   expect(await runner.launch(first)).toMatchObject({ admitted: true });
   await until(() => t.boxes.get(nameOf(first.execution))?.state === "running");
   const later = specOf({ owner: "run/later", tools });
-  expect(await runner.launch(later)).toMatchObject({ admitted: false, why: "tool_busy", holder: first.execution });
+  expect(await runner.launch(later)).toMatchObject({
+    admitted: false,
+    why: "tool_busy",
+    holder: first.execution,
+  });
   t.boxes.set(nameOf(first.execution), { state: "exited", exit: 0 });
   await over(runner, first.execution);
   expect(syncs).toEqual([folder]);
-  expect(await runner.launch(later)).toMatchObject({ admitted: false, why: "tool_busy", holder: first.execution });
+  expect(await runner.launch(later)).toMatchObject({
+    admitted: false,
+    why: "tool_busy",
+    holder: first.execution,
+  });
   await runner.set_allowed_images([IMAGE], 2, [{ name: "probe", digest, enabled: false }]);
-  const after = specOf({ owner: "check", kind: "account_check", image: "helper", script: undefined, tools, toolCheck: "current", toolCheckAfter: first.execution, hosts: ["ignored.example.org"] });
+  const after = specOf({
+    owner: "check",
+    kind: "account_check",
+    image: "helper",
+    script: undefined,
+    tools,
+    toolCheck: "current",
+    toolCheckAfter: first.execution,
+    hosts: ["ignored.example.org"],
+  });
   expect(await runner.launch(after)).toMatchObject({ admitted: true });
   await until(() => t.boxes.get(nameOf(after.execution))?.state === "running");
   expect(destinations).toEqual([["pipeline.example.org", "api.example.org"], ["api.example.org"]]);
@@ -1465,7 +1928,14 @@ test("switching off a tool fences its pending start even when its digest stays a
   t.docker.create = () => create.promise;
   const runner = await t.boot();
   const digest = `registry.example.org/probe@${IMAGE.slice(IMAGE.indexOf("sha256:"))}`;
-  const definition = savedTool.parse({ id: "probe", image: "registry.example.org/probe:1", digest, enabled: true, commands: ["probe"], hosts: [] });
+  const definition = savedTool.parse({
+    id: "probe",
+    image: "registry.example.org/probe:1",
+    digest,
+    enabled: true,
+    commands: ["probe"],
+    hosts: [],
+  });
   const spec = specOf({ tools: [{ tool: "probe", definition }] });
   await runner.set_allowed_images([IMAGE], 1, [{ name: "probe", digest, enabled: true }]);
   expect(await runner.launch(spec)).toMatchObject({ admitted: true });
@@ -1475,7 +1945,9 @@ test("switching off a tool fences its pending start even when its digest stays a
     { name: "other", digest, enabled: true },
   ]);
   create.resolve();
-  await until(() => t.asked.includes("start") || t.journal.row(spec.execution)?.outcome !== undefined);
+  await until(
+    () => t.asked.includes("start") || t.journal.row(spec.execution)?.outcome !== undefined,
+  );
   expect(t.asked).not.toContain("start");
   expect(await runner.inspect(spec.execution)).toMatchObject({ state: "never_started" });
 });

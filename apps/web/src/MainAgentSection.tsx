@@ -4,7 +4,13 @@ import { useState } from "react";
 import { ProblemsList } from "./components";
 import { useScreen } from "./useScreen";
 
-export function MainAgentSection({ client, openTerminal }: { client: Client; openTerminal(id: string): void }) {
+export function MainAgentSection({
+  client,
+  openTerminal,
+}: {
+  client: Client;
+  openTerminal(id: string): void;
+}) {
   const { screen, state } = useScreen(() => openMainAgent(client), [client]);
   const [confirm, setConfirm] = useState(false);
   if (!screen || !state) return null;
@@ -14,7 +20,9 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
       <h2 id="main-agent-heading" className="text-lg font-semibold">
         Main agent
       </h2>
-      <p className="text-sm text-[var(--muted)]">Chat has sign-ins of its own, so it and pipeline steps never wait for each other.</p>
+      <p className="text-sm text-[var(--muted)]">
+        Chat has sign-ins of its own, so it and pipeline steps never wait for each other.
+      </p>
       {settings.is === "failed" ? <ProblemsList problems={settings.problems} /> : null}
       {settings.is === "ready" ? (
         <>
@@ -22,7 +30,9 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
             {settings.value.agents.map((item) => (
               <li key={item.agent} className="flex items-center flex-wrap gap-2">
                 <strong>{agentName(item.agent)}</strong>
-                {item.state === "ready" || item.state === "quota" ? <span>Connected{item.account ? ` · ${showHiddenChars(item.account)}` : ""}</span> : null}
+                {item.state === "ready" || item.state === "quota" ? (
+                  <span>Connected{item.account ? ` · ${showHiddenChars(item.account)}` : ""}</span>
+                ) : null}
                 {item.state === "signed_out" ? (
                   <button
                     className="btn min-h-11"
@@ -39,7 +49,11 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
                 ) : null}
                 {item.state === "checking" ? <span>Checking sign-in…</span> : null}
                 {item.state === "other_account" ? (
-                  <button className="btn min-h-11" type="button" onClick={() => screen.choose(item.agent)}>
+                  <button
+                    className="btn min-h-11"
+                    type="button"
+                    onClick={() => screen.choose(item.agent)}
+                  >
                     Review account
                   </button>
                 ) : null}
@@ -66,10 +80,13 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
               ))}
             </select>
           </label>
-          {settings.value.problem && agent?.state === "ready" ? <p role="status">{showHiddenChars(settings.value.problem)}</p> : null}
+          {settings.value.problem && agent?.state === "ready" ? (
+            <p role="status">{showHiddenChars(settings.value.problem)}</p>
+          ) : null}
           {settings.value.choice ? (
             <p className="text-sm">
-              New conversations use {agentName(settings.value.choice.agent)} · {showHiddenChars(settings.value.model?.name ?? settings.value.choice.model)}
+              New conversations use {agentName(settings.value.choice.agent)} ·{" "}
+              {showHiddenChars(settings.value.model?.name ?? settings.value.choice.model)}
             </p>
           ) : null}
         </>
@@ -79,10 +96,20 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
         <div className="space-y-2">
           <p>Use {showHiddenChars(agent.newAccount ?? "this account")} for Chat?</p>
           <div className="flex flex-wrap gap-2">
-            <button className="btn min-h-11" type="button" disabled={busy} onClick={() => void screen.accept(true)}>
+            <button
+              className="btn min-h-11"
+              type="button"
+              disabled={busy}
+              onClick={() => void screen.accept(true)}
+            >
               Use this account
             </button>
-            <button className="btn min-h-11" type="button" disabled={busy} onClick={() => void screen.accept(false)}>
+            <button
+              className="btn min-h-11"
+              type="button"
+              disabled={busy}
+              onClick={() => void screen.accept(false)}
+            >
               Cancel
             </button>
           </div>
@@ -91,14 +118,21 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
       {agent?.problem ? <p role="status">{showHiddenChars(agent.problem)}</p> : null}
       {agent?.state === "ready" ? (
         <div className="space-y-3">
-          {agent.account ? <p className="text-sm">Signed in as {showHiddenChars(agent.account)}</p> : null}
+          {agent.account ? (
+            <p className="text-sm">Signed in as {showHiddenChars(agent.account)}</p>
+          ) : null}
           {models?.is === "loading" ? <p role="status">Asking the CLI for models…</p> : null}
           {models?.is === "failed" ? <ProblemsList problems={models.problems} /> : null}
           {models?.is === "ready" ? (
             <div className="flex flex-wrap gap-3">
               <label className="grid gap-1 min-w-0 text-sm font-semibold">
                 Model
-                <select className="input min-h-11 max-w-full" aria-label="Model" value={model} onChange={(event) => screen.model(event.target.value)}>
+                <select
+                  className="input min-h-11 max-w-full"
+                  aria-label="Model"
+                  value={model}
+                  onChange={(event) => screen.model(event.target.value)}
+                >
                   <option value="">Choose a model</option>
                   {models.value.models.map(({ id, name }) => (
                     <option key={id} value={id}>
@@ -110,7 +144,12 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
               {efforts.length ? (
                 <label className="grid gap-1 text-sm font-semibold">
                   Effort
-                  <select className="input min-h-11" aria-label="Effort" value={effort} onChange={(event) => screen.effort(event.target.value)}>
+                  <select
+                    className="input min-h-11"
+                    aria-label="Effort"
+                    value={effort}
+                    onChange={(event) => screen.effort(event.target.value)}
+                  >
                     <option value="">CLI default</option>
                     {efforts.map((level) => (
                       <option key={level} value={level}>
@@ -123,10 +162,20 @@ export function MainAgentSection({ client, openTerminal }: { client: Client; ope
             </div>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <button className="btn btn-primary min-h-11" type="button" disabled={busy || !canSave} onClick={() => void screen.save()}>
+            <button
+              className="btn btn-primary min-h-11"
+              type="button"
+              disabled={busy || !canSave}
+              onClick={() => void screen.save()}
+            >
               Save default
             </button>
-            <button className="btn min-h-11" type="button" disabled={models?.is === "loading"} onClick={screen.refresh}>
+            <button
+              className="btn min-h-11"
+              type="button"
+              disabled={models?.is === "loading"}
+              onClick={screen.refresh}
+            >
               Refresh models
             </button>
             <button className="btn min-h-11" type="button" onClick={() => setConfirm(true)}>

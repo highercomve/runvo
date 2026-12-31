@@ -1,13 +1,24 @@
 import { dirname } from "node:path";
 import { GITLAB_RUNNER_UPDATE, refuse } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
-import { RUNNER_PROTOCOL_HEADER, RUNNER_PROTOCOL_VERSION, type RunnerRequests, runnerInputs, SKILL_LAUNCH_TYPE, STREAMS, type Terminal } from "@runvo/protocol";
+import {
+  RUNNER_PROTOCOL_HEADER,
+  RUNNER_PROTOCOL_VERSION,
+  type RunnerRequests,
+  runnerInputs,
+  SKILL_LAUNCH_TYPE,
+  STREAMS,
+  type Terminal,
+} from "@runvo/protocol";
 
 import { connectShim } from "./shim";
 
 const LOOK = 3000;
 
-/** The runner behind its unix socket (protocol: `RUNNER_SOCKET`). A broken connection throws; every request may be repeated. */
+/**
+ * The runner behind its unix socket (protocol: `RUNNER_SOCKET`). A broken connection throws; every
+ * request may be repeated.
+ */
 export function connectRunner(socket: string): Backend {
   const listeners = new Set<(now: boolean) => void>();
   let here = true;
@@ -19,14 +30,22 @@ export function connectRunner(socket: string): Backend {
     for (const tell of [...listeners]) tell(now);
   }
 
-  async function ask(name: string, body: string | ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<Response> {
+  async function ask(
+    name: string,
+    body: string | ReadableStream<Uint8Array>,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     let response: Response;
     try {
-      // Some answers take long: an image is fetched, a script is silent for hours. The runner has its own limits.
+      // Some answers take long: an image is fetched, a script is silent for hours. The runner has
+      // its own limits.
       response = await fetch(`http://runner/${name}`, {
         unix: socket,
         method: "POST",
-        headers: { "content-type": typeof body === "string" ? "application/json" : SKILL_LAUNCH_TYPE, [RUNNER_PROTOCOL_HEADER]: String(RUNNER_PROTOCOL_VERSION) },
+        headers: {
+          "content-type": typeof body === "string" ? "application/json" : SKILL_LAUNCH_TYPE,
+          [RUNNER_PROTOCOL_HEADER]: String(RUNNER_PROTOCOL_VERSION),
+        },
         body,
         timeout: false,
         signal,
@@ -37,7 +56,9 @@ export function connectRunner(socket: string): Backend {
     }
     if (response.ok) return response;
     const { error } = (await response.json().catch(() => ({}))) as { error?: unknown };
-    throw new Error(`The runner answered "${name}" with ${response.status}${typeof error === "string" ? `: ${error}` : ""}`);
+    throw new Error(
+      `The runner answered "${name}" with ${response.status}${typeof error === "string" ? `: ${error}` : ""}`,
+    );
   }
 
   async function request(name: string, what: unknown[]): Promise<unknown> {
@@ -99,7 +120,12 @@ export function connectRunner(socket: string): Backend {
 
   const calls = Object.keys(runnerInputs).map((key) => {
     const name = key as keyof RunnerRequests;
-    return [name, STREAMS.includes(name) ? (...what: unknown[]) => stream(name, what) : (...what: unknown[]) => request(name, what)];
+    return [
+      name,
+      STREAMS.includes(name)
+        ? (...what: unknown[]) => stream(name, what)
+        : (...what: unknown[]) => request(name, what),
+    ];
   });
 
   const open_terminal: RunnerRequests["open_terminal"] = async (execution) => {
@@ -109,7 +135,9 @@ export function connectRunner(socket: string): Backend {
     let actions = Promise.resolve<unknown>(undefined);
     const input = (action: object) => {
       if (controller.signal.aborted) return;
-      actions = actions.then(() => request("terminal_input", [execution, action])).catch(() => controller.abort());
+      actions = actions
+        .then(() => request("terminal_input", [execution, action]))
+        .catch(() => controller.abort());
     };
     const terminal: Terminal = {
       output: (async function* () {
@@ -133,14 +161,23 @@ export function connectRunner(socket: string): Backend {
   };
   const usage: RunnerRequests["usage"] = async () => answer(await ask("usage", "[]"));
   const prepare_image: RunnerRequests["prepare_image"] = async (name, kind, execution) => {
-    if (kind === "tool" && name === "glab" && !(await usage()).gitlabTools) return refuse("unavailable", GITLAB_RUNNER_UPDATE);
-    return answer(await ask("prepare_image", JSON.stringify(execution ? [name, kind, execution] : kind ? [name, kind] : [name])));
+    if (kind === "tool" && name === "glab" && !(await usage()).gitlabTools)
+      return refuse("unavailable", GITLAB_RUNNER_UPDATE);
+    return answer(
+      await ask(
+        "prepare_image",
+        JSON.stringify(execution ? [name, kind, execution] : kind ? [name, kind] : [name]),
+      ),
+    );
   };
+
   const launch: RunnerRequests["launch"] = async ({ skills, ...spec }) => {
     const gitlab = spec.tools.some(({ tool }) => tool === "glab");
     const capabilities = spec.footer || gitlab ? await usage() : undefined;
-    if (spec.footer && !capabilities?.toolFooters) return { admitted: false, why: "footer_unavailable", again: true };
-    if (gitlab && !capabilities?.gitlabTools) return { admitted: false, why: "tool_unavailable", again: true };
+    if (spec.footer && !capabilities?.toolFooters)
+      return { admitted: false, why: "footer_unavailable", again: true };
+    if (gitlab && !capabilities?.gitlabTools)
+      return { admitted: false, why: "tool_unavailable", again: true };
     if (!skills) return answer(await ask("launch", JSON.stringify([spec])));
     const lines = [[spec, skills.hash], ...skills.items].values();
     const encoder = new TextEncoder();
@@ -153,5 +190,12 @@ export function connectRunner(socket: string): Backend {
     });
     return answer(await ask("launch", body));
   };
-  return { ...(Object.fromEntries(calls) as RunnerRequests), connected, connect_shim: (execution) => connectShim(dirname(socket), execution), launch, open_terminal, prepare_image };
+  return {
+    ...(Object.fromEntries(calls) as RunnerRequests),
+    connected,
+    connect_shim: (execution) => connectShim(dirname(socket), execution),
+    launch,
+    open_terminal,
+    prepare_image,
+  };
 }

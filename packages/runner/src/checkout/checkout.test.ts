@@ -67,7 +67,13 @@ describe("parseRepoUrl", () => {
 
 describe("checkoutTemplate", () => {
   test("enforces user 1000, no caps, readonly rootfs, safe git env and exact host", () => {
-    const tpl = checkoutTemplate(makeSpec(), "net-1", [{ volume: "v", subpath: "s", at: "/workspace", readOnly: false }], { "runvo-test": "P3" }, "http://proxy:8080");
+    const tpl = checkoutTemplate(
+      makeSpec(),
+      "net-1",
+      [{ volume: "v", subpath: "s", at: "/workspace", readOnly: false }],
+      { "runvo-test": "P3" },
+      "http://proxy:8080",
+    );
     expect(tpl.User).toBe("1000:1000");
     expect(tpl.WorkingDir).toBe("/workspace");
     expect(tpl.HostConfig.CapDrop).toEqual(["ALL"]);
@@ -88,18 +94,64 @@ describe("checkoutTemplate", () => {
   test("refuses any_public, mismatched host, secrets, tools, login, bad commit and excessive timeout", () => {
     expect(() => checkoutTemplate(makeSpec({ hosts: "any_public" }), "net", [], {})).toThrow();
     expect(() => checkoutTemplate(makeSpec({ hosts: ["evil.example"] }), "net", [], {})).toThrow();
-    expect(() => checkoutTemplate(makeSpec({ hosts: ["github.com", "evil.example"] }), "net", [], {})).toThrow();
-    expect(() => checkoutTemplate(makeSpec({ secrets: [{ id: "s" as never, version: 1, as: "TOK", value: "x" }] }), "net", [], {})).toThrow();
-    expect(() => checkoutTemplate(makeSpec({ tools: [{ tool: "gh", id: "l" as never, folder: "f" }] }), "net", [], {})).toThrow();
-    expect(() => checkoutTemplate(makeSpec({ login: { id: "l" as never, folder: "f" } }), "net", [], {})).toThrow();
-    expect(() => checkoutTemplate(makeSpec({ env: { RUNVO_GIT_URL: "https://github.com/a/b", RUNVO_GIT_COMMIT: "main" } }), "net", [], {})).toThrow();
-    expect(() => checkoutTemplate(makeSpec({ limits: { seconds: CHECKOUT_MAX_SECONDS + 1, cpu: 1, memoryMb: 512, diskMb: 1024, logMb: 10 } }), "net", [], {})).toThrow();
+    expect(() =>
+      checkoutTemplate(makeSpec({ hosts: ["github.com", "evil.example"] }), "net", [], {}),
+    ).toThrow();
+    expect(() =>
+      checkoutTemplate(
+        makeSpec({ secrets: [{ id: "s" as never, version: 1, as: "TOK", value: "x" }] }),
+        "net",
+        [],
+        {},
+      ),
+    ).toThrow();
+    expect(() =>
+      checkoutTemplate(
+        makeSpec({ tools: [{ tool: "gh", id: "l" as never, folder: "f" }] }),
+        "net",
+        [],
+        {},
+      ),
+    ).toThrow();
+    expect(() =>
+      checkoutTemplate(makeSpec({ login: { id: "l" as never, folder: "f" } }), "net", [], {}),
+    ).toThrow();
+    expect(() =>
+      checkoutTemplate(
+        makeSpec({ env: { RUNVO_GIT_URL: "https://github.com/a/b", RUNVO_GIT_COMMIT: "main" } }),
+        "net",
+        [],
+        {},
+      ),
+    ).toThrow();
+    expect(() =>
+      checkoutTemplate(
+        makeSpec({
+          limits: {
+            seconds: CHECKOUT_MAX_SECONDS + 1,
+            cpu: 1,
+            memoryMb: 512,
+            diskMb: 1024,
+            logMb: 10,
+          },
+        }),
+        "net",
+        [],
+        {},
+      ),
+    ).toThrow();
     expect(() =>
       checkoutTemplate(
         makeSpec({
           kind: "source_check",
           env: { RUNVO_GIT_URL: "https://github.com/a/b", RUNVO_GIT_REF: "main" },
-          limits: { seconds: SOURCE_CHECK_MAX_SECONDS + 1, cpu: 1, memoryMb: 512, diskMb: 1024, logMb: 10 },
+          limits: {
+            seconds: SOURCE_CHECK_MAX_SECONDS + 1,
+            cpu: 1,
+            memoryMb: 512,
+            diskMb: 1024,
+            logMb: 10,
+          },
         }),
         "net",
         [],
@@ -108,13 +160,16 @@ describe("checkoutTemplate", () => {
     ).toThrow();
   });
 
-  test.each(["refs/pull/23/head", "refs/merge-requests/23/head"])("accepts the provider ref %s for pinned checkout", (ref) => {
-    const spec = makeSpec();
-    spec.env.RUNVO_GIT_PULL_REF = ref;
-    expect(checkoutTemplate(spec, "net", [], {}).Env).toContain(`RUNVO_GIT_PULL_REF=${ref}`);
-    spec.env.RUNVO_GIT_PULL_REF = "refs/heads/main";
-    expect(() => checkoutTemplate(spec, "net", [], {})).toThrow("provider pull request ref");
-  });
+  test.each(["refs/pull/23/head", "refs/merge-requests/23/head"])(
+    "accepts the provider ref %s for pinned checkout",
+    (ref) => {
+      const spec = makeSpec();
+      spec.env.RUNVO_GIT_PULL_REF = ref;
+      expect(checkoutTemplate(spec, "net", [], {}).Env).toContain(`RUNVO_GIT_PULL_REF=${ref}`);
+      spec.env.RUNVO_GIT_PULL_REF = "refs/heads/main";
+      expect(() => checkoutTemplate(spec, "net", [], {})).toThrow("provider pull request ref");
+    },
+  );
 
   test("isCommitSha accepts 40 and 64 lowercase hex only", () => {
     expect(isCommitSha(COMMIT)).toBe(true);
@@ -125,9 +180,17 @@ describe("checkoutTemplate", () => {
   });
 
   test("parseSourceCheckResult extracts the last valid JSON line", () => {
-    expect(parseSourceCheckResult(["noise", `{"commit":"${COMMIT}","onBranch":true}`])).toEqual({ commit: COMMIT, onBranch: true });
-    expect(parseSourceCheckResult([`{"commit":"${COMMIT}","onBranch":false}`])).toEqual({ commit: COMMIT, onBranch: false });
-    expect(parseSourceCheckResult(["not json", '{"commit":"bad","onBranch":true}'])).toBeUndefined();
+    expect(parseSourceCheckResult(["noise", `{"commit":"${COMMIT}","onBranch":true}`])).toEqual({
+      commit: COMMIT,
+      onBranch: true,
+    });
+    expect(parseSourceCheckResult([`{"commit":"${COMMIT}","onBranch":false}`])).toEqual({
+      commit: COMMIT,
+      onBranch: false,
+    });
+    expect(
+      parseSourceCheckResult(["not json", '{"commit":"bad","onBranch":true}']),
+    ).toBeUndefined();
   });
 });
 
@@ -140,14 +203,45 @@ test("checkout peels an annotated workspace tag and still requires the approved 
       return result.stdout.toString().trim();
     };
     git(["init", "-q", "repo"]);
-    git(["-C", "repo", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "first"]);
+    git([
+      "-C",
+      "repo",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "first",
+    ]);
     const commit = git(["-C", "repo", "rev-parse", "HEAD"]);
-    git(["-C", "repo", "-c", "user.name=Test", "-c", "user.email=test@example.com", "tag", "-am", "Release", "v1"]);
+    git([
+      "-C",
+      "repo",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "tag",
+      "-am",
+      "Release",
+      "v1",
+    ]);
     const checkout = (name: string, approved: string) => {
       const workspace = mkdtempSync(join(dir, name));
-      const shell = checkoutScript().replaceAll("/workspace", '"$WORKSPACE"').replaceAll("'protocol.file.allow=never'", "'protocol.file.allow=always'");
+      const shell = checkoutScript()
+        .replaceAll("/workspace", '"$WORKSPACE"')
+        .replaceAll("'protocol.file.allow=never'", "'protocol.file.allow=always'");
       return Bun.spawnSync(["sh", "-ec", shell], {
-        env: { PATH: process.env.PATH, ...SAFE_GIT_ENV, WORKSPACE: workspace, RUNVO_GIT_URL: `file://${dir}/repo`, RUNVO_GIT_REF: "refs/tags/v1", RUNVO_GIT_COMMIT: approved },
+        env: {
+          PATH: process.env.PATH,
+          ...SAFE_GIT_ENV,
+          WORKSPACE: workspace,
+          RUNVO_GIT_URL: `file://${dir}/repo`,
+          RUNVO_GIT_REF: "refs/tags/v1",
+          RUNVO_GIT_COMMIT: approved,
+        },
       });
     };
     expect(checkout("approved-", commit).exitCode).toBe(0);
@@ -157,9 +251,15 @@ test("checkout peels an annotated workspace tag and still requires the approved 
   }
 });
 
-async function runInDocker(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function runInDocker(
+  args: string[],
+): Promise<{ code: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
   return { code, stdout, stderr };
 }
 
@@ -171,7 +271,8 @@ describe("docker checkout integration against local HTTPS git server", () => {
         "set -eu",
         // Generate self-signed cert for localhost.
         'bun -e \'import { spawnSync } from "node:child_process"; const r = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-keyout", "/tmp/key.pem", "-out", "/tmp/cert.pem", "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"]); if (r.status !== 0) process.exit(1);\'',
-        // Create a bare git repo with a main branch commit and an unadvertised fork commit on refs/pull/1/head.
+        // Create a bare git repo with a main branch commit and an unadvertised fork commit on
+        // refs/pull/1/head.
         "mkdir -p /tmp/gitroot /tmp/work /tmp/ws",
         "git init --bare -b main /tmp/gitroot/repo.git >/dev/null",
         "git -C /tmp/gitroot/repo.git config http.uploadpack true",
@@ -193,11 +294,13 @@ describe("docker checkout integration against local HTTPS git server", () => {
         'git -C /tmp/work commit -m "fork commit" >/dev/null',
         'FORK_SHA="$(git -C /tmp/work rev-parse HEAD)"',
         "git -C /tmp/work push origin HEAD:refs/pull/1/head >/dev/null 2>&1",
-        // Also create a branch literally named $FORK_SHA pointing at main, and a tag named "onlytag".
+        // Also create a branch literally named $FORK_SHA pointing at main, and a tag named
+        // "onlytag".
         'git -C /tmp/work push origin "$MAIN_SHA:refs/heads/$FORK_SHA" >/dev/null 2>&1',
         'git -C /tmp/work tag onlytag "$MAIN_SHA"',
         "git -C /tmp/work push origin refs/tags/onlytag >/dev/null 2>&1",
-        // Write a tiny Bun HTTPS server serving git smart-http and a /redirect.git endpoint to another host.
+        // Write a tiny Bun HTTPS server serving git smart-http and a /redirect.git endpoint to
+        // another host.
         `cat > /tmp/server.ts << 'EOF'
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -261,7 +364,8 @@ EOF`,
         `export RUNVO_GIT_REF="main"`,
         `MAIN_JSON="$(/bin/sh -e /tmp/source_check.sh)"`,
         'echo "MAIN_JSON=$MAIN_JSON"',
-        // 2) source_check on fork commit -> onBranch:false (even though a branch is named $FORK_SHA!)
+        // 2) source_check on fork commit -> onBranch:false (even though a branch is named
+        // $FORK_SHA!)
         `export RUNVO_GIT_REF="$FORK_SHA"`,
         `FORK_JSON="$(/bin/sh -e /tmp/source_check.sh)"`,
         'echo "FORK_JSON=$FORK_JSON"',
@@ -310,7 +414,9 @@ EOF`,
         script,
       ]);
       if (res.code !== 0) {
-        throw new Error(`Docker integration failed (${res.code}):\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
+        throw new Error(
+          `Docker integration failed (${res.code}):\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`,
+        );
       }
       const mainLine =
         res.stdout

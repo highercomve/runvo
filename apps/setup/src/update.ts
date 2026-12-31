@@ -10,15 +10,23 @@ const id = process.env.RUNVO_INSTALLATION;
 if (!id) throw new Error("The installation is required.");
 const installation = openInstallation(id);
 const folder = "/volume";
+
 if (volume === "agent-shared" && action === "mark") {
   const marked = await installation.mark(volume, folder);
-  if (!marked.ok) throw new Error(marked.problems[0]?.text ?? "Could not mark the shared skills volume.");
+  if (!marked.ok)
+    throw new Error(marked.problems[0]?.text ?? "Could not mark the shared skills volume.");
   process.exit(0);
 }
+
 if (volume !== "runner" && volume !== "app") throw new Error("The database is required.");
 const database = join(folder, volume === "app" ? "app.db" : "runner.db");
 const settings = { database, installation: id };
-const checked = action === "migrate" || action === "finish" ? await installation.hold(volume, folder) : await installation.check(volume, folder);
+
+const checked =
+  action === "migrate" || action === "finish"
+    ? await installation.hold(volume, folder)
+    : await installation.check(volume, folder);
+
 if (!checked.ok) throw new Error(checked.problems[0]?.text ?? "The database volume does not fit.");
 const problem = volume === "app" ? storeProblem(database, id) : journalProblem(settings);
 if (problem) throw new Error(problem);
@@ -48,7 +56,10 @@ if (action === "version") {
 } else if (action === "check-keys" && volume === "app") {
   const db = new Database(database, { readonly: true });
   try {
-    if (db.query("SELECT 1 FROM settings WHERE id = 'keys'").get()) throw new Error("The keys volume is missing. Restore a backup into a new folder with ./setup --from.");
+    if (db.query("SELECT 1 FROM settings WHERE id = 'keys'").get())
+      throw new Error(
+        "The keys volume is missing. Restore a backup into a new folder with ./setup --from.",
+      );
   } finally {
     db.close(true);
   }

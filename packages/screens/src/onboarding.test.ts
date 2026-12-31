@@ -25,7 +25,8 @@ test("openHome computes gettingStarted from real state in order and marks the ne
   const p1 = sampleId<"project">(1) as ProjectId;
   const r1 = sampleId<"run">(1) as RunId;
   let recoveryConfirmed = false;
-  let projects: { id: ProjectId; name: string; paused: boolean; running: number; asks: number }[] = [];
+  let projects: { id: ProjectId; name: string; paused: boolean; running: number; asks: number }[] =
+    [];
   let succeeded: ReturnType<typeof sampleRun>[] = [];
   let onboardingHidden = false;
   const savedSettings: unknown[] = [];
@@ -33,7 +34,15 @@ test("openHome computes gettingStarted from real state in order and marks the ne
   const client = fakeClient({
     "project.list": () => ok(projects),
     "run.list": () => ok({ items: succeeded }),
-    "system.status": () => ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, recoveryConfirmed, problems: [] }),
+    "system.status": () =>
+      ok({
+        version: "0.1.0",
+        api: 1,
+        needsSetUp: false,
+        signedIn: true,
+        recoveryConfirmed,
+        problems: [],
+      }),
     "system.settings": () => ok(onboardingHidden ? { onboardingHidden: true } : {}),
     "system.save_settings": (input) => {
       savedSettings.push(input);
@@ -44,7 +53,9 @@ test("openHome computes gettingStarted from real state in order and marks the ne
 
   const home = openHome(client, fakeDevice(), null);
   await flush();
-  expect(home.now().gettingStarted?.steps.map((s) => ({ id: s.id, done: s.done, next: s.next }))).toEqual([
+  expect(
+    home.now().gettingStarted?.steps.map((s) => ({ id: s.id, done: s.done, next: s.next })),
+  ).toEqual([
     { id: "recovery", done: false, next: true },
     { id: "project", done: false, next: false },
     { id: "example", done: false, next: false },
@@ -61,7 +72,9 @@ test("openHome computes gettingStarted from real state in order and marks the ne
   recoveryConfirmed = true;
   const home2 = openHome(client, fakeDevice(), null);
   await flush();
-  expect(home2.now().gettingStarted?.steps.map((s) => ({ id: s.id, done: s.done, next: s.next }))).toEqual([
+  expect(
+    home2.now().gettingStarted?.steps.map((s) => ({ id: s.id, done: s.done, next: s.next })),
+  ).toEqual([
     { id: "recovery", done: true, next: false },
     { id: "project", done: false, next: true },
     { id: "example", done: false, next: false },
@@ -71,7 +84,9 @@ test("openHome computes gettingStarted from real state in order and marks the ne
   projects = [{ id: p1, name: "Demo", paused: false, running: 0, asks: 0 }];
   const home3 = openHome(client, fakeDevice(), null);
   await flush();
-  expect(home3.now().gettingStarted?.steps.map((s) => ({ id: s.id, done: s.done, next: s.next }))).toEqual([
+  expect(
+    home3.now().gettingStarted?.steps.map((s) => ({ id: s.id, done: s.done, next: s.next })),
+  ).toEqual([
     { id: "recovery", done: true, next: false },
     { id: "project", done: true, next: false },
     { id: "example", done: false, next: true },
@@ -86,8 +101,18 @@ test("openHome computes gettingStarted from real state in order and marks the ne
 });
 
 test("openHome marks gettingStarted as blocked in standby, paused, or locked states", async () => {
-  const baseStatus = { version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, recoveryConfirmed: false, problems: [] };
-  const cases: { override: { standby?: { originals: string[] }; locked?: string; paused?: { note?: string } }; expected: "standby" | "locked" | "paused" }[] = [
+  const baseStatus = {
+    version: "0.1.0",
+    api: 1,
+    needsSetUp: false,
+    signedIn: true,
+    recoveryConfirmed: false,
+    problems: [],
+  };
+  const cases: {
+    override: { standby?: { originals: string[] }; locked?: string; paused?: { note?: string } };
+    expected: "standby" | "locked" | "paused";
+  }[] = [
     { override: { standby: { originals: ["orig-1"] } }, expected: "standby" },
     { override: { locked: "Database mismatch" }, expected: "locked" },
     { override: { paused: { note: "Break" } }, expected: "paused" },
@@ -114,7 +139,15 @@ test("runExample creates Hello pipeline once, reuses it and any active/done run,
   const run1 = sampleId<"run">(1) as RunId;
   let savedCount = 0;
   let startCount = 0;
-  let existingPipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; images: []; savedInputs: [] }[] = [];
+  let existingPipelines: {
+    id: PipelineId;
+    project: ProjectId;
+    name: string;
+    on: boolean;
+    version: number;
+    images: [];
+    savedInputs: [];
+  }[] = [];
   let existingRuns: ReturnType<typeof sampleRun>[] = [];
 
   const client = fakeClient({
@@ -123,13 +156,29 @@ test("runExample creates Hello pipeline once, reuses it and any active/done run,
       const hasPipeline = Boolean((input as { pipeline?: string }).pipeline);
       return ok({ items: hasPipeline ? existingRuns : [] });
     },
-    "system.status": () => ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, recoveryConfirmed: true, problems: [] }),
+    "system.status": () =>
+      ok({
+        version: "0.1.0",
+        api: 1,
+        needsSetUp: false,
+        signedIn: true,
+        recoveryConfirmed: true,
+        problems: [],
+      }),
     "system.settings": () => ok({}),
     "pipeline.list": () => ok({ items: existingPipelines }),
     "pipeline.examples": () => ok([helloExample]),
     "pipeline.save": () => {
       savedCount++;
-      const saved = { id: pipe1, project: p1, name: "Hello", on: true, version: 1, images: [] as [], savedInputs: [] as [] };
+      const saved = {
+        id: pipe1,
+        project: p1,
+        name: "Hello",
+        on: true,
+        version: 1,
+        images: [] as [],
+        savedInputs: [] as [],
+      };
       existingPipelines = [saved];
       return ok(saved);
     },

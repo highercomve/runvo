@@ -12,5 +12,7 @@ export async function page(folder: string, pathname: string): Promise<Response> 
   const inside = path === root || path.startsWith(root + sep);
   if (inside && (await Bun.file(path).exists())) return new Response(Bun.file(path));
   const index = Bun.file(resolve(root, "index.html"));
-  return inside && !extname(path) && (await index.exists()) ? new Response(index) : new Response("Not found", { status: 404 });
+  return inside && !extname(path) && (await index.exists())
+    ? new Response(index)
+    : new Response("Not found", { status: 404 });
 }

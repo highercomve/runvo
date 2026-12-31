@@ -2,12 +2,28 @@ import { createHash } from "node:crypto";
 import type { ExecutionId, FileId, LogLine } from "@runvo/core";
 import { notBuilt, ok, refuse } from "@runvo/core";
 import type { Backend } from "@runvo/ports";
-import { type ExecutionFacts, type LaunchSpec, RUNNER_PROTOCOL_VERSION, type RunnerRequests } from "@runvo/protocol";
+import {
+  type ExecutionFacts,
+  type LaunchSpec,
+  RUNNER_PROTOCOL_VERSION,
+  type RunnerRequests,
+} from "@runvo/protocol";
 
 import { fakeShim } from "./runner";
 
-type Execution = { spec: LaunchSpec; facts: ExecutionFacts; log: LogLine[]; output: string; fenced: boolean; files: "none" | "copy" | FileId };
-/** A runner without Docker. A launched script runs until the test calls `end`. It keeps the promises of CONTRACTS 1: one start per launch, Stop is a fence. */
+type Execution = {
+  spec: LaunchSpec;
+  facts: ExecutionFacts;
+  log: LogLine[];
+  output: string;
+  fenced: boolean;
+  files: "none" | "copy" | FileId;
+};
+
+/**
+ * A runner without Docker. A launched script runs until the test calls `end`. It keeps the promises
+ * of CONTRACTS 1: one start per launch, Stop is a fence.
+ */
 export function fakeBackend(): Backend & {
   executions: Map<ExecutionId, Execution>;
   shims: Map<ExecutionId, ReturnType<typeof fakeShim>>;
@@ -44,8 +60,15 @@ export function fakeBackend(): Backend & {
   let up = true;
   let lockedBy: string | undefined;
   const over = (e: Execution, ending: ExecutionFacts["ending"]) => {
-    e.facts = { ...e.facts, state: "over", log: "complete", result: ending?.known && ending.success ? "complete" : "none", ...(ending && { ending }) };
+    e.facts = {
+      ...e.facts,
+      state: "over",
+      log: "complete",
+      result: ending?.known && ending.success ? "complete" : "none",
+      ...(ending && { ending }),
+    };
   };
+
   const find = (id: ExecutionId): Execution => {
     const e = executions.get(id);
     if (!e) throw new Error(`unknown execution ${id}`);
@@ -57,9 +80,22 @@ export function fakeBackend(): Backend & {
       const before = executions.get(keys.get(key) ?? spec.execution);
       if (before) return { admitted: true, facts: before.facts };
       if (lockedBy) return { admitted: false, why: "locked", again: false };
-      if (startKeys.has(spec.startKey) && startKeys.get(spec.startKey) !== spec.run) return { admitted: false, why: "other_run", again: false };
-      if (fencedBefore.has(spec.execution)) return { admitted: true, facts: { execution: spec.execution, state: "never_started", why: "stopped", log: "complete", result: "none", spool: "complete" } };
-      if (spec.epoch < (epochs.get(spec.owner) ?? 0)) return { admitted: false, why: "old_epoch", again: false };
+      if (startKeys.has(spec.startKey) && startKeys.get(spec.startKey) !== spec.run)
+        return { admitted: false, why: "other_run", again: false };
+      if (fencedBefore.has(spec.execution))
+        return {
+          admitted: true,
+          facts: {
+            execution: spec.execution,
+            state: "never_started",
+            why: "stopped",
+            log: "complete",
+            result: "none",
+            spool: "complete",
+          },
+        };
+      if (spec.epoch < (epochs.get(spec.owner) ?? 0))
+        return { admitted: false, why: "old_epoch", again: false };
       if (spec.files.goOnWith && executions.get(spec.files.goOnWith)?.files !== "copy") {
         const facts: ExecutionFacts = {
           execution: spec.execution,
@@ -70,20 +106,43 @@ export function fakeBackend(): Backend & {
           result: "none",
           spool: "complete",
         };
-        executions.set(spec.execution, { spec, log: [], output: "", fenced: true, files: "none", facts });
+        executions.set(spec.execution, {
+          spec,
+          log: [],
+          output: "",
+          fenced: true,
+          files: "none",
+          facts,
+        });
         return { admitted: true, facts };
       }
       keys.set(key, spec.execution);
       startKeys.set(spec.startKey, spec.run);
-      executions.set(spec.execution, { spec, log: [], output: "", fenced: false, files: "copy", facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 } });
+      executions.set(spec.execution, {
+        spec,
+        log: [],
+        output: "",
+        fenced: false,
+        files: "copy",
+        facts: { execution: spec.execution, state: "running", log: 0, result: "none", spool: 0 },
+      });
       if (spec.agent)
         shims.set(
           spec.execution,
           fakeShim((event) => {
             const e = find(spec.execution);
-            if (event.is === "finished" || event.is === "checkpoint_failed" || (event.is === "checkpointed" && !heldCheckpoints.has(spec.execution))) {
+            if (
+              event.is === "finished" ||
+              event.is === "checkpoint_failed" ||
+              (event.is === "checkpointed" && !heldCheckpoints.has(spec.execution))
+            ) {
               if (event.is === "finished") e.output = event.output;
-              over(e, { known: true, success: event.is === "finished", endedBeforeSignal: true, ...(event.is !== "finished" && { reason: event.is }) });
+              over(e, {
+                known: true,
+                success: event.is === "finished",
+                endedBeforeSignal: true,
+                ...(event.is !== "finished" && { reason: event.is }),
+              });
             }
             e.facts = { ...e.facts, spool: e.facts.state === "over" ? "complete" : event.number };
           }),
@@ -95,7 +154,8 @@ export function fakeBackend(): Backend & {
       if (!e) fencedBefore.add(id);
       if (e && !e.fenced) {
         e.fenced = true;
-        if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason });
+        if (e.facts.state === "running")
+          over(e, { known: true, success: false, endedBeforeSignal: false, reason });
       }
       return { confirmed: true };
     },
@@ -105,15 +165,22 @@ export function fakeBackend(): Backend & {
     },
     async lock(reason) {
       lockedBy = reason;
-      for (const e of executions.values()) if (e.facts.state === "running") over(e, { known: true, success: false, endedBeforeSignal: false, reason: "locked" });
+      for (const e of executions.values())
+        if (e.facts.state === "running")
+          over(e, { known: true, success: false, endedBeforeSignal: false, reason: "locked" });
       return { confirmed: true };
     },
     async claim_live(firstOriginal, originals) {
       for (const orig of originals) {
-        if (runningOriginals.has(orig)) return refuse("not_allowed", `The original installation still has a container on this machine. Run ./setup stop ${orig} in its folder.`);
+        if (runningOriginals.has(orig))
+          return refuse(
+            "not_allowed",
+            `The original installation still has a container on this machine. Run ./setup stop ${orig} in its folder.`,
+          );
       }
       const holder = liveClaims.get(firstOriginal);
-      if (holder && holder !== "self") return refuse("not_allowed", "Another copy is already live for this installation.");
+      if (holder && holder !== "self")
+        return refuse("not_allowed", "Another copy is already live for this installation.");
       liveClaims.set(firstOriginal, "self");
       return ok({ container: `runvo-live-${firstOriginal}` });
     },
@@ -121,22 +188,49 @@ export function fakeBackend(): Backend & {
       if (liveClaims.get(firstOriginal) === "self") liveClaims.delete(firstOriginal);
       return null;
     },
-    inspect: async (id) => executions.get(id)?.facts ?? (fencedBefore.has(id) ? { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" } : null),
+    inspect: async (id) =>
+      executions.get(id)?.facts ??
+      (fencedBefore.has(id)
+        ? {
+            execution: id,
+            state: "never_started",
+            log: "complete",
+            result: "none",
+            spool: "complete",
+          }
+        : null),
     list: async () => [...executions.values()].map((e) => e.facts),
-    usage: async () => ({ diskFreeMb: 100_000, memoryFreeMb: 10_000, protocolVersion: RUNNER_PROTOCOL_VERSION, ...(lockedBy !== undefined && { locked: lockedBy }) }),
+    usage: async () => ({
+      diskFreeMb: 100_000,
+      memoryFreeMb: 10_000,
+      protocolVersion: RUNNER_PROTOCOL_VERSION,
+      ...(lockedBy !== undefined && { locked: lockedBy }),
+    }),
     versions: async () => ({
       runner: { version: "1.0.0" },
       proxy: { version: "1.0.0" },
-      agents: { claude: { version: "1.0.1" }, codex: { version: "1.0.2" }, agy: { version: "1.0.3" } },
-      tools: { gh: { image: "sha256:gh", version: { version: "1.0.4" } }, glab: { image: "sha256:glab", version: { version: "1.0.5" } } },
+      agents: {
+        claude: { version: "1.0.1" },
+        codex: { version: "1.0.2" },
+        agy: { version: "1.0.3" },
+      },
+      tools: {
+        gh: { image: "sha256:gh", version: { version: "1.0.4" } },
+        glab: { image: "sha256:glab", version: { version: "1.0.5" } },
+      },
       docker: { version: "1.0.6" },
       tailscale: { version: "1.0.7" },
     }),
-    collect: async (id) => (find(id).facts.state === "over" ? ok({ output: find(id).output, artifacts: [] }) : refuse("unavailable", "It is still running.")),
+    collect: async (id) =>
+      find(id).facts.state === "over"
+        ? ok({ output: find(id).output, artifacts: [] })
+        : refuse("unavailable", "It is still running."),
     async publish(id, as, epoch) {
       const e = find(id);
-      if (epoch.epoch < (epochs.get(epoch.owner) ?? 0)) return refuse("changed_meanwhile", "This step was restarted.");
-      if (e.files !== "copy" && e.files !== as) return refuse("invalid", "The files are already elsewhere.");
+      if (epoch.epoch < (epochs.get(epoch.owner) ?? 0))
+        return refuse("changed_meanwhile", "This step was restarted.");
+      if (e.files !== "copy" && e.files !== as)
+        return refuse("invalid", "The files are already elsewhere.");
       e.files = as;
       return ok({ hash: `hash of ${as}` });
     },
@@ -157,14 +251,19 @@ export function fakeBackend(): Backend & {
       return null;
     },
     prepare_image: async (name) =>
-      name.includes("missing") ? refuse("not_found", `There is no image ${name}.`) : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
+      name.includes("missing")
+        ? refuse("not_found", `There is no image ${name}.`)
+        : ok({ digest: `${name.split(":")[0]}@sha256:${"a".repeat(64)}`, user: "", volumes: [] }),
     async attach({ conversation, message, files }, piece) {
       const root = `${conversation}/${message}`;
       const target = piece && files[piece.file];
       if (attached.has(`${root}/${files[0]?.name}`)) return ok({});
       if (target) {
         const before = attaching.get(`${root}/${target.name}`) ?? new Uint8Array();
-        attaching.set(`${root}/${target.name}`, Buffer.concat([before.subarray(0, piece.from), Buffer.from(piece.data, "base64")]));
+        attaching.set(
+          `${root}/${target.name}`,
+          Buffer.concat([before.subarray(0, piece.from), Buffer.from(piece.data, "base64")]),
+        );
       }
       for (const [file, { name, size }] of files.entries()) {
         const from = attaching.get(`${root}/${name}`)?.length;
@@ -172,20 +271,25 @@ export function fakeBackend(): Backend & {
       }
       for (const { name, hash } of files) {
         const bytes = attaching.get(`${root}/${name}`) ?? new Uint8Array();
-        if (createHash("sha256").update(bytes).digest("hex") !== hash) return refuse("unavailable", `"${name}" was damaged on its way to the agent.`);
+        if (createHash("sha256").update(bytes).digest("hex") !== hash)
+          return refuse("unavailable", `"${name}" was damaged on its way to the agent.`);
         attached.set(`${root}/${name}`, bytes);
       }
       return ok({});
     },
     async tidy_attachments(conversation, messages) {
-      for (const place of [attached, attaching]) for (const key of place.keys()) if (messages.some((message) => key.startsWith(`${conversation}/${message}/`))) place.delete(key);
+      for (const place of [attached, attaching])
+        for (const key of place.keys())
+          if (messages.some((message) => key.startsWith(`${conversation}/${message}/`)))
+            place.delete(key);
       return null;
     },
     set_allowed_images: async () => null,
     tidy_skills: async () => null,
     async connect_shim(id) {
       const shim = shims.get(id);
-      if (!shim || find(id).facts.state !== "running") throw new Error("The agent connection is unavailable.");
+      if (!shim || find(id).facts.state !== "running")
+        throw new Error("The agent connection is unavailable.");
       return shim.connect();
     },
     async *read_spool(id, from) {
@@ -241,15 +345,24 @@ export function fakeBackend(): Backend & {
       if (how !== "unknown") e.output = how.output ?? "";
       heldCheckpoints.delete(id);
       shims.get(id)?.loseLine();
-      over(e, how === "unknown" ? { known: false } : { known: true, success: how.success, endedBeforeSignal: true });
+      over(
+        e,
+        how === "unknown"
+          ? { known: false }
+          : { known: true, success: how.success, endedBeforeSignal: true },
+      );
     },
     holdCheckpointExit: (id: ExecutionId) => void heldCheckpoints.add(id),
-    lose: (request: keyof RunnerRequests, when: "before" | "after") => void losses.push({ request, when }),
+    lose: (request: keyof RunnerRequests, when: "before" | "after") =>
+      void losses.push({ request, when }),
     power(on: boolean) {
       up = on;
       if (!on) for (const shim of shims.values()) shim.loseLine();
       for (const tell of listeners) tell(on);
     },
   };
-  return new Proxy(extra as never, { get: (_, name) => (name in extra ? extra[name as keyof typeof extra] : requests[name as keyof RunnerRequests]) });
+  return new Proxy(extra as never, {
+    get: (_, name) =>
+      name in extra ? extra[name as keyof typeof extra] : requests[name as keyof RunnerRequests],
+  });
 }

@@ -2,10 +2,18 @@ import { lookup } from "node:dns/promises";
 import { chmodSync, readFileSync, rmSync } from "node:fs";
 import { BlockList, connect, createServer, isIP, isIPv4, type Socket } from "node:net";
 import { gitLabHost, httpsHostname } from "@runvo/core";
-import { PROXY_PORT, PROXY_SOCKET, type ProxyHosts, type ProxyRule, proxyRule, runningVersion } from "@runvo/protocol";
+import {
+  PROXY_PORT,
+  PROXY_SOCKET,
+  type ProxyHosts,
+  type ProxyRule,
+  proxyRule,
+  runningVersion,
+} from "@runvo/protocol";
 import { greeting, greetingLimit } from "./hello";
 
 const blocked = new BlockList();
+
 for (const [address, prefix] of [
   ["0.0.0.0", 8],
   ["10.0.0.0", 8],
@@ -29,34 +37,58 @@ export function httpsDestination(authority: string, rules: ProxyHosts) {
   if (!host || !port || extra !== undefined || !httpsHostname.test(host)) return;
   const scoped = typeof rules === "object" && !Array.isArray(rules);
   const hosts = scoped ? rules.hosts : rules;
-  if (port === "443" && (hosts === "any_public" || hosts.some((entry) => entry.toLowerCase() === host))) {
+  if (
+    port === "443" &&
+    (hosts === "any_public" || hosts.some((entry) => entry.toLowerCase() === host))
+  ) {
     return { host, port: 443, listed: hosts !== "any_public" };
   }
   const destination = `${host}:${port}`;
-  if (scoped && gitLabHost(destination) === destination && rules.toolHosts.includes(destination)) return { host, port: Number(port), listed: true };
+  if (scoped && gitLabHost(destination) === destination && rules.toolHosts.includes(destination))
+    return { host, port: Number(port), listed: true };
 }
+
 const timeoutMs = 10_000;
 const maxConnections = 50 * 256;
 
 function connectionLimit(): number {
-  const limit = /^Max open files\s+(\d+|unlimited)/m.exec(readFileSync("/proc/self/limits", "utf8"))?.[1];
+  const limit = /^Max open files\s+(\d+|unlimited)/m.exec(
+    readFileSync("/proc/self/limits", "utf8"),
+  )?.[1];
   if (!limit || limit === "unlimited") return maxConnections;
   const available = Math.max(0, Math.floor((Number(limit) - 64) / 2));
-  if (available < maxConnections) console.warn(`Proxy open-file limit ${limit} lowers capacity to ${available} connections`);
+  if (available < maxConnections)
+    console.warn(`Proxy open-file limit ${limit} lowers capacity to ${available} connections`);
   return Math.min(available, maxConnections);
 }
+
 const maxPerNetwork = 256;
 
 function subnet(value: string): BlockList | undefined {
   const [address, length, extra] = value.split("/");
-  if (!address || !isIPv4(address) || !length || !/^([1-9]|[12][0-9]|3[0-2])$/.test(length) || extra !== undefined) return;
+  if (
+    !address ||
+    !isIPv4(address) ||
+    !length ||
+    !/^([1-9]|[12][0-9]|3[0-2])$/.test(length) ||
+    extra !== undefined
+  )
+    return;
   const range = new BlockList();
   range.addSubnet(address, Number(length));
   return range;
 }
 
 function proxyServers() {
-  const rules = new Map<string, { rule: ProxyRule; range: BlockList; never: BlockList; clients: Map<Socket, string | undefined> }>();
+  const rules = new Map<
+    string,
+    {
+      rule: ProxyRule;
+      range: BlockList;
+      never: BlockList;
+      clients: Map<Socket, string | undefined>;
+    }
+  >();
   const capacity = connectionLimit();
   const open = new Map<Socket, string | undefined>();
   const counts = new Map<string, number>();
@@ -66,9 +98,13 @@ function proxyServers() {
   function caller(client: Socket) {
     const local = client.localAddress?.replace(/^::ffff:/, "") ?? "";
     const remote = client.remoteAddress?.replace(/^::ffff:/, "") ?? "";
-    const matches = isIPv4(local) && isIPv4(remote) ? [...rules.values()].filter(({ range }) => range.check(local) && range.check(remote)) : [];
+    const matches =
+      isIPv4(local) && isIPv4(remote)
+        ? [...rules.values()].filter(({ range }) => range.check(local) && range.check(remote))
+        : [];
     return matches.length === 1 ? matches[0] : undefined;
   }
+
   function remove(id: string) {
     const previous = rules.get(id);
     rules.delete(id);
@@ -82,17 +118,25 @@ function proxyServers() {
     async fetch(request) {
       const { pathname } = new URL(request.url);
       if (pathname === "/rules") {
-        if (request.method === "GET") return Response.json([...rules.values()].map(({ rule }) => rule));
+        if (request.method === "GET")
+          return Response.json([...rules.values()].map(({ rule }) => rule));
         if (request.method === "PUT") {
           const parsed = proxyRule.safeParse(await request.json().catch(() => null));
           if (!parsed.success) return new Response("Invalid proxy rule", { status: 400 });
           const rule = parsed.data;
           const range = subnet(rule.subnet);
-          if (!range || !rule.never.every(isIP)) return new Response("Invalid proxy addresses", { status: 400 });
+          if (!range || !rule.never.every(isIP))
+            return new Response("Invalid proxy addresses", { status: 400 });
           const previous = rules.get(rule.network);
           const never = new BlockList();
-          for (const address of rule.never) never.addAddress(address, isIPv4(address) ? "ipv4" : "ipv6");
-          if (previous && previous.rule.subnet === rule.subnet && previous.rule.execution === rule.execution && JSON.stringify(previous.rule.hosts) === JSON.stringify(rule.hosts)) {
+          for (const address of rule.never)
+            never.addAddress(address, isIPv4(address) ? "ipv4" : "ipv6");
+          if (
+            previous &&
+            previous.rule.subnet === rule.subnet &&
+            previous.rule.execution === rule.execution &&
+            JSON.stringify(previous.rule.hosts) === JSON.stringify(rule.hosts)
+          ) {
             previous.rule = rule;
             previous.never = never;
             for (const [client, address] of previous.clients) {
@@ -123,7 +167,9 @@ function proxyServers() {
     const group = client.localAddress ?? "";
     const count = counts.get(group) ?? 0;
     if (open.size >= capacity || count >= maxPerNetwork) {
-      client.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n", () => client.destroy());
+      client.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n", () =>
+        client.destroy(),
+      );
       return;
     }
     open.set(client, network);
@@ -144,11 +190,14 @@ function proxyServers() {
       clearTimeout(headersTimeout);
       client.off("data", first);
       const lineEnd = headers.indexOf("\r\n");
-      const authority = /^CONNECT ([^\s]+) HTTP\/1\.[01]$/.exec(headers.toString("latin1", 0, lineEnd))?.[1];
+      const authority = /^CONNECT ([^\s]+) HTTP\/1\.[01]$/.exec(
+        headers.toString("latin1", 0, lineEnd),
+      )?.[1];
       if (end < 0 || end > 8192 || !authority) {
         const body = "Only HTTPS is allowed through this proxy.\n";
-        client.end(`HTTP/1.1 405 Method Not Allowed\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`, () =>
-          client.destroy(),
+        client.end(
+          `HTTP/1.1 405 Method Not Allowed\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`,
+          () => client.destroy(),
         );
         return;
       }
@@ -165,7 +214,12 @@ function proxyServers() {
       console.info(JSON.stringify({ host: name, bytes: 0, decision: "refused" }));
       client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", () => client.destroy());
     }
-    if (!match || open.get(client) !== match.rule.network || !destination || lookingUp >= capacity) {
+    if (
+      !match ||
+      open.get(client) !== match.rule.network ||
+      !destination ||
+      lookingUp >= capacity
+    ) {
       return deny();
     }
     const network = match.rule.network;
@@ -189,10 +243,25 @@ function proxyServers() {
           timer = setTimeout(() => reject(new Error("Proxy name lookup timed out")), timeoutMs);
         }),
       ]);
-      if (client.destroyed || !isIPv4(address) || blocked.check(address) || match.never.check(address) || rules.get(match.rule.network) !== match) return deny();
+      if (
+        client.destroyed ||
+        !isIPv4(address) ||
+        blocked.check(address) ||
+        match.never.check(address) ||
+        rules.get(match.rule.network) !== match
+      )
+        return deny();
       match.clients.set(client, address);
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      tunnel(client, head, name, address, destination.port, destination.listed, () => rules.get(match.rule.network) === match && !match.never.check(address));
+      tunnel(
+        client,
+        head,
+        name,
+        address,
+        destination.port,
+        destination.listed,
+        () => rules.get(match.rule.network) === match && !match.never.check(address),
+      );
     } catch {
       deny();
     } finally {
@@ -202,7 +271,15 @@ function proxyServers() {
   return { server, control };
 }
 
-function tunnel(client: Socket, head: Buffer, host: string, address: string, port: number, listed: boolean, current: () => boolean): void {
+function tunnel(
+  client: Socket,
+  head: Buffer,
+  host: string,
+  address: string,
+  port: number,
+  listed: boolean,
+  current: () => boolean,
+): void {
   const input = Buffer.allocUnsafe(greetingLimit);
   const readGreeting = greeting(listed);
   let length = 0;
@@ -212,6 +289,7 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, por
     console.info(JSON.stringify({ host, bytes: 0, decision: "refused" }));
     client.destroy();
   }
+
   function first(chunk: Buffer) {
     const copied = chunk.copy(input, length);
     length += copied;
@@ -243,7 +321,13 @@ function tunnel(client: Socket, head: Buffer, host: string, address: string, por
     upstream.once("close", () => {
       clearTimeout(connectTimeout);
       if (connected) {
-        console.info(JSON.stringify({ host, bytes: upstream.bytesRead + upstream.bytesWritten, decision: "allowed" }));
+        console.info(
+          JSON.stringify({
+            host,
+            bytes: upstream.bytesRead + upstream.bytesWritten,
+            decision: "allowed",
+          }),
+        );
         client.destroy();
       } else refuse();
     });

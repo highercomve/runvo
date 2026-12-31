@@ -1,7 +1,9 @@
 import { LABEL } from "@runvo/protocol";
 import type { RunnerSettings } from "../interfaces";
 
-export const labelsOf = (settings: Pick<RunnerSettings, "labels" | "installation">): Record<string, string> => ({
+export const labelsOf = (
+  settings: Pick<RunnerSettings, "labels" | "installation">,
+): Record<string, string> => ({
   ...settings.labels,
   [LABEL.installation]: settings.installation,
   [LABEL.role]: "execution",
@@ -16,16 +18,32 @@ export class Refused extends Error {
     super(text);
   }
 }
+
 export const isGone = (error: unknown): boolean => error instanceof Refused && error.status === 404;
 
-/** Removes a container only if it is ours: a name alone proves nothing. Ends without an error only when ours is gone. */
-export async function removeOurs(docker: Docker, name: string, labels: Record<string, string>): Promise<void> {
+/**
+ * Removes a container only if it is ours: a name alone proves nothing. Ends without an error only
+ * when ours is gone.
+ */
+export async function removeOurs(
+  docker: Docker,
+  name: string,
+  labels: Record<string, string>,
+): Promise<void> {
   const find = () =>
-    docker.ask<{ Id: string; Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${name}/json`).catch((error) => {
-      if (isGone(error)) return undefined;
-      throw error;
-    });
-  const isOurs = (found: Awaited<ReturnType<typeof find>>) => found !== undefined && Object.entries(labels).every(([label, value]) => found.Config.Labels?.[label] === value);
+    docker
+      .ask<{ Id: string; Config: { Labels: Record<string, string> | null } }>(
+        "GET",
+        `/containers/${name}/json`,
+      )
+      .catch((error) => {
+        if (isGone(error)) return undefined;
+        throw error;
+      });
+
+  const isOurs = (found: Awaited<ReturnType<typeof find>>) =>
+    found !== undefined &&
+    Object.entries(labels).every(([label, value]) => found.Config.Labels?.[label] === value);
   const found = await find();
   if (!found || !isOurs(found)) return;
   try {
@@ -41,12 +59,19 @@ export type Docker = {
   ask<T = null>(method: string, path: string, body?: unknown, seconds?: number): Promise<T>;
   open(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response>;
 };
+
 export function openDocker(socket: string): Docker {
-  async function open(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  async function open(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     const answer = await fetch(`http://docker/v1.48${path}`, {
       unix: socket,
       method,
-      // On a kept connection Bun may send a request a second time by itself. A `start` must never be repeated.
+      // On a kept connection Bun may send a request a second time by itself. A `start` must never
+      // be repeated.
       keepalive: false,
       timeout: false,
       headers: { "content-type": "application/json" },
@@ -66,6 +91,7 @@ export function openDocker(socket: string): Docker {
     },
   };
 }
+
 function messageIn(text: string): string {
   try {
     return String(JSON.parse(text).message ?? "");
@@ -76,10 +102,17 @@ function messageIn(text: string): string {
 
 const temporaries = new Set<string>();
 const HELPER = "runvo-helper-";
+
 /** A helper container that no longer belongs to anything this process does. */
-export const isLeftover = (name: string): boolean => name.startsWith(HELPER) && !temporaries.has(name);
+export const isLeftover = (name: string): boolean =>
+  name.startsWith(HELPER) && !temporaries.has(name);
+
 /** Makes a container that belongs to no execution and removes it again, whatever happens. */
-export async function withContainer<T>(docker: Docker, body: { Labels: Record<string, string>; [more: string]: unknown }, work: (id: string) => Promise<T>): Promise<T> {
+export async function withContainer<T>(
+  docker: Docker,
+  body: { Labels: Record<string, string>; [more: string]: unknown },
+  work: (id: string) => Promise<T>,
+): Promise<T> {
   const name = `${HELPER}${crypto.randomUUID()}`;
   temporaries.add(name);
   try {

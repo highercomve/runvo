@@ -4,7 +4,17 @@ import type { Problem } from "@runvo/core";
 import { box } from "./box";
 
 type Write =
-  "tool.prepare" | "tool.install" | "tool.enable" | "tool.remove" | "project.footer.dismiss" | "tool.save" | "tool.sign_in" | "tool.accept" | "tool.test" | "tool.switch_off" | "tool.delete";
+  | "tool.prepare"
+  | "tool.install"
+  | "tool.enable"
+  | "tool.remove"
+  | "project.footer.dismiss"
+  | "tool.save"
+  | "tool.sign_in"
+  | "tool.accept"
+  | "tool.test"
+  | "tool.switch_off"
+  | "tool.delete";
 
 export function openTools(client: Client) {
   const logins = client.watch("tool.list", {});
@@ -12,7 +22,13 @@ export function openTools(client: Client) {
   const projects = client.watch("project.list", {});
   let problems: Problem[] = [];
   let busy = false;
-  const read = () => ({ logins: logins.now(), definitions: definitions.now(), projects: projects.now(), problems, busy });
+  const read = () => ({
+    logins: logins.now(),
+    definitions: definitions.now(),
+    projects: projects.now(),
+    problems,
+    busy,
+  });
   const state = box(read());
   const update = () => state.set(read());
   const stops = [logins.changed(update), definitions.changed(update), projects.changed(update)];

@@ -61,12 +61,21 @@ export type SkillSnapshot = { hash: string; entries: { name: string; revision: s
 export type SavedWebhook = WebhookView & { sealed: string; signing?: string; revision: number };
 
 export type TelegramAction =
-  { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean } | { kind: "start"; pipeline: PipelineId; version: number } | { kind: "stop"; run: RunId; basis: string };
+  | { kind: "ask"; ask: AskId; basis: string; choice?: number; yes?: boolean }
+  | { kind: "start"; pipeline: PipelineId; version: number }
+  | { kind: "stop"; run: RunId; basis: string };
 export type TelegramItem =
   | { secretRequest: string }
   | { ask: AskId; basis: string }
   | { ask: AskId; unclear: { reason?: string; words?: string; agent?: true } }
-  | { run: RunId; state: TelegramNotice | "stopped"; step?: string; reason?: string; words?: string; agent?: true };
+  | {
+      run: RunId;
+      state: TelegramNotice | "stopped";
+      step?: string;
+      reason?: string;
+      words?: string;
+      agent?: true;
+    };
 
 export interface Tables {
   conversations: {
@@ -114,7 +123,14 @@ export interface Tables {
     };
     sessions?: Record<string, ExecutionId>;
     resumes?: Record<string, NonNullable<Tables["conversations"]["resume"]>>;
-    resume?: { id: string; check: SessionCheck; agent: string; folder: string; model: string; effort?: string };
+    resume?: {
+      id: string;
+      check: SessionCheck;
+      agent: string;
+      folder: string;
+      model: string;
+      effort?: string;
+    };
   };
   chat_secrets: {
     id: string;
@@ -200,7 +216,14 @@ export interface Tables {
     missing?: true;
   };
 
-  idea_runs: { id: RunId; run_id: RunId; item_id: KnowledgeId; change_ref?: string; published_refs?: string[]; change_edits?: [string, string][] };
+  idea_runs: {
+    id: RunId;
+    run_id: RunId;
+    item_id: KnowledgeId;
+    change_ref?: string;
+    published_refs?: string[];
+    change_edits?: [string, string][];
+  };
   idea_answers: IdeaAnswer & { item_id: KnowledgeId };
   idea_merges: { id: string; at: Time };
   telegram_bot: TelegramPreferences & {
@@ -277,7 +300,12 @@ export interface Tables {
     retryAt?: Time;
     retried?: true;
     stop?: string;
-    input?: { text: string; runs: RunId[]; lessons: { id: KnowledgeId; version: number }[]; through: Time };
+    input?: {
+      text: string;
+      runs: RunId[];
+      lessons: { id: KnowledgeId; version: number }[];
+      through: Time;
+    };
     selection?: { agent: string; model?: string; effort?: string; instructions?: string };
     log: LearningLog["log"];
     currentLog?: LearningLog["log"];
@@ -320,8 +348,23 @@ export interface Tables {
     reason?: string;
     at: Time;
   };
-  knowledge_sources: { id: string; item_id: KnowledgeId; version: number; kind: Source["kind"]; ref: string; web_ref?: string; at_commit?: string; quote?: string; seen_at: Time };
-  knowledge_links: { id: string; from_id: KnowledgeId; to_id: KnowledgeId; relation: "supports" | "contradicts" | "part_of" | "replaces" | "led_to" };
+  knowledge_sources: {
+    id: string;
+    item_id: KnowledgeId;
+    version: number;
+    kind: Source["kind"];
+    ref: string;
+    web_ref?: string;
+    at_commit?: string;
+    quote?: string;
+    seen_at: Time;
+  };
+  knowledge_links: {
+    id: string;
+    from_id: KnowledgeId;
+    to_id: KnowledgeId;
+    relation: "supports" | "contradicts" | "part_of" | "replaces" | "led_to";
+  };
   knowledge_uses: {
     id: string;
     item_id: KnowledgeId;
@@ -342,7 +385,16 @@ export interface Tables {
     target_version: number;
     other_id?: KnowledgeId;
     other_version?: number;
-    action: "edit" | "wrong" | "double" | "replaces" | "supports" | "contradicts" | "part_of" | "confirm" | "feedback";
+    action:
+      | "edit"
+      | "wrong"
+      | "double"
+      | "replaces"
+      | "supports"
+      | "contradicts"
+      | "part_of"
+      | "confirm"
+      | "feedback";
     feedback?: NonNullable<import("@runvo/core").Memory["wrongReports"]>;
     reason: string;
   };
@@ -351,10 +403,33 @@ export interface Tables {
   skills: SkillInfo;
   skill_revisions: SkillContent & { id: string; retired?: true };
   /** Projects */
-  projects: { id: ProjectId; name: string; createdBy: Actor; createdAt: Time; removedAt?: Time; footer?: Footer; footerHint?: "pending" | "seen"; webhooks?: SavedWebhook[] };
+  projects: {
+    id: ProjectId;
+    name: string;
+    createdBy: Actor;
+    createdAt: Time;
+    removedAt?: Time;
+    footer?: Footer;
+    footerHint?: "pending" | "seen";
+    webhooks?: SavedWebhook[];
+  };
   /** Pipelines */
-  pipelines: { id: PipelineId; project: ProjectId; name: string; on: boolean; version: number; savedInputsRevision?: number; removedAt?: Time };
-  model_lists: { id: string; levels: import("@runvo/core").ModelLevels; version: number; onLimit?: import("@runvo/core").OnModelLimit; deleted?: true };
+  pipelines: {
+    id: PipelineId;
+    project: ProjectId;
+    name: string;
+    on: boolean;
+    version: number;
+    savedInputsRevision?: number;
+    removedAt?: Time;
+  };
+  model_lists: {
+    id: string;
+    levels: import("@runvo/core").ModelLevels;
+    version: number;
+    onLimit?: import("@runvo/core").OnModelLimit;
+    deleted?: true;
+  };
   saved_agents: { id: string; version: number; archived: boolean; deleted?: boolean };
   saved_agent_versions: import("@runvo/core").SavedAgentVersion & { id: string; name: string };
   /** Pipelines. Never changed, except `images`, where a name gets its approved digest. `id` is `<pipeline>/<version>`. */
@@ -365,7 +440,10 @@ export interface Tables {
     yaml: string;
     compiled: Compiled;
     modelLists?: import("@runvo/core").ModelList[];
-    savedAgents?: Record<string, { name: string; version: import("@runvo/core").SavedAgentVersion }>;
+    savedAgents?: Record<
+      string,
+      { name: string; version: import("@runvo/core").SavedAgentVersion }
+    >;
     images: Record<string, { digest?: string; problem?: string }>;
     by: Actor;
     at: Time;
@@ -404,13 +482,30 @@ export interface Tables {
     textReview?: true;
     outsideEvent?: true;
     outside?: { reason: string; overflow?: true };
-    pull?: { repository: ProviderId; number: number; commit: string; fork: boolean; push?: true; deliveryCommit?: string };
+    pull?: {
+      repository: ProviderId;
+      number: number;
+      commit: string;
+      fork: boolean;
+      push?: true;
+      deliveryCommit?: string;
+    };
     pullRef?: string;
     restartOf?: RunId;
-    outsideAgain?: { run: RunId; commit?: string; step?: StepName; button?: "restart_step" | "resume_run" | "resume_step"; basis: number };
+    outsideAgain?: {
+      run: RunId;
+      commit?: string;
+      step?: StepName;
+      button?: "restart_step" | "resume_run" | "resume_step";
+      basis: number;
+    };
     outsideApproved?: true;
     textCheck?: { key: string; commit?: string };
-    textConfirmed?: { snapshot: string; texts: Tables["confirmed_texts"][]; ref?: { key: string; commit: string } };
+    textConfirmed?: {
+      snapshot: string;
+      texts: Tables["confirmed_texts"][];
+      ref?: { key: string; commit: string };
+    };
     githubRetried?: true;
     state: "pending" | "checking" | "held" | "refused" | "skipped" | "started";
     run?: RunId;
@@ -474,7 +569,11 @@ export interface Tables {
     kind: AskKind;
     title: string;
     text: string;
-    parts?: { message: string; results: { name: string; value: string }[]; facts: { name: string; value: string }[] };
+    parts?: {
+      message: string;
+      results: { name: string; value: string }[];
+      facts: { name: string; value: string }[];
+    };
     choices?: string[];
     tool?: import("@runvo/core").ToolName;
     mayAnswer: UserId[];
@@ -570,12 +669,40 @@ export interface Tables {
     at: Time;
     lower?: FileId;
     layer?: FileId;
-    reuse?: { project: ProjectId; pipeline: PipelineId; key: string; bytes: number; lastUsed: Time; savedAt: Time; usedBy: RunId[]; retired?: true };
+    reuse?: {
+      project: ProjectId;
+      pipeline: PipelineId;
+      key: string;
+      bytes: number;
+      lastUsed: Time;
+      savedAt: Time;
+      usedBy: RunId[];
+      retired?: true;
+    };
   };
   /** Runs. What may still need a folder. */
-  pins: { id: string; run: RunId; file: FileId | ExecutionId; by: string; reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint"; until?: Time };
+  pins: {
+    id: string;
+    run: RunId;
+    file: FileId | ExecutionId;
+    by: string;
+    reason: "input" | "sibling" | "publishing" | "resume" | "checkpoint";
+    until?: Time;
+  };
   /** Runs */
-  artifacts: { id: FileId; run: RunId; step: StepName; execution: ExecutionId; name: string; size: number; at: Time; removedAt?: Time; deleted?: true; changeRef?: string; published?: boolean };
+  artifacts: {
+    id: FileId;
+    run: RunId;
+    step: StepName;
+    execution: ExecutionId;
+    name: string;
+    size: number;
+    at: Time;
+    removedAt?: Time;
+    deleted?: true;
+    changeRef?: string;
+    published?: boolean;
+  };
   /** Agents. What an agent did, masked. `id` is `<attempt>/<position>`, `key` the CLI's own id. */
   activities: { id: string; attempt: AttemptId; key: string; activity: Activity };
   /** Agents. One login for each CLI. `folder` is the one that steps use; without it nobody is signed in. */
@@ -593,7 +720,13 @@ export interface Tables {
     expired?: true;
     problem?: string;
     /** A sign-in that isn't over. `terminal`: a person types; `asking`: the CLI is asked who that is; `accept`: the owner must decide; `use`: from now on steps get it. */
-    signIn?: { step: "terminal" | "asking" | "accept" | "use"; execution: ExecutionId; folder: string; check?: ExecutionId; account?: string };
+    signIn?: {
+      step: "terminal" | "asking" | "accept" | "use";
+      execution: ExecutionId;
+      folder: string;
+      check?: ExecutionId;
+      account?: string;
+    };
     models?: ModelChoice[];
     modelsAt?: Time;
     usage?: { windows: UsageWindow[]; at: Time };
@@ -613,15 +746,31 @@ export interface Tables {
     enabled: boolean;
     revision: number;
     problem?: string;
-    signIn?: NonNullable<Tables["logins"]["signIn"]> & { accountId?: string; method?: "device" | "token" };
+    signIn?: NonNullable<Tables["logins"]["signIn"]> & {
+      accountId?: string;
+      method?: "device" | "token";
+    };
     test?: ExecutionId;
   };
   /** People. `secret` is Argon2id, made by `Bun.password`. */
   users: { id: UserId; name: string; secret: string; createdAt: Time };
   /** People. `id` is the hash of the cookie, never the cookie. */
-  sessions: { id: string; user: UserId; listener: Listener; csrf: string; createdAt: Time; lastUsed: Time; until: Time };
+  sessions: {
+    id: string;
+    user: UserId;
+    listener: Listener;
+    csrf: string;
+    createdAt: Time;
+    lastUsed: Time;
+    until: Time;
+  };
   /** Notifications. Each registration has its own id, even when replacing one on the same device. */
-  push_subscriptions: PushSubscription & { id: string; user: UserId; device: string; session: string };
+  push_subscriptions: PushSubscription & {
+    id: string;
+    user: UserId;
+    device: string;
+    session: string;
+  };
   /** Notifications. One outstanding job per group, including its cooldown. */
   push_batches: PushQueue & {
     id: string;
@@ -629,7 +778,14 @@ export interface Tables {
     step?: StepName;
     pipeline?: string;
   };
-  desktop_notifications: { id: string; user: UserId; item: PushItem; group?: string; step?: StepName; pipeline?: string };
+  desktop_notifications: {
+    id: string;
+    user: UserId;
+    item: PushItem;
+    group?: string;
+    step?: StepName;
+    pipeline?: string;
+  };
   /** People. `hash` is SHA-256 of the CLI key, never the key itself. */
   pipeline_proposals: {
     id: import("@runvo/core").ProposalId;
@@ -694,7 +850,16 @@ export interface Tables {
     removedAt?: Time;
   };
   /** Door */
-  audit: { id: string; at: Time; by?: Actor; entry: Entry; action: AuditAction; about: string; allowed: boolean /** The name of the key that asked. */; key?: string };
+  audit: {
+    id: string;
+    at: Time;
+    by?: Actor;
+    entry: Entry;
+    action: AuditAction;
+    about: string;
+    allowed: boolean /** The name of the key that asked. */;
+    key?: string;
+  };
   /** Door. The answer of a write, so that the same request id gets the same answer; `null` while it is being worked on. Kept for a day. */
   requests: { id: string; action: Action; answer: unknown; at: Time };
   /** Masked payload, kept separately from the start request and its outcome. */
@@ -731,7 +896,13 @@ export interface Tables {
       fetched?: number;
       publicAt?: Time;
       resendRefused?: { connection: string; until: Time };
-      fetchedOnly?: { since: Time; count: number; firstAt?: Time; lastAt?: Time; rejected?: boolean };
+      fetchedOnly?: {
+        since: Time;
+        count: number;
+        firstAt?: Time;
+        lastAt?: Time;
+        rejected?: boolean;
+      };
       fastChecks?: { firstAt: Time; lastAt: Time };
       pending?: Record<
         string,
@@ -762,7 +933,13 @@ export interface Tables {
     by: Actor;
     nextAt?: Time;
     lastAt?: Time;
-    lastResult?: { at: Time; plannedAt?: Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: RunId };
+    lastResult?: {
+      at: Time;
+      plannedAt?: Time;
+      outcome: "started" | "skipped" | "failed";
+      reason: string;
+      run?: RunId;
+    };
     problem?: string;
     removedAt?: Time;
   };

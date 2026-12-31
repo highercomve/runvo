@@ -54,7 +54,11 @@ function serverName(hello: Buffer, listed: boolean): string {
       if (type !== 0) continue;
       if (seenName || extension.length < 5 || extension[2] !== 0) return "";
       seenName = true;
-      if (extension.readUInt16BE() !== extension.length - 2 || extension.readUInt16BE(3) !== extension.length - 5) return "";
+      if (
+        extension.readUInt16BE() !== extension.length - 2 ||
+        extension.readUInt16BE(3) !== extension.length - 5
+      )
+        return "";
       name = extension.subarray(5).toString("latin1").toLowerCase();
     }
     return name;

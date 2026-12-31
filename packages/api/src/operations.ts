@@ -1,6 +1,17 @@
 import { type Action, operationCatalog, runOwnerDecisions } from "@runvo/core";
 import type { z } from "zod";
-import { connectionPreparation, inputs, keyPreparation, operationChange, operationDescription, operationRead, operationSearch, programSettings, programTriggerSave, secretPreparation } from "./inputs";
+import {
+  connectionPreparation,
+  inputs,
+  keyPreparation,
+  operationChange,
+  operationDescription,
+  operationRead,
+  operationSearch,
+  programSettings,
+  programTriggerSave,
+  secretPreparation,
+} from "./inputs";
 
 export function isOperation(value: string): value is Action {
   return !value.startsWith("notification.desktop_") && Object.hasOwn(operationCatalog, value);
@@ -29,14 +40,18 @@ export function findOperations(words = "", offset = 0) {
     .filter(isOperation)
     .filter((name) => {
       const area = name.split(".")[0] ?? "";
-      const text = `${name} ${operationCatalog[name].description} ${areas[area] ?? ""}`.toLowerCase();
+      const text =
+        `${name} ${operationCatalog[name].description} ${areas[area] ?? ""}`.toLowerCase();
       return terms.every((word) => text.includes(word));
     })
     .map((name) => {
       const { description, kind } = operationCatalog[name];
       return { name, description, kind, decides: decides(name) };
     });
-  return { items: matching.slice(offset, offset + 40), ...(offset + 40 < matching.length && { nextOffset: offset + 40 }) };
+  return {
+    items: matching.slice(offset, offset + 40),
+    ...(offset + 40 < matching.length && { nextOffset: offset + 40 }),
+  };
 }
 
 const descriptions: Record<string, string> = {
@@ -48,7 +63,8 @@ const descriptions: Record<string, string> = {
   attempt: "Attempt ID from the run steps.",
   login: "ID of the agent or tool login.",
   to: "ID of the destination.",
-  basedOn: "Version or revision from the last read. Use trigger.list for a trigger revision and pipeline.get for savedInputsRevision.",
+  basedOn:
+    "Version or revision from the last read. Use trigger.list for a trigger revision and pipeline.get for savedInputsRevision.",
   basis: "Basis from the last read. Send it unchanged.",
   next: "Cursor from the last page.",
   before: "Cursor from the last page.",
@@ -72,7 +88,8 @@ const descriptions: Record<string, string> = {
   branches: "Repository branch filters for this trigger.",
   browser: "Run endings that should send browser notifications.",
   browserAddress: "Address of the app on localhost inside the browser check step.",
-  browserStart: "Command that installs what the app needs and starts it for the browser check. It runs in the Playwright image with Node and npm.",
+  browserStart:
+    "Command that installs what the app needs and starts it for the browser check. It runs in the Playwright image with Node and npm.",
   browserTry: "Try the app in a browser before merging.",
   browserTimeZone: "Browser time zone used when setting the backup schedule.",
   buildReviewers: "Three model choices for build reviews.",
@@ -224,7 +241,10 @@ const operationDescriptions: Partial<Record<Action, Record<string, string>>> = {
   "run.log": { from: "Log line offset at which to begin." },
   "trigger.ack_gap": { from: "Start time of the gap to acknowledge, as returned by trigger.list." },
   "knowledge.link": { from: "ID of the source knowledge entry." },
-  "person.make_key": { projects: 'Use "all" for every project or supply the chosen project IDs.', pipelines: "Optional pipeline IDs to narrow a read or run key." },
+  "person.make_key": {
+    projects: 'Use "all" for every project or supply the chosen project IDs.',
+    pipelines: "Optional pipeline IDs to narrow a read or run key.",
+  },
 };
 
 function explain(schema: Schema, action: Action) {
@@ -234,11 +254,18 @@ function explain(schema: Schema, action: Action) {
     if (description) value.description ??= description;
     explain(value, action);
   }
-  for (const item of [...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.prefixItems ?? []), ...arrayItems(schema)]) if (typeof item !== "boolean") explain(item, action);
+  for (const item of [
+    ...(schema.anyOf ?? []),
+    ...(schema.oneOf ?? []),
+    ...(schema.prefixItems ?? []),
+    ...arrayItems(schema),
+  ])
+    if (typeof item !== "boolean") explain(item, action);
   return schema;
 }
 
-const arrayItems = (schema: Schema) => (Array.isArray(schema.items) ? schema.items : schema.items === undefined ? [] : [schema.items]);
+const arrayItems = (schema: Schema) =>
+  Array.isArray(schema.items) ? schema.items : schema.items === undefined ? [] : [schema.items];
 
 function example(schema: Schema | boolean, field = ""): unknown {
   if (typeof schema === "boolean") return undefined;
@@ -249,10 +276,14 @@ function example(schema: Schema | boolean, field = ""): unknown {
   if (schema.enum?.length) return schema.enum[0];
   switch (schema.type) {
     case "object":
-      return Object.fromEntries((schema.required ?? []).map((key) => [key, example(schema.properties?.[key] ?? {}, key)]));
+      return Object.fromEntries(
+        (schema.required ?? []).map((key) => [key, example(schema.properties?.[key] ?? {}, key)]),
+      );
     case "array":
       if (schema.prefixItems) return schema.prefixItems.map((item) => example(item));
-      return Array.from({ length: schema.minItems ?? 0 }, () => example(arrayItems(schema)[0] ?? {}));
+      return Array.from({ length: schema.minItems ?? 0 }, () =>
+        example(arrayItems(schema)[0] ?? {}),
+      );
     case "boolean":
       return true;
     case "number":
@@ -262,7 +293,8 @@ function example(schema: Schema | boolean, field = ""): unknown {
       return null;
     default:
       if (schema.format === "uuid") return "01890000-0000-7000-8000-000000000001";
-      if (field === "yaml") return "version: 1\nname: Hello\nsteps:\n  - id: hello\n    type: script\n    image: alpine:3.22\n    run: echo Hello";
+      if (field === "yaml")
+        return "version: 1\nname: Hello\nsteps:\n  - id: hello\n    type: script\n    image: alpine:3.22\n    run: echo Hello";
       return "example";
   }
 }
@@ -294,7 +326,14 @@ export function describeOperation(name: Action) {
   const operation = operationCatalog[name];
   const { owner } = operation;
   const shape = operationInputSchema(name);
-  const schema = explain(shape?.toJSONSchema({ io: "input", unrepresentable: "any" }) ?? { type: "object", properties: {}, additionalProperties: false }, name);
+  const schema = explain(
+    shape?.toJSONSchema({ io: "input", unrepresentable: "any" }) ?? {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    name,
+  );
   return {
     name,
     description: operation.description,
@@ -305,17 +344,43 @@ export function describeOperation(name: Action) {
     ...(name === "run.press" && {
       ownerDecisions: runOwnerDecisions,
     }),
-    example: { operation: name, input: example(schema), ...(operation.kind === "delete" && { confirm: name === "system.stop_everything" ? "everything" : "Target name" }) },
+    example: {
+      operation: name,
+      input: example(schema),
+      ...(operation.kind === "delete" && {
+        confirm: name === "system.stop_everything" ? "everything" : "Target name",
+      }),
+    },
   };
 }
 
-/** The generic tool definitions are shared by callers. Its transport supplies the execution and authentication. */
+/**
+ * The generic tool definitions are shared by callers. Its transport supplies the execution and
+ * authentication.
+ */
 export const operationTools = {
-  find_operations: { description: "Find Runvo operations by words or area. Pass offset from nextOffset for more.", schema: operationSearch, readOnly: true, destructive: false },
-  describe_operation: { description: "Read an operation's fields, example and who decides.", schema: operationDescription, readOnly: true, destructive: false },
-  read: { description: "Run a read operation. Use find_operations and describe_operation for names and fields.", schema: operationRead, readOnly: true, destructive: false },
+  find_operations: {
+    description: "Find Runvo operations by words or area. Pass offset from nextOffset for more.",
+    schema: operationSearch,
+    readOnly: true,
+    destructive: false,
+  },
+  describe_operation: {
+    description: "Read an operation's fields, example and who decides.",
+    schema: operationDescription,
+    readOnly: true,
+    destructive: false,
+  },
+  read: {
+    description:
+      "Run a read operation. Use find_operations and describe_operation for names and fields.",
+    schema: operationRead,
+    readOnly: true,
+    destructive: false,
+  },
   change: {
-    description: "Run a change or deletion with a Use everything key. Choose and reuse a requestId for retries. Repeat the target name in confirm for deletions.",
+    description:
+      "Run a change or deletion with a Use everything key. Choose and reuse a requestId for retries. Repeat the target name in confirm for deletions.",
     schema: operationChange,
     readOnly: false,
     destructive: true,

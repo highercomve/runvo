@@ -20,7 +20,20 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityPanel } from "./ActivityPanel";
 import { AskCard } from "./AskCard";
-import { AskPill, breakableName, CheckingBanner, ConfirmBox, DrawingView, localTime, PageShell, ProblemsList, ProjectName, ProjectPauseBanner, StateBadge, useStartChecking } from "./components";
+import {
+  AskPill,
+  breakableName,
+  CheckingBanner,
+  ConfirmBox,
+  DrawingView,
+  localTime,
+  PageShell,
+  ProblemsList,
+  ProjectName,
+  ProjectPauseBanner,
+  StateBadge,
+  useStartChecking,
+} from "./components";
 import { FailureExplanation } from "./FailureExplanation";
 import { FailureRepair } from "./FailureRepair";
 import { FreeUpSpace } from "./FreeUpSpace";
@@ -35,12 +48,22 @@ const ROW_HEIGHT = 20;
 const OVERSCAN = 20;
 const FINAL_STATES = new Set(["succeeded", "failed", "stopped", "replaced", "lost", "skipped"]);
 
-function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.StepView; onDecided?: (text: string) => void }) {
+function ApprovalPanel({
+  client,
+  step,
+  onDecided,
+}: {
+  client: Client;
+  step: api.StepView;
+  onDecided?: (text: string) => void;
+}) {
   const approval = step.approval;
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [whole, setWhole] = useState<{ message: string; shown: { name: string; value: string }[] } | undefined>();
+  const [whole, setWhole] = useState<
+    { message: string; shown: { name: string; value: string }[] } | undefined
+  >();
   if (!approval) return null;
   const { message, shown } = whole ?? approval;
   const showAll = async () => {
@@ -48,12 +71,18 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
     if (result.ok) setWhole(result.value);
     setError(result.ok ? undefined : (result.problems[0]?.text ?? "Could not load the texts."));
   };
+
   const decide = async (approve: boolean) => {
     if (!approval.basis || busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      const result = await client.call("inbox.approve", { id: approval.id, basis: approval.basis, approve, ...(comment.trim() && { comment: comment.trim() }) });
+      const result = await client.call("inbox.approve", {
+        id: approval.id,
+        basis: approval.basis,
+        approve,
+        ...(comment.trim() && { comment: comment.trim() }),
+      });
       if (result.ok) onDecided?.(`${step.name}: ${approve ? "approved" : "rejected"}.`);
       else setError(result.problems[0]?.text ?? "Could not save the decision.");
     } finally {
@@ -65,9 +94,15 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
       <h3 className="text-base font-semibold">Approval</h3>
       <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(message)}</p>
       {shown.map((item) => (
-        <div key={item.name} className="rounded border p-2 text-sm" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+        <div
+          key={item.name}
+          className="rounded border p-2 text-sm"
+          style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}
+        >
           <span className="font-medium">{showHiddenChars(item.name)}</span>
-          <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{showHiddenChars(item.value)}</pre>
+          <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">
+            {showHiddenChars(item.value)}
+          </pre>
         </div>
       ))}
       {approval.shortened && !whole ? (
@@ -93,7 +128,8 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
       ) : null}
       {approval.answer ? (
         <p className="text-sm">
-          {approval.answer === "approved" ? "Approved" : "Rejected"} by {showHiddenChars(approval.by ?? "a person")}
+          {approval.answer === "approved" ? "Approved" : "Rejected"} by{" "}
+          {showHiddenChars(approval.by ?? "a person")}
           {approval.at !== undefined ? ` · ${new Date(approval.at).toLocaleString()}` : ""}
           {approval.comment ? ` · ${showHiddenChars(approval.comment)}` : ""}
         </p>
@@ -102,12 +138,27 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
           <label htmlFor={`approval-comment-${approval.id}`} className="block text-sm font-medium">
             Comment (optional)
           </label>
-          <textarea id={`approval-comment-${approval.id}`} className="textarea w-full" value={comment} onChange={(event) => setComment(event.target.value)} />
+          <textarea
+            id={`approval-comment-${approval.id}`}
+            className="textarea w-full"
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+          />
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn btn-primary min-h-11" disabled={busy || !approval.basis} onClick={() => void decide(true)}>
+            <button
+              type="button"
+              className="btn btn-primary min-h-11"
+              disabled={busy || !approval.basis}
+              onClick={() => void decide(true)}
+            >
               Approve
             </button>
-            <button type="button" className="btn btn-danger min-h-11" disabled={busy || !approval.basis} onClick={() => void decide(false)}>
+            <button
+              type="button"
+              className="btn btn-danger min-h-11"
+              disabled={busy || !approval.basis}
+              onClick={() => void decide(false)}
+            >
               Reject
             </button>
           </div>
@@ -122,8 +173,23 @@ function ApprovalPanel({ client, step, onDecided }: { client: Client; step: api.
   );
 }
 
-function LogPanel({ client, device, executionId, step, ended }: { client: Client; device: Device; executionId: c.ExecutionId; step: api.StepView; ended: boolean }) {
-  const { screen, state } = useScreen(() => openLog(client, device, executionId), [client, device, executionId]);
+function LogPanel({
+  client,
+  device,
+  executionId,
+  step,
+  ended,
+}: {
+  client: Client;
+  device: Device;
+  executionId: c.ExecutionId;
+  step: api.StepView;
+  ended: boolean;
+}) {
+  const { screen, state } = useScreen(
+    () => openLog(client, device, executionId),
+    [client, device, executionId],
+  );
   const [query, setQuery] = useState("");
   const [scrollTop, setScrollTop] = useState(0);
   const [viewHeight, setViewHeight] = useState(420);
@@ -178,7 +244,10 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
 
   const totalHeight = linesCount * ROW_HEIGHT;
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
-  const endIndex = Math.min(linesCount, Math.ceil((scrollTop + viewHeight) / ROW_HEIGHT) + OVERSCAN);
+  const endIndex = Math.min(
+    linesCount,
+    Math.ceil((scrollTop + viewHeight) / ROW_HEIGHT) + OVERSCAN,
+  );
   const visibleLines = lines.slice(startIndex, endIndex);
   const foundSet = new Set(found);
 
@@ -199,12 +268,20 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
           />
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {!(ended || state?.over) ? (
-              <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.follow(!(state?.follow ?? true))}>
+              <button
+                type="button"
+                className="btn text-xs py-1 px-2.5"
+                onClick={() => screen?.follow(!(state?.follow ?? true))}
+              >
                 {state?.follow ? "Following" : "Follow"}
               </button>
             ) : null}
             {hasEarlier ? (
-              <button type="button" className="btn text-xs py-1 px-2.5" onClick={() => screen?.earlier()}>
+              <button
+                type="button"
+                className="btn text-xs py-1 px-2.5"
+                onClick={() => screen?.earlier()}
+              >
                 Load earlier ({firstPosition} before)
               </button>
             ) : null}
@@ -215,10 +292,20 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
             <span>{found.length > 0 ? `${matchIndex + 1} of ${found.length}` : "0 matches"}</span>
             {found.length > 0 ? (
               <>
-                <button type="button" className="btn text-xs py-0.5 px-2" aria-label="Previous match" onClick={() => screen?.prevMatch()}>
+                <button
+                  type="button"
+                  className="btn text-xs py-0.5 px-2"
+                  aria-label="Previous match"
+                  onClick={() => screen?.prevMatch()}
+                >
                   Prev
                 </button>
-                <button type="button" className="btn text-xs py-0.5 px-2" aria-label="Next match" onClick={() => screen?.nextMatch()}>
+                <button
+                  type="button"
+                  className="btn text-xs py-0.5 px-2"
+                  aria-label="Next match"
+                  onClick={() => screen?.nextMatch()}
+                >
                   Next
                 </button>
               </>
@@ -228,7 +315,15 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
       </div>
 
       {state?.missing ? (
-        <div role="alert" className="px-3 py-2 text-sm border-b font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+        <div
+          role="alert"
+          className="px-3 py-2 text-sm border-b font-medium"
+          style={{
+            backgroundColor: "var(--asks-soft)",
+            borderColor: "var(--asks)",
+            color: "var(--asks-ink)",
+          }}
+        >
           {state.missing}
         </div>
       ) : null}
@@ -242,12 +337,21 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
         aria-live={state?.follow ? "polite" : "off"}
       >
         {firstPosition === 0 && linesCount > 0 ? (
-          <div className="pb-1 mb-1 border-b text-[11px]" style={{ borderColor: "var(--line)", color: "var(--muted)" }}>
+          <div
+            className="pb-1 mb-1 border-b text-[11px]"
+            style={{ borderColor: "var(--line)", color: "var(--muted)" }}
+          >
             Start of log
           </div>
         ) : null}
         {state && linesCount === 0 ? (
-          <div style={{ color: "var(--muted)" }}>{state.over || ended ? "This step ended without output." : state.loadedTail ? "Waiting for output..." : "Loading log..."}</div>
+          <div style={{ color: "var(--muted)" }}>
+            {state.over || ended
+              ? "This step ended without output."
+              : state.loadedTail
+                ? "Waiting for output..."
+                : "Loading log..."}
+          </div>
         ) : (
           <div style={{ height: totalHeight, position: "relative" }}>
             <div style={{ position: "absolute", top: startIndex * ROW_HEIGHT, left: 0, right: 0 }}>
@@ -266,12 +370,20 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
                       ...(tone === "error" ? { color: "var(--bad)" } : {}),
                     }}
                   >
-                    <span className="inline-block w-[5ch] text-right tabular-nums select-none shrink-0" style={{ color: "var(--muted)" }}>
+                    <span
+                      className="inline-block w-[5ch] text-right tabular-nums select-none shrink-0"
+                      style={{ color: "var(--muted)" }}
+                    >
                       {line.position + 1}
                     </span>
                     <span className="inline-block w-3 text-center select-none">
                       {line.stream === "err" ? (
-                        <span role="img" aria-label="Error stream" className="inline-block size-1 rounded-full align-middle" style={{ backgroundColor: "var(--muted)" }} />
+                        <span
+                          role="img"
+                          aria-label="Error stream"
+                          className="inline-block size-1 rounded-full align-middle"
+                          style={{ backgroundColor: "var(--muted)" }}
+                        />
                       ) : null}
                     </span>
                     <span>{showHiddenChars(line.text)}</span>
@@ -286,7 +398,8 @@ function LogPanel({ client, device, executionId, step, ended }: { client: Client
   );
 }
 
-const isStopButton = (button: c.Button) => button.name === "stop_run" || button.name === "stop_step";
+const isStopButton = (button: c.Button) =>
+  button.name === "stop_run" || button.name === "stop_step";
 
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 const MAX_IMAGE_PREVIEW_BYTES = 20_000_000;
@@ -316,10 +429,12 @@ async function imagePreview(response: Response): Promise<Blob | undefined> {
   }
   const image = new Blob(chunks);
   const header = new Uint8Array(await image.slice(0, 12).arrayBuffer());
-  const startsWith = (bytes: number[], offset = 0) => bytes.every((byte, index) => header[offset + index] === byte);
+  const startsWith = (bytes: number[], offset = 0) =>
+    bytes.every((byte, index) => header[offset + index] === byte);
   if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) return image.slice(0, image.size, "image/png");
   if (startsWith([255, 216, 255])) return image.slice(0, image.size, "image/jpeg");
-  if (startsWith([82, 73, 70, 70]) && startsWith([87, 69, 66, 80], 8)) return image.slice(0, image.size, "image/webp");
+  if (startsWith([82, 73, 70, 70]) && startsWith([87, 69, 66, 80], 8))
+    return image.slice(0, image.size, "image/webp");
 }
 
 function ActionButton({
@@ -412,13 +527,23 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
         setPreviewError(`Could not load preview (HTTP ${response.status}).`);
         return;
       }
-      const contentType = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-      if (contentType.includes("text/html") || contentType.includes("image/svg") || contentType.includes("xhtml")) {
+      const contentType =
+        (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+      if (
+        contentType.includes("text/html") ||
+        contentType.includes("image/svg") ||
+        contentType.includes("xhtml")
+      ) {
         setPreviewError("Preview blocked for safety. Download this file instead.");
         return;
       }
       if (safeKind === "image") {
-        if ((contentType && contentType !== "application/octet-stream" && !ALLOWED_IMAGE_TYPES.has(contentType)) || (file.size ?? 0) > MAX_IMAGE_PREVIEW_BYTES) {
+        if (
+          (contentType &&
+            contentType !== "application/octet-stream" &&
+            !ALLOWED_IMAGE_TYPES.has(contentType)) ||
+          (file.size ?? 0) > MAX_IMAGE_PREVIEW_BYTES
+        ) {
           void response.body?.cancel();
           setPreviewError("Preview needs a PNG, JPEG or WebP image up to 20 MB.");
           return;
@@ -453,7 +578,9 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
         ) : null}
       </div>
 
-      {loadProblems.length > 0 ? <ProblemsList problems={loadProblems} title="Could not load artifacts" /> : null}
+      {loadProblems.length > 0 ? (
+        <ProblemsList problems={loadProblems} title="Could not load artifacts" />
+      ) : null}
 
       {files === undefined && loadProblems.length === 0 ? (
         <p className="text-sm" style={{ color: "var(--muted)" }}>
@@ -469,21 +596,41 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
             const safeKind = artifactPreviewKind(file);
             const tooLarge = file.preview === "text" && file.size > MAX_TEXT_PREVIEW_BYTES;
             return (
-              <div key={file.id} id={artifactAnchor(file)} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+              <div
+                key={file.id}
+                id={artifactAnchor(file)}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                style={{ borderColor: "var(--line)" }}
+              >
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold break-words">{showHiddenChars(file.name)}</div>
+                  <div className="text-sm font-semibold break-words">
+                    {showHiddenChars(file.name)}
+                  </div>
                   <div className="text-xs" style={{ color: "var(--muted)" }}>
                     {showHiddenChars(file.step)} · {formatBytes(file.size)}
-                    {tooLarge ? " · Too large to preview (over 1 MB)" : file.preview !== "none" && safeKind === "none" ? " · Preview blocked for safety" : ""}
+                    {tooLarge
+                      ? " · Too large to preview (over 1 MB)"
+                      : file.preview !== "none" && safeKind === "none"
+                        ? " · Preview blocked for safety"
+                        : ""}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 shrink-0">
                   {safeKind !== "none" ? (
-                    <button type="button" data-testid="preview-artifact" className="btn text-xs py-1 px-2.5" onClick={() => void openPreview(file)}>
+                    <button
+                      type="button"
+                      data-testid="preview-artifact"
+                      className="btn text-xs py-1 px-2.5"
+                      onClick={() => void openPreview(file)}
+                    >
                       Preview
                     </button>
                   ) : null}
-                  <a href={artifactUrl(file.id)} download={file.name} className="btn text-xs py-1 px-2.5 no-underline">
+                  <a
+                    href={artifactUrl(file.id)}
+                    download={file.name}
+                    className="btn text-xs py-1 px-2.5 no-underline"
+                  >
                     Download
                   </a>
                 </div>
@@ -494,10 +641,20 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
       ) : null}
 
       {previewFile ? (
-        <section className="rounded-lg border p-3 space-y-2" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }} aria-label={`Preview of ${previewFile.name}`}>
+        <section
+          className="rounded-lg border p-3 space-y-2"
+          style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}
+          aria-label={`Preview of ${previewFile.name}`}
+        >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold break-words min-w-0">{showHiddenChars(previewFile.name)}</span>
-            <button type="button" className="btn text-xs py-0.5 px-2 shrink-0" onClick={closePreview}>
+            <span className="text-xs font-semibold break-words min-w-0">
+              {showHiddenChars(previewFile.name)}
+            </span>
+            <button
+              type="button"
+              className="btn text-xs py-0.5 px-2 shrink-0"
+              onClick={closePreview}
+            >
               Close
             </button>
           </div>
@@ -526,7 +683,10 @@ function ArtifactsPanel({ filesView }: { filesView: ReturnType<typeof useWatch<R
               </div>
             )
           ) : (
-            <pre className="text-xs font-mono p-2 rounded border overflow-x-auto max-h-80 whitespace-pre-wrap break-words" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
+            <pre
+              className="text-xs font-mono p-2 rounded border overflow-x-auto max-h-80 whitespace-pre-wrap break-words"
+              style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
+            >
               {showHiddenChars(previewText ?? "")}
             </pre>
           )}
@@ -617,7 +777,10 @@ export function RunPage({
   const filesView = useWatch(() => client.watch("run.files", { id: runId }), [client, runId]);
   const files = filesView.is === "ready" ? filesView.value : [];
   const inboxView = useWatch(() => client.watch("inbox.list", {}), [client]);
-  const runAsks = inboxView.is === "ready" ? inboxView.value.items.filter((ask) => ask.run === runId && ask.kind !== "approval") : [];
+  const runAsks =
+    inboxView.is === "ready"
+      ? inboxView.value.items.filter((ask) => ask.run === runId && ask.kind !== "approval")
+      : [];
   const pipelineIdForProject = state?.run.is === "ready" ? state.run.value.pipeline : undefined;
   const [projectId, setProjectId] = useState<c.ProjectId | undefined>(undefined);
   useEffect(() => {
@@ -687,17 +850,35 @@ export function RunPage({
   const earlier = pickedStep?.quotaChanges?.find(({ attempt }) => attempt === earlierAttempt);
   const shownAttempt = earlier?.attempt ?? pickedAttempt;
   const executionId = earlier ? earlier.execution : pickedStep?.currentExecution;
-  const shownStep: api.StepView | undefined = pickedStep && earlier ? { ...pickedStep, attempt: earlier.attempt, state: "replaced", model: earlier.from } : pickedStep;
+  const shownStep: api.StepView | undefined =
+    pickedStep && earlier
+      ? { ...pickedStep, attempt: earlier.attempt, state: "replaced", model: earlier.from }
+      : pickedStep;
   const stepEnded = pickedStep ? FINAL_STATES.has(pickedStep.state) : false;
-  const pickedCompiled = pickedStep ? run.compiled.steps.find((s) => s.step.id === pickedStep.name) : undefined;
+  const pickedCompiled = pickedStep
+    ? run.compiled.steps.find((s) => s.step.id === pickedStep.name)
+    : undefined;
   const stepKind = pickedCompiled?.step.type;
-  const hasAnswerInDoubt = (step: api.StepView | undefined) => Boolean(step?.inDoubt?.some((d) => d.kind === "answer"));
+  const hasAnswerInDoubt = (step: api.StepView | undefined) =>
+    Boolean(step?.inDoubt?.some((d) => d.kind === "answer"));
   const anyRunAnswerInDoubt = run.steps.some((s) => s.state === "lost" && hasAnswerInDoubt(s));
-  const runButtons = run.buttons.filter((b) => !b.step && !(b.name === "resume_run" && anyRunAnswerInDoubt));
-  const repairButton = run.buttons.find((b) => b.name === "fix_failure" && b.step === pickedStep?.name);
-  const stepButtons = pickedStep ? run.buttons.filter((b) => b.step === pickedStep.name && b.name !== "fix_failure" && !(b.name === "resume_step" && hasAnswerInDoubt(pickedStep))) : [];
+  const runButtons = run.buttons.filter(
+    (b) => !b.step && !(b.name === "resume_run" && anyRunAnswerInDoubt),
+  );
+  const repairButton = run.buttons.find(
+    (b) => b.name === "fix_failure" && b.step === pickedStep?.name,
+  );
+  const stepButtons = pickedStep
+    ? run.buttons.filter(
+        (b) =>
+          b.step === pickedStep.name &&
+          b.name !== "fix_failure" &&
+          !(b.name === "resume_step" && hasAnswerInDoubt(pickedStep)),
+      )
+    : [];
   const confirmForRun = state.confirm && !state.confirm.button.step ? state.confirm : undefined;
-  const confirmForStep = state.confirm && state.confirm.button.step === pickedStep?.name ? state.confirm : undefined;
+  const confirmForStep =
+    state.confirm && state.confirm.button.step === pickedStep?.name ? state.confirm : undefined;
 
   const pressButton = (b: c.Button, el: HTMLButtonElement) => {
     lastTargetRef.current = b.step ? "step" : "run";
@@ -713,13 +894,19 @@ export function RunPage({
   const stayHere = () => {
     if (pickedName !== undefined) screen?.pick(pickedName);
   };
+
   const pickStep = (name: c.StepName) => {
     setEarlierAttempt(undefined);
     setModelMenu(undefined);
     screen?.pick(name);
-    const reduce = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     requestAnimationFrame(() => {
-      stepPanelRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      stepPanelRef.current?.scrollIntoView({
+        behavior: reduce ? "auto" : "smooth",
+        block: "start",
+      });
     });
   };
 
@@ -739,7 +926,11 @@ export function RunPage({
           <span>/</span>
           {projectId && onOpenProject ? (
             <>
-              <button type="button" onClick={() => onOpenProject(projectId)} className="cursor-pointer hover:underline">
+              <button
+                type="button"
+                onClick={() => onOpenProject(projectId)}
+                className="cursor-pointer hover:underline"
+              >
                 <ProjectName client={client} id={projectId} />
               </button>
               <span>/</span>
@@ -768,26 +959,44 @@ export function RunPage({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight break-words min-w-0">{breakableName(showHiddenChars(run.title ?? run.name))}</h1>
+              <h1 className="text-2xl font-bold tracking-tight break-words min-w-0">
+                {breakableName(showHiddenChars(run.title ?? run.name))}
+              </h1>
               <StateBadge state={run.state} />
             </div>
             <p className="text-sm" style={{ color: "var(--muted)" }}>
-              {run.title ? `${showHiddenChars(run.name)} · ` : ""}Started by {run.startedBy.startsWith("schedule ") ? `the ${showHiddenChars(run.startedBy)}` : showHiddenChars(run.startedBy)} ·{" "}
-              {words.time(run.begin, Date.now())}
-              {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v{run.version}
-              {run.trust === "untrusted" ? " · From outside" : run.trust === "run_as_trusted" ? " · Run as trusted" : ""}
+              {run.title ? `${showHiddenChars(run.name)} · ` : ""}Started by{" "}
+              {run.startedBy.startsWith("schedule ")
+                ? `the ${showHiddenChars(run.startedBy)}`
+                : showHiddenChars(run.startedBy)}{" "}
+              · {words.time(run.begin, Date.now())}
+              {run.end !== undefined ? ` · took ${formatDuration(run.begin, run.end)}` : ""} · v
+              {run.version}
+              {run.trust === "untrusted"
+                ? " · From outside"
+                : run.trust === "run_as_trusted"
+                  ? " · Run as trusted"
+                  : ""}
             </p>
           </div>
           {runButtons.length > 0 ? (
             <div className="flex flex-wrap gap-2">
               {runButtons.map((button) => (
-                <ActionButton key={button.name} button={button} compiled={run.compiled} disabled={isStopButton(button) ? stopping : busy || restartCheck.checking} onPress={pressButton} />
+                <ActionButton
+                  key={button.name}
+                  button={button}
+                  compiled={run.compiled}
+                  disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
+                  onPress={pressButton}
+                />
               ))}
             </div>
           ) : null}
         </div>
 
-        {run.outsideReason ? <p className="text-sm break-words">{showHiddenChars(run.outsideReason)}</p> : null}
+        {run.outsideReason ? (
+          <p className="text-sm break-words">{showHiddenChars(run.outsideReason)}</p>
+        ) : null}
 
         {run.idea && onOpenIdea && (
           <button
@@ -822,7 +1031,12 @@ export function RunPage({
         {run.steps
           .filter((step) => step.state === "waiting_input" && step.approval)
           .map((step) => (
-            <ApprovalPanel key={step.approval?.id} client={client} step={step} onDecided={setDecided} />
+            <ApprovalPanel
+              key={step.approval?.id}
+              client={client}
+              step={step}
+              onDecided={setDecided}
+            />
           ))}
 
         {runAsks.length > 0 ? (
@@ -848,7 +1062,11 @@ export function RunPage({
           <div
             role="status"
             className="rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2"
-            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
           >
             <div>
               {run.waitingFor ? (
@@ -888,7 +1106,10 @@ export function RunPage({
 
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] xl:grid-cols-[460px_minmax(0,1fr)] gap-6">
           <section className="space-y-2.5 min-w-0" aria-label="Steps">
-            <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
+            <h2
+              className="text-sm font-bold uppercase tracking-wide"
+              style={{ color: "var(--muted)" }}
+            >
               Steps
             </h2>
             <DrawingView drawing={state.drawing} run={run} picked={pickedName} onPick={pickStep} />
@@ -904,7 +1125,10 @@ export function RunPage({
           >
             <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <h2 className="text-sm font-bold tracking-wide break-words min-w-0" style={{ color: "var(--muted)" }}>
+                <h2
+                  className="text-sm font-bold tracking-wide break-words min-w-0"
+                  style={{ color: "var(--muted)" }}
+                >
                   {pickedStep ? breakableName(showHiddenChars(pickedStep.name)) : "Log"}
                 </h2>
                 {pickedStep ? <StateBadge state={pickedStep.state} /> : null}
@@ -926,7 +1150,9 @@ export function RunPage({
                         </button>
                         {modelMenuOpen ? (
                           <div className="space-y-2 py-2">
-                            <p className="text-sm">The step starts again on clean files and may repeat earlier work.</p>
+                            <p className="text-sm">
+                              The step starts again on clean files and may repeat earlier work.
+                            </p>
                             {button.models?.map((model) => (
                               <button
                                 key={JSON.stringify(model)}
@@ -939,7 +1165,13 @@ export function RunPage({
                                   screen?.press(button, run.basis, undefined, model);
                                 }}
                               >
-                                Go on with {showHiddenChars([model.model, model.effort, model.agent].filter(Boolean).join(" · "))} on clean files
+                                Go on with{" "}
+                                {showHiddenChars(
+                                  [model.model, model.effort, model.agent]
+                                    .filter(Boolean)
+                                    .join(" · "),
+                                )}{" "}
+                                on clean files
                               </button>
                             ))}
                           </div>
@@ -950,7 +1182,11 @@ export function RunPage({
                         key={`${button.name}-${button.step ?? ""}`}
                         button={button}
                         compiled={run.compiled}
-                        {...(button.name === "try_now" && ((pickedStep?.modelPick && !pickedStep.modelPick.choice) || stepButtons.some(({ name }) => name === "next_model")) && { label: "Try again" })}
+                        {...(button.name === "try_now" &&
+                          ((pickedStep?.modelPick && !pickedStep.modelPick.choice) ||
+                            stepButtons.some(({ name }) => name === "next_model")) && {
+                            label: "Try again",
+                          })}
                         disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
                         onPress={pressButton}
                       />
@@ -980,7 +1216,9 @@ export function RunPage({
                 text={confirmForStep.text}
                 label={words.button(confirmForStep.button).label}
                 disabled={isStopButton(confirmForStep.button) ? stopping : busy}
-                sendAgainChoice={confirmForStep.button.name === "resume_step" && hasAnswerInDoubt(pickedStep)}
+                sendAgainChoice={
+                  confirmForStep.button.name === "resume_step" && hasAnswerInDoubt(pickedStep)
+                }
                 onConfirm={(sendAgain) => void screen?.confirm(true, sendAgain)}
                 onCancel={cancelConfirm}
               />
@@ -988,14 +1226,22 @@ export function RunPage({
             {lastTargetRef.current === "step" ? problemBox : null}
 
             {stepButtons.some((b) => b.warning) ? (
-              <div className="rounded-lg border px-3 py-2 text-xs font-medium space-y-1" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+              <div
+                className="rounded-lg border px-3 py-2 text-xs font-medium space-y-1"
+                style={{
+                  backgroundColor: "var(--asks-soft)",
+                  borderColor: "var(--asks)",
+                  color: "var(--asks-ink)",
+                }}
+              >
                 {stepButtons
                   .filter((b) => Boolean(b.warning))
                   .map((b) => {
                     const info = explainButton(b, run.compiled);
                     return (
                       <div key={`${b.name}-${b.step ?? ""}`}>
-                        <span className="font-semibold">{info.label}:</span> {showHiddenChars(b.warning ?? "")}
+                        <span className="font-semibold">{info.label}:</span>{" "}
+                        {showHiddenChars(b.warning ?? "")}
                       </div>
                     );
                   })}
@@ -1004,7 +1250,9 @@ export function RunPage({
 
             {pickedStep?.state === "skipped" ? (
               <section className="card p-4 space-y-2" aria-label="Skip reason">
-                <div className="text-sm font-semibold">{showHiddenChars(describeSkip(pickedStep).summary)}</div>
+                <div className="text-sm font-semibold">
+                  {showHiddenChars(describeSkip(pickedStep).summary)}
+                </div>
                 {describeSkip(pickedStep).seen.length > 0 ? (
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                     {describeSkip(pickedStep).seen.map((entry) => (
@@ -1030,7 +1278,10 @@ export function RunPage({
                         ? "Checks usage again at"
                         : "Goes on at"}{" "}
                   {quotaReset.time}
-                  {quotaReset.sameDay ? "" : ` on ${quotaReset.date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}.
+                  {quotaReset.sameDay
+                    ? ""
+                    : ` on ${quotaReset.date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}
+                  .
                 </p>
               </div>
             ) : pickedStep?.failureHelp ? (
@@ -1038,17 +1289,35 @@ export function RunPage({
                 {showHiddenChars(pickedStep.failureHelp)}
               </p>
             ) : pickedStep?.reason ? (
-              <p className="text-sm" style={{ color: pickedStep.state === "succeeded" || pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit") ? undefined : "var(--bad)" }}>
-                {pickedStep.words ? <span className="block font-semibold [overflow-wrap:anywhere]">“{showHiddenChars(pickedStep.words)}”</span> : null}
+              <p
+                className="text-sm"
+                style={{
+                  color:
+                    pickedStep.state === "succeeded" ||
+                    pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit")
+                      ? undefined
+                      : "var(--bad)",
+                }}
+              >
+                {pickedStep.words ? (
+                  <span className="block font-semibold [overflow-wrap:anywhere]">
+                    “{showHiddenChars(pickedStep.words)}”
+                  </span>
+                ) : null}
                 {showHiddenChars(pickedStep.reason)}
               </p>
             ) : null}
             {pickedStep?.quotaChanges?.map(({ attempt, from, to, started }) => (
               <p key={attempt} className="text-sm break-words" role="status">
-                {showHiddenChars(from)} reached its usage limit. {showHiddenChars(to)} {started ? "went on in a new attempt on clean files." : "was selected for a new attempt on clean files."}
+                {showHiddenChars(from)} reached its usage limit. {showHiddenChars(to)}{" "}
+                {started
+                  ? "went on in a new attempt on clean files."
+                  : "was selected for a new attempt on clean files."}
               </p>
             ))}
-            {pickedStep?.fix?.why ? <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p> : null}
+            {pickedStep?.fix?.why ? (
+              <p className="text-sm break-words">{showHiddenChars(pickedStep.fix.why)}</p>
+            ) : null}
             {pickedStep && pickedAttempt && screen && (pickedStep.explain || repairButton) ? (
               <FailureRepair
                 key={pickedAttempt}
@@ -1068,7 +1337,9 @@ export function RunPage({
                       busy={busy || stopping}
                       repair={repair}
                       dialog={dialog}
-                      onPress={(stop, accept) => screen.explain(pickedStep.name, pickedAttempt, stop, accept)}
+                      onPress={(stop, accept) =>
+                        screen.explain(pickedStep.name, pickedAttempt, stop, accept)
+                      }
                     />
                   ) : (
                     <>
@@ -1089,14 +1360,28 @@ export function RunPage({
                 actions={(ready) => (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {run.buttons
-                      .filter((b) => (b.name === "resume_step" && b.step === pickedStep.name) || (b.name === "resume_run" && !b.step))
+                      .filter(
+                        (b) =>
+                          (b.name === "resume_step" && b.step === pickedStep.name) ||
+                          (b.name === "resume_run" && !b.step),
+                      )
                       .slice(0, 1)
                       .map((resumeBtn) => (
                         <div key={resumeBtn.name} className="flex flex-wrap gap-2">
-                          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy || !ready} onClick={() => screen?.press(resumeBtn, run.basis, true)}>
+                          <button
+                            type="button"
+                            className="btn btn-primary min-h-[44px]"
+                            disabled={busy || !ready}
+                            onClick={() => screen?.press(resumeBtn, run.basis, true)}
+                          >
                             Send my answer again
                           </button>
-                          <button type="button" className="btn min-h-[44px]" disabled={busy || !ready} onClick={() => screen?.press(resumeBtn, run.basis, false)}>
+                          <button
+                            type="button"
+                            className="btn min-h-[44px]"
+                            disabled={busy || !ready}
+                            onClick={() => screen?.press(resumeBtn, run.basis, false)}
+                          >
                             Go on without it
                           </button>
                         </div>
@@ -1106,7 +1391,9 @@ export function RunPage({
               />
             ) : null}
 
-            {pickedStep?.approval && pickedStep.state !== "waiting_input" ? <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} /> : null}
+            {pickedStep?.approval && pickedStep.state !== "waiting_input" ? (
+              <ApprovalPanel key={pickedStep.approval.id} client={client} step={pickedStep} />
+            ) : null}
             {shownStep && (stepKind === "agent" || stepKind === "script") ? (
               <div className="space-y-3 min-w-0">
                 {pickedStep?.memories?.length ? (
@@ -1115,12 +1402,14 @@ export function RunPage({
                   </p>
                 ) : null}
                 {(stepKind === "agent" || stepKind === "script") &&
-                  (pickedStep?.tools ?? (pickedStep?.tool ? [pickedStep.tool] : [])).map(({ name, login }) => (
-                    <div key={name} className="text-sm">
-                      <strong>Tool</strong> {name}
-                      {login && ` · ${showHiddenChars(login)}`}
-                    </div>
-                  ))}
+                  (pickedStep?.tools ?? (pickedStep?.tool ? [pickedStep.tool] : [])).map(
+                    ({ name, login }) => (
+                      <div key={name} className="text-sm">
+                        <strong>Tool</strong> {name}
+                        {login && ` · ${showHiddenChars(login)}`}
+                      </div>
+                    ),
+                  )}
                 {pickedStep?.skills?.length ? (
                   <p className="text-sm break-words">
                     <strong>Skills</strong> {pickedStep.skills.join(", ")}
@@ -1132,7 +1421,13 @@ export function RunPage({
                     <select
                       className="input w-full"
                       value={earlier?.attempt ?? ""}
-                      onChange={(event) => setEarlierAttempt(pickedStep.quotaChanges?.find(({ attempt }) => attempt === event.target.value)?.attempt)}
+                      onChange={(event) =>
+                        setEarlierAttempt(
+                          pickedStep.quotaChanges?.find(
+                            ({ attempt }) => attempt === event.target.value,
+                          )?.attempt,
+                        )
+                      }
                     >
                       <option value="">Current attempt</option>
                       {pickedStep.quotaChanges.map(({ attempt, from }) => (
@@ -1144,7 +1439,11 @@ export function RunPage({
                   </label>
                 ) : null}
                 {earlier?.files ? (
-                  <a className="btn inline-flex min-h-[44px] items-center" href={workspaceUrl(runId, earlier.attempt)} download>
+                  <a
+                    className="btn inline-flex min-h-[44px] items-center"
+                    href={workspaceUrl(runId, earlier.attempt)}
+                    download
+                  >
                     Download this attempt’s workspace
                   </a>
                 ) : null}
@@ -1154,14 +1453,35 @@ export function RunPage({
                   activity={<ActivityPanel client={client} device={device} step={shownStep} />}
                   log={
                     executionId ? (
-                      <LogPanel key={executionId} client={client} device={device} executionId={executionId} step={shownStep} ended={stepEnded || earlier !== undefined} />
+                      <LogPanel
+                        key={executionId}
+                        client={client}
+                        device={device}
+                        executionId={executionId}
+                        step={shownStep}
+                        ended={stepEnded || earlier !== undefined}
+                      />
                     ) : shownStep.state === "skipped" ? null : (
-                      <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
-                        {stepEnded ? "This step ended without output." : "This step has not started yet."}
+                      <div
+                        className="card p-6 text-center text-sm"
+                        style={{ color: "var(--muted)" }}
+                      >
+                        {stepEnded
+                          ? "This step ended without output."
+                          : "This step has not started yet."}
                       </div>
                     )
                   }
-                  given={<GivenPanel key={shownAttempt} client={client} device={device} run={runId} step={shownStep.name} attempt={shownAttempt} />}
+                  given={
+                    <GivenPanel
+                      key={shownAttempt}
+                      client={client}
+                      device={device}
+                      run={runId}
+                      step={shownStep.name}
+                      attempt={shownAttempt}
+                    />
+                  }
                 />
               </div>
             ) : pickedStep?.state === "skipped" || pickedStep?.approval ? null : (
@@ -1172,7 +1492,13 @@ export function RunPage({
 
             <ArtifactsPanel filesView={filesView} />
             <DiskUseCard run={run} files={files} />
-            <FreeUpSpace key={runId} client={client} run={run} disabled={offline} onOpenPipeline={onOpenPipeline && (() => onOpenPipeline(run.project, run.pipeline))} />
+            <FreeUpSpace
+              key={runId}
+              client={client}
+              run={run}
+              disabled={offline}
+              onOpenPipeline={onOpenPipeline && (() => onOpenPipeline(run.project, run.pipeline))}
+            />
           </section>
         </div>
       </div>

@@ -26,15 +26,27 @@ test("an unknown outside address refuses egress before touching Docker", async (
       },
       fakeProxy(),
     );
-    await expect(networks.make(executionId.parse(Bun.randomUUIDv7()), "any_public")).rejects.toThrow("Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.");
+    await expect(
+      networks.make(executionId.parse(Bun.randomUUIDv7()), "any_public"),
+    ).rejects.toThrow(
+      "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.",
+    );
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 });
 
 async function docker(...args: string[]): Promise<string> {
-  const job = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(args.includes("rm") ? 60_000 : 30_000) });
-  const [code, out, error] = await Promise.all([job.exited, new Response(job.stdout).text(), new Response(job.stderr).text()]);
+  const job = Bun.spawn(["docker", ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+    signal: AbortSignal.timeout(args.includes("rm") ? 60_000 : 30_000),
+  });
+  const [code, out, error] = await Promise.all([
+    job.exited,
+    new Response(job.stdout).text(),
+    new Response(job.stderr).text(),
+  ]);
   if (code !== 0) throw new Error(`Docker ${args[0]} failed (${code}) ${error.trim()}`);
   return out.trim();
 }
@@ -50,8 +62,14 @@ dockerTest(
     const root = resolve(import.meta.dir, "../../../..");
     mkdirSync(controlFolder);
     closeSync(openSync(database, "wx"));
-    const labels = ["--filter", "label=runvo-test=R7", "--filter", `label=runvo.installation=${installation}`];
-    const listing = (...filters: string[]) => docker("network", "ls", "-q", "--no-trunc", ...labels, ...filters);
+    const labels = [
+      "--filter",
+      "label=runvo-test=R7",
+      "--filter",
+      `label=runvo.installation=${installation}`,
+    ];
+    const listing = (...filters: string[]) =>
+      docker("network", "ls", "-q", "--no-trunc", ...labels, ...filters);
     const executions = () => listing("--filter", "label=runvo.role=execution");
     const name = `runvo-r7-proxy-${installation}`;
     let proxyContainer: string | undefined;
@@ -59,15 +77,41 @@ dockerTest(
     const errors: unknown[] = [];
     try {
       // Another installation on this computer may have networks in one part of the range.
-      // Runs that are active hold small networks anywhere in it, so smaller and smaller parts are tried.
-      const parts = [17, 18, 19, 20, 21, 22, 23, 24].flatMap((bits) => Array.from({ length: 2 ** (bits - 16) }, (_, part) => `10.213.${part * 2 ** (24 - bits)}.0/${bits}`).reverse());
+      // Runs that are active hold small networks anywhere in it, so smaller and smaller parts are
+      // tried.
+      const parts = [17, 18, 19, 20, 21, 22, 23, 24].flatMap((bits) =>
+        Array.from(
+          { length: 2 ** (bits - 16) },
+          (_, part) => `10.213.${part * 2 ** (24 - bits)}.0/${bits}`,
+        ).reverse(),
+      );
       for (const subnet of parts) {
-        const theirs = ["--label=runvo-test=R7", `--label=runvo.installation=${Bun.randomUUIDv7()}`, "--label=runvo.role=execution"];
-        foreignNetwork = await docker("network", "create", "--internal", "--subnet", subnet, ...theirs, `${name}-foreign`).catch(() => undefined);
+        const theirs = [
+          "--label=runvo-test=R7",
+          `--label=runvo.installation=${Bun.randomUUIDv7()}`,
+          "--label=runvo.role=execution",
+        ];
+        foreignNetwork = await docker(
+          "network",
+          "create",
+          "--internal",
+          "--subnet",
+          subnet,
+          ...theirs,
+          `${name}-foreign`,
+        ).catch(() => undefined);
         if (foreignNetwork) break;
       }
       if (!foreignNetwork) throw new Error("No part of the range is free.");
-      const serviceNetwork = await docker("network", "create", "--internal", "--label=runvo-test=R7", `--label=runvo.installation=${installation}`, "--label=runvo.role=service", name);
+      const serviceNetwork = await docker(
+        "network",
+        "create",
+        "--internal",
+        "--label=runvo-test=R7",
+        `--label=runvo.installation=${installation}`,
+        "--label=runvo.role=service",
+        name,
+      );
       proxyContainer = await docker(
         "run",
         "-d",
@@ -120,7 +164,9 @@ dockerTest(
       const first = await networks.make(publicStep, "any_public");
       // A step that may reach something is told where its way out is.
       expect(first.proxy).toMatch(/^http:\/\/10\.213\.\d+\.\d+:3128$/);
-      const inspection = JSON.parse(await docker("network", "inspect", "--format", "{{json .}}", first.name));
+      const inspection = JSON.parse(
+        await docker("network", "inspect", "--format", "{{json .}}", first.name),
+      );
       expect(inspection.Internal).toBe(true);
       expect(inspection.Options["com.docker.network.bridge.gateway_mode_ipv4"]).toBe("isolated");
       await networks.make(listedStep, ["example.test"]);
@@ -143,7 +189,9 @@ dockerTest(
         },
       });
       const restored = networks;
-      await expect(restored.restore(alive)).rejects.toThrow("Could not restore all execution networks");
+      await expect(restored.restore(alive)).rejects.toThrow(
+        "Could not restore all execution networks",
+      );
       const restoredRules = await replacement.list();
       expect(restoredRules).toHaveLength(49);
       Object.assign(proxy, replacement);
@@ -155,7 +203,9 @@ dockerTest(
         .flat()
         .find((entry) => entry?.family === "IPv4" && !entry.internal);
       if (local) expect(publicRule?.never).toContain(local.address);
-      expect(restoredRules.find((rule) => rule.execution === listedStep)?.hosts).toEqual(["example.test"]);
+      expect(restoredRules.find((rule) => rule.execution === listedStep)?.hosts).toEqual([
+        "example.test",
+      ]);
       const last = alive.at(-1);
       if (!last) throw new Error("Missing last execution");
       for (const execution of alive.slice(0, -1)) await restored.remove(execution);
@@ -163,19 +213,24 @@ dockerTest(
       await restored.remove(last);
       await docker("start", proxyContainer);
       expect(await executions()).toBe("");
-      expect(await docker("network", "inspect", "--format", "{{.Id}}", foreignNetwork)).toBe(foreignNetwork);
+      expect(await docker("network", "inspect", "--format", "{{.Id}}", foreignNetwork)).toBe(
+        foreignNetwork,
+      );
     } catch (error) {
       errors.push(error);
     } finally {
       onPoint(() => {});
       try {
-        if (proxyContainer) await docker("rm", "-f", proxyContainer).catch((error) => errors.push(error));
+        if (proxyContainer)
+          await docker("rm", "-f", proxyContainer).catch((error) => errors.push(error));
         const remaining = (await listing()).split("\n").filter(Boolean);
-        if (remaining.length) await docker("network", "rm", ...remaining).catch((error) => errors.push(error));
+        if (remaining.length)
+          await docker("network", "rm", ...remaining).catch((error) => errors.push(error));
       } catch (error) {
         errors.push(error);
       }
-      if (foreignNetwork) await docker("network", "rm", foreignNetwork).catch((error) => errors.push(error));
+      if (foreignNetwork)
+        await docker("network", "rm", foreignNetwork).catch((error) => errors.push(error));
       try {
         rmSync(folder, { recursive: true, force: true });
       } catch (error) {

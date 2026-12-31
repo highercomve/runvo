@@ -1,5 +1,17 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { type DesktopNotice, readDesktopNotifications } from "@runvo/client";
 
@@ -9,12 +21,19 @@ const MAX_RETRY = 120_000;
 const ACTIVATION = 120_000;
 const MINUTE = 60_000;
 const START = "0000000000000000";
-const ALLOWED = /^\/(?:inbox(?:\?(?:ask|group)=[\da-f-]+)?|backups|runs\/[\da-f-]+|chat\?conversation=[\da-f-]+)$/i;
+const ALLOWED =
+  /^\/(?:inbox(?:\?(?:ask|group)=[\da-f-]+)?|backups|runs\/[\da-f-]+|chat\?conversation=[\da-f-]+)$/i;
 export const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
 
 export function runvoOrigin(address: string) {
   const url = URL.parse(address);
-  if (url && (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) return url.origin;
+  if (
+    url &&
+    (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username &&
+    !url.password
+  )
+    return url.origin;
 }
 
 export function notificationUrl(origin: string, path: unknown) {
@@ -23,8 +42,20 @@ export function notificationUrl(origin: string, path: unknown) {
 }
 
 type Receipt = { tag: string; at: number };
-type Registration = { origin: string; id: string; key: string; after?: string; pendingUntil?: number; receipts?: Receipt[] };
-const registration = (origin: string): Registration => ({ origin, id: randomUUID(), key: "runvo_" + randomBytes(32).toString("hex") });
+type Registration = {
+  origin: string;
+  id: string;
+  key: string;
+  after?: string;
+  pendingUntil?: number;
+  receipts?: Receipt[];
+};
+const registration = (origin: string): Registration => ({
+  origin,
+  id: randomUUID(),
+  key: "runvo_" + randomBytes(32).toString("hex"),
+});
+
 const receipt = (value: unknown): value is Receipt =>
   typeof value === "object" &&
   value !== null &&
@@ -40,7 +71,13 @@ export function loadRegistration(file: string, origin: string): Registration | u
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = fstatSync(fd);
-      if (!info.isFile() || info.size > 16_384 || (info.mode & 0o777) !== 0o600 || (process.getuid && info.uid !== process.getuid())) return;
+      if (
+        !info.isFile() ||
+        info.size > 16_384 ||
+        (info.mode & 0o777) !== 0o600 ||
+        (process.getuid && info.uid !== process.getuid())
+      )
+        return;
       const saved: unknown = JSON.parse(readFileSync(fd, "utf8"));
       if (
         saved &&
@@ -53,16 +90,24 @@ export function loadRegistration(file: string, origin: string): Registration | u
         "key" in saved &&
         typeof saved.key === "string" &&
         /^runvo_[a-f\d]{64}$/.test(saved.key) &&
-        (!("after" in saved) || (typeof saved.after === "string" && /^\d{16}$/.test(saved.after))) &&
-        (!("pendingUntil" in saved) || (typeof saved.pendingUntil === "number" && Number.isFinite(saved.pendingUntil)))
+        (!("after" in saved) ||
+          (typeof saved.after === "string" && /^\d{16}$/.test(saved.after))) &&
+        (!("pendingUntil" in saved) ||
+          (typeof saved.pendingUntil === "number" && Number.isFinite(saved.pendingUntil)))
       )
         return {
           origin,
           id: saved.id,
           key: saved.key,
           after: "after" in saved && typeof saved.after === "string" ? saved.after : undefined,
-          pendingUntil: "pendingUntil" in saved && typeof saved.pendingUntil === "number" ? saved.pendingUntil : undefined,
-          receipts: "receipts" in saved && Array.isArray(saved.receipts) ? saved.receipts.filter(receipt).slice(-256) : undefined,
+          pendingUntil:
+            "pendingUntil" in saved && typeof saved.pendingUntil === "number"
+              ? saved.pendingUntil
+              : undefined,
+          receipts:
+            "receipts" in saved && Array.isArray(saved.receipts)
+              ? saved.receipts.filter(receipt).slice(-256)
+              : undefined,
         };
     } finally {
       closeSync(fd);
@@ -118,7 +163,9 @@ export function desktopNotifications(
   function checkpoint(after: string) {
     if (saved.after === undefined || after > saved.after || saved.pendingUntil !== undefined) {
       const position = saved.after && saved.after > after ? saved.after : after;
-      const receipts = saved.receipts?.filter(({ tag, at }) => tag > position || Date.now() - at < MINUTE);
+      const receipts = saved.receipts?.filter(
+        ({ tag, at }) => tag > position || Date.now() - at < MINUTE,
+      );
       save({ ...saved, after: position, pendingUntil: undefined, receipts });
     }
   }
@@ -150,13 +197,21 @@ export function desktopNotifications(
     let delay: number | undefined;
     try {
       acknowledge();
-      const seen = new Set(saved.receipts?.filter(({ tag }) => tag > (saved.after ?? START)).map(({ tag }) => tag));
-      const quiet = saved.receipts?.filter(({ at }) => Date.now() - at < MINUTE).map(({ tag }) => tag);
+      const seen = new Set(
+        saved.receipts?.filter(({ tag }) => tag > (saved.after ?? START)).map(({ tag }) => tag),
+      );
+      const quiet = saved.receipts
+        ?.filter(({ at }) => Date.now() - at < MINUTE)
+        .map(({ tag }) => tag);
       const batch = await readDesktopNotifications(
         async (path, init) => {
           const url = new URL(path, origin);
           if (url.origin !== saved.origin) throw new Error("Wrong Runvo address.");
-          const response = await request(url, { ...init, redirect: "error", signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]) });
+          const response = await request(url, {
+            ...init,
+            redirect: "error",
+            signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]),
+          });
           return { status: response.status, body: await response.text() };
         },
         saved.key,
@@ -166,7 +221,8 @@ export function desktopNotifications(
       );
       if (closed) return;
       if (batch.state !== "ready") {
-        if (batch.state === "unknown" && (saved.pendingUntil ?? 0) > Date.now()) throw new Error("The desktop is waiting for approval.");
+        if (batch.state === "unknown" && (saved.pendingUntil ?? 0) > Date.now())
+          throw new Error("The desktop is waiting for approval.");
         save(registration(origin));
         delivered = undefined;
         retry = RETRY;
@@ -174,10 +230,25 @@ export function desktopNotifications(
         changed();
         return;
       }
-      if (saved.after === undefined || saved.pendingUntil !== undefined) checkpoint(saved.after ?? START);
-      const messages = batch.messages.filter(({ tag, path }) => tag > (saved.after ?? "") && tag <= batch.through && !seen.has(tag) && notificationUrl(origin, path));
+      if (saved.after === undefined || saved.pendingUntil !== undefined)
+        checkpoint(saved.after ?? START);
+      const messages = batch.messages.filter(
+        ({ tag, path }) =>
+          tag > (saved.after ?? "") &&
+          tag <= batch.through &&
+          !seen.has(tag) &&
+          notificationUrl(origin, path),
+      );
       if (messages.length > 3) {
-        await deliver({ title: "Runvo", body: "You have missed notifications. Open Runvo to catch up.", path: "/inbox", tag: batch.through }, true);
+        await deliver(
+          {
+            title: "Runvo",
+            body: "You have missed notifications. Open Runvo to catch up.",
+            path: "/inbox",
+            tag: batch.through,
+          },
+          true,
+        );
       } else {
         for (const message of messages) {
           if (closed) return;
@@ -211,7 +282,11 @@ export function desktopNotifications(
 
   if (existing?.after !== undefined || existing?.pendingUntil !== undefined) void poll();
   return {
-    descriptor: () => ({ id: saved.id, fingerprint: fingerprint(saved.key), pending: saved.pendingUntil !== undefined }),
+    descriptor: () => ({
+      id: saved.id,
+      fingerprint: fingerprint(saved.key),
+      pending: saved.pendingUntil !== undefined,
+    }),
     wake,
     prepare(id: string) {
       if (closed || saved.id !== id) return;
@@ -262,6 +337,16 @@ export function notificationWake(event: unknown, origin: string, capability: str
   const data = event.data;
   if (!data || typeof data !== "object" || !("detail" in data)) return;
   const detail = data.detail;
-  if (!detail || typeof detail !== "object" || !("origin" in detail) || detail.origin !== origin || !("capability" in detail) || detail.capability !== capability) return;
-  return "prepare" in detail && typeof detail.prepare === "string" ? { prepare: detail.prepare } : {};
+  if (
+    !detail ||
+    typeof detail !== "object" ||
+    !("origin" in detail) ||
+    detail.origin !== origin ||
+    !("capability" in detail) ||
+    detail.capability !== capability
+  )
+    return;
+  return "prepare" in detail && typeof detail.prepare === "string"
+    ? { prepare: detail.prepare }
+    : {};
 }

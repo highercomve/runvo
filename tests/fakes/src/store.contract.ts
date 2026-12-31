@@ -10,6 +10,7 @@ export function storeContract(name: string, open: () => Store): void {
     createdBy: { service: "app", id: "test" },
     createdAt: n,
   });
+
   const check = (what: string, work: (store: Store) => void | Promise<void>) =>
     test(`${name}: ${what}`, async () => {
       const store = open();
@@ -38,7 +39,9 @@ export function storeContract(name: string, open: () => Store): void {
     store.change((tx) => tx.table("projects").add(project(1)));
     const was = project(1);
     expect(store.change((tx) => tx.table("projects").replace(was, project(1, "two")))).toBe(true);
-    expect(store.change((tx) => tx.table("projects").replace(was, project(1, "three")))).toBe(false);
+    expect(store.change((tx) => tx.table("projects").replace(was, project(1, "three")))).toBe(
+      false,
+    );
     expect(store.read((tx) => tx.table("projects").get(was.id)?.name)).toBe("two");
   });
   check("refuses the same id twice", (store) => {
@@ -65,7 +68,9 @@ export function storeContract(name: string, open: () => Store): void {
       for (const n of [1, 2, 3]) tx.table("projects").add(project(n));
     });
     expect(store.read((tx) => tx.table("projects").find({}, { limit: 1 }))).toEqual([project(3)]);
-    expect(store.read((tx) => tx.table("projects").find({}, { limit: 1, next: project(3).id }))).toEqual([project(2)]);
+    expect(
+      store.read((tx) => tx.table("projects").find({}, { limit: 1, next: project(3).id })),
+    ).toEqual([project(2)]);
     store.change((tx) => tx.table("projects").add(project(4)));
     expect(store.read((tx) => tx.table("projects").get(project(4).id))).toEqual(project(4));
   });
@@ -124,10 +129,13 @@ export function storeContract(name: string, open: () => Store): void {
   check("numbers events without a gap and tells after saving", async (store) => {
     const told: number[] = [];
     store.saved((upTo) => void told.push(upTo));
-    for (const is of ["a", "b"]) store.change((tx) => tx.events.add({ at: 1, about: {}, is, data: { is } }));
+    for (const is of ["a", "b"])
+      store.change((tx) => tx.events.add({ at: 1, about: {}, is, data: { is } }));
     await Bun.sleep(1);
     expect(told.at(-1)).toBe(2);
-    expect(store.read((tx) => tx.events.after(1, 10).map((e) => [e.number, e.is]))).toEqual([[2, "b"]]);
+    expect(store.read((tx) => tx.events.after(1, 10).map((e) => [e.number, e.is]))).toEqual([
+      [2, "b"],
+    ]);
   });
   check("one start key belongs to one run for good", (store) => {
     expect(store.change((tx) => tx.claim("k", "r1" as never))).toBe("r1" as never);

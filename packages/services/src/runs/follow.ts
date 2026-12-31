@@ -1,4 +1,11 @@
-import type { AgentEvent, AgentHistory, Attempt, ExecutionId, LogLine, RunEvent } from "@runvo/core";
+import type {
+  AgentEvent,
+  AgentHistory,
+  Attempt,
+  ExecutionId,
+  LogLine,
+  RunEvent,
+} from "@runvo/core";
 import type { MaskStream, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { isCall, NO_MORE_KEY } from "../agents/line";
 import { maskFor, maskRunText } from "../connections";
@@ -14,17 +21,29 @@ const BATCH = 5000;
 const BATCH_SIZE = 4_000_000;
 /** Masking stops for a moment after so many characters, so that others get their turn. */
 const MASK_CHUNK = 250_000;
-/** A line in which a secret may have begun waits for the next one, but no longer than this and with no more lines behind it. */
+/**
+ * A line in which a secret may have begun waits for the next one, but no longer than this and with
+ * no more lines behind it.
+ */
 const HOLD = 1000;
 const HELD_LINES = 2000;
 export const CLEANED = "The runner has cleaned up a step that the database still wants.";
 export const GAP = "Some lines may be missing: the runner was interrupted while this step ran.";
 
-/** `over`: the program ends, nothing may be saved any more. `connection` counts them; `ready`: on this one the runner knows every Stop, so steps may start. */
+/**
+ * `over`: the program ends, nothing may be saved any more. `connection` counts them; `ready`: on
+ * this one the runner knows every Stop, so steps may start.
+ */
 export type Life = { over: boolean; connection: number; ready: boolean };
 
 /** How far a log was read and masked. The lines in `waiting` aren't saved yet. */
-type Copy = { next: number; streams: Record<LogLine["stream"], MaskStream>; waiting: LogLine[]; since: number; last: LastLine };
+type Copy = {
+  next: number;
+  streams: Record<LogLine["stream"], MaskStream>;
+  waiting: LogLine[];
+  since: number;
+  last: LastLine;
+};
 
 const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | undefined =>
   tx
@@ -32,11 +51,18 @@ const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | u
     .get(run)
     ?.facts.attempts.find((entry) => entry.id === attempt);
 
-/** The runner noted these before it ended an agent, also if nobody knows how the agent itself ended. */
+/**
+ * The runner noted these before it ended an agent, also if nobody knows how the agent itself ended.
+ */
 const RUNNER_ENDS = ["log_limit", "disk"];
 
 /** What the agent did in the conversation that can't be loaded, as it was kept: masked. */
-function historyOf(tx: ReadTx, run: Row<"runs">["id"], step: string, session: string | undefined): AgentHistory {
+function historyOf(
+  tx: ReadTx,
+  run: Row<"runs">["id"],
+  step: string,
+  session: string | undefined,
+): AgentHistory {
   const history: AgentHistory = { items: [], missing: false };
   for (const { id: attempt, step: its, agent } of tx.table("runs").get(run)?.facts.attempts ?? []) {
     if (its !== step || agent?.session !== session) continue;
@@ -50,29 +76,56 @@ function historyOf(tx: ReadTx, run: Row<"runs">["id"], step: string, session: st
     history.missing ||= wasRemoved || kept.some(({ key }) => key === NO_MORE_KEY);
     for (const { activity } of kept) {
       const { kind, title, status, result } = activity;
-      const text = typeof result === "string" ? result : result === undefined ? undefined : JSON.stringify(result);
+      const text =
+        typeof result === "string"
+          ? result
+          : result === undefined
+            ? undefined
+            : JSON.stringify(result);
       if (kind === "message") history.items.push({ text: text ?? title });
-      else if (isCall(activity)) history.items.push({ call: `- ${title}${status === "done" ? "" : status === "failed" ? " (failed)" : " (no result)"}`, ...(text && { text }) });
+      else if (isCall(activity))
+        history.items.push({
+          call: `- ${title}${status === "done" ? "" : status === "failed" ? " (failed)" : " (no result)"}`,
+          ...(text && { text }),
+        });
     }
   }
   return history;
 }
 
-/** What the end of its container means for an agent step. What the agent itself said is in the spool, and counts first. */
-function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, facts: ExecutionFacts, read: boolean): Extract<AgentEvent, { is: "gone" }> {
+/**
+ * What the end of its container means for an agent step. What the agent itself said is in the
+ * spool, and counts first.
+ */
+function gone(
+  tx: ReadTx,
+  { step, agent }: Attempt,
+  row: Row<"executions">,
+  facts: ExecutionFacts,
+  read: boolean,
+): Extract<AgentEvent, { is: "gone" }> {
   const { ending } = facts;
   const ours = row.stopReason !== undefined || agent?.ending !== undefined || agent?.interrupting;
   const byRunner = ending?.known && !ending.success && !ending.endedBeforeSignal && !ours;
-  const noted = ending?.known === false && !agent?.ending && facts.why !== undefined && RUNNER_ENDS.includes(facts.why) ? facts.why : undefined;
+  const noted =
+    ending?.known === false &&
+    !agent?.ending &&
+    facts.why !== undefined &&
+    RUNNER_ENDS.includes(facts.why)
+      ? facts.why
+      : undefined;
   // Files that may have been cut short are no result, whatever the agent said.
   const unclear = agent?.result && (!ending?.known || facts.result === "lost");
   // A failed save or load needs the record.
-  const wantsHistory = agent?.command?.saveFailed || (agent?.box === "starting" && agent.session !== undefined);
+  const wantsHistory =
+    agent?.command?.saveFailed || (agent?.box === "starting" && agent.session !== undefined);
   return {
     is: "gone",
     spool: read ? "read" : "unreadable",
     ...(unclear && { ending: { state: "lost", reason: "The step's result is unclear." } }),
-    ...(byRunner && { ending: { state: "failed", reason: ending.reason ?? "The runner stopped this step." } }),
+    ...(byRunner && {
+      ending: { state: "failed", reason: ending.reason ?? "The runner stopped this step." },
+    }),
     ...(noted && { ending: { state: "failed", reason: noted } }),
     ...(facts.filesUnsafe && { filesUnsafe: true }),
     ...(wantsHistory && { history: historyOf(tx, row.run, step, agent.session) }),
@@ -80,19 +133,30 @@ function gone(tx: ReadTx, { step, agent }: Attempt, row: Row<"executions">, fact
 }
 
 /** Watches executions until they are over and their whole log is saved. */
-export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: Life, all: () => Services) {
+export function makeFollow(
+  { store, logs, backend, clock, vault }: Ports,
+  life: Life,
+  all: () => Services,
+) {
   const system = () => all().system;
   const followed = new Map<ExecutionId, Promise<void>>();
   const failures = new Map<string, number>();
-  const pause = (milliseconds: number) => new Promise<void>((done) => void clock.after(milliseconds, done));
+  const pause = (milliseconds: number) =>
+    new Promise<void>((done) => void clock.after(milliseconds, done));
 
   function change(work: (tx: Tx) => void) {
     if (life.over) throw new Error("the program ends");
     store.change(work);
   }
 
-  /** Reads something of an ended execution. False if it can't be read although the runner is there. */
-  async function readWhole(what: string, ended: boolean, read: () => Promise<boolean>): Promise<boolean> {
+  /**
+   * Reads something of an ended execution. False if it can't be read although the runner is there.
+   */
+  async function readWhole(
+    what: string,
+    ended: boolean,
+    read: () => Promise<boolean>,
+  ): Promise<boolean> {
     const { connection } = life;
     try {
       const whole = await read();
@@ -112,6 +176,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
   async function openLog({ id, position }: Row<"executions">): Promise<boolean> {
     if (position === 0) await logs.create(id);
     const same = await logs.compare(id, position);
+    // biome-ignore format: tests/crash look for this exact text
     if (!same.ok) await system().lock(same.problems[0]?.text ?? "The database and a log don't belong together.");
     return same.ok;
   }
@@ -126,13 +191,25 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     await logs.confirm(id, to);
   }
 
-  /** Begins a copy. It reads from the first line on, since one may have begun long before the saved position. */
+  /**
+   * Begins a copy. It reads from the first line on, since one may have begun long before the saved
+   * position.
+   */
   function beginCopy({ run }: Row<"executions">): Copy {
     const mask = store.read((tx) => maskFor(tx, vault, run));
-    return { next: 0, streams: { out: mask.stream(), err: mask.stream() }, waiting: [], since: clock.now(), last: { open: { out: "", err: "" }, text: "" } };
+    return {
+      next: 0,
+      streams: { out: mask.stream(), err: mask.stream() },
+      waiting: [],
+      since: clock.now(),
+      last: { open: { out: "", err: "" }, text: "" },
+    };
   }
 
-  /** Saves the lines as fast as they come. `over`: no more can come, so nothing has to wait. False if some are missing. */
+  /**
+   * Saves the lines as fast as they come. `over`: no more can come, so nothing has to wait. False
+   * if some are missing.
+   */
   async function copyLog(id: ExecutionId, copy: Copy, over: boolean): Promise<boolean> {
     const { streams, waiting } = copy;
     let saved = store.read((tx) => tx.table("executions").get(id)?.position ?? 0);
@@ -148,10 +225,12 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
         lines.push(line);
         wake();
         size += line.text.length;
-        if (lines.length >= BATCH || size >= BATCH_SIZE) await new Promise<void>((done) => (room = done));
+        if (lines.length >= BATCH || size >= BATCH_SIZE)
+          await new Promise<void>((done) => (room = done));
         if (life.over || left) return;
       }
     };
+
     /** Saves every line from the first one on that is known to show no secret. */
     const save = async () => {
       const ready: LogLine[] = [];
@@ -170,6 +249,7 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
       await saveLines(id, ready, saved);
       saved += ready.length;
     };
+
     const waitNoLonger = async () => {
       const first = waiting[0];
       if (!first || (waiting.length <= HELD_LINES && clock.now() - copy.since < HOLD)) return;
@@ -188,7 +268,8 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
           let stopWaiting = () => {};
           await new Promise<void>((done) => {
             wake = done;
-            if (waiting.length) stopWaiting = clock.after(Math.max(0, copy.since + HOLD - clock.now()), done);
+            if (waiting.length)
+              stopWaiting = clock.after(Math.max(0, copy.since + HOLD - clock.now()), done);
           });
           stopWaiting();
         }
@@ -224,10 +305,20 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     }
   }
 
-  /** The runner has forgotten a step that it had started. It must never start any more, and nobody knows how it ended. */
+  /**
+   * The runner has forgotten a step that it had started. It must never start any more, and nobody
+   * knows how it ended.
+   */
   async function forgotten(execution: ExecutionId): Promise<ExecutionFacts> {
     await backend.stop(execution, "unknown to the runner");
-    return { execution, state: "over", ending: { known: false }, log: "lost", result: "lost", spool: "lost" };
+    return {
+      execution,
+      state: "over",
+      ending: { known: false },
+      log: "lost",
+      result: "lost",
+      spool: "lost",
+    };
   }
 
   /** One look at an execution. True when there is nothing more to see. */
@@ -235,13 +326,23 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     const row = store.read((tx) => tx.table("executions").get(id));
     if (!row || row.logOver) return true;
     const attempt = row.attempt as Extract<RunEvent, { is: "ended" }>["attempt"];
-    const never: ExecutionFacts = { execution: id, state: "never_started", log: "complete", result: "none", spool: "complete" };
+    const never: ExecutionFacts = {
+      execution: id,
+      state: "never_started",
+      log: "complete",
+      result: "none",
+      spool: "complete",
+    };
     const facts = (await backend.inspect(id)) ?? (row.facts ? await forgotten(id) : never);
     const mask = store.read((tx) => maskFor(tx, vault, row.run));
     if (facts.why) facts.why = mask.text(facts.why);
     if (facts.logGap) facts.logGap = mask.text(facts.logGap);
-    const exited = facts.ending?.known && !facts.ending.success && /^exit code \d+$/.test(facts.ending.reason ?? "");
-    if (facts.ending?.known && facts.ending.reason) facts.ending.reason = mask.text(facts.ending.reason);
+    const exited =
+      facts.ending?.known &&
+      !facts.ending.success &&
+      /^exit code \d+$/.test(facts.ending.reason ?? "");
+    if (facts.ending?.known && facts.ending.reason)
+      facts.ending.reason = mask.text(facts.ending.reason);
     const tell = (event: RunEvent, fields: Partial<Row<"executions">> = {}) =>
       change((tx) => {
         mark(tx, id, { facts, ...fields });
@@ -253,28 +354,45 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
     if (facts.state === "never_started" && row.agent) {
       const again = !facts.final || row.stopReason !== undefined;
       tell(
-        { is: "refused", attempt, reason: facts.why ?? "This step can't start.", again, ...(row.launchVersion !== undefined && { launchVersion: row.launchVersion }) },
+        {
+          is: "refused",
+          attempt,
+          reason: facts.why ?? "This step can't start.",
+          again,
+          ...(row.launchVersion !== undefined && { launchVersion: row.launchVersion }),
+        },
         { logOver: true, end: clock.now(), notStarted: facts.why },
       );
       return true;
     }
     if (facts.state === "never_started") {
-      if (facts.final) tell({ is: "refused", attempt, reason: facts.why ?? "This step can't start.", again: false }, { logOver: true, end: clock.now() });
-      else tell({ is: "never_started", attempt }, { logOver: true, end: clock.now(), notStarted: facts.why });
+      if (facts.final)
+        tell(
+          { is: "refused", attempt, reason: facts.why ?? "This step can't start.", again: false },
+          { logOver: true, end: clock.now() },
+        );
+      else
+        tell(
+          { is: "never_started", attempt },
+          { logOver: true, end: clock.now(), notStarted: facts.why },
+        );
       return true;
     }
     if (facts.state === "possibly_started") return false;
-    if (facts.state === "running" && row.facts?.state !== "running") tell({ is: "started", attempt }, { observedRunning: true });
+    if (facts.state === "running" && row.facts?.state !== "running")
+      tell({ is: "started", attempt }, { observedRunning: true });
     const ending = facts.state === "over" ? facts.ending : undefined;
     // Files that may have been cut short are no success, whatever the script said.
     const powerCut = Boolean(ending?.known && ending.success && facts.result === "lost");
     const filesUnsafe = facts.filesUnsafe ? true : undefined;
     // The step shows that its result is being collected while the rest of the log is still read.
-    if (!row.agent && ending?.known && ending.success && !powerCut) tell({ is: "ended", attempt, ending, ...(filesUnsafe && { filesUnsafe }) });
+    if (!row.agent && ending?.known && ending.success && !powerCut)
+      tell({ is: "ended", attempt, ending, ...(filesUnsafe && { filesUnsafe }) });
     const readable = !facts.cleaned && (facts.log !== "lost" || facts.logGap !== undefined);
     const logEnds = ending !== undefined && typeof facts.log !== "number";
     if (row.agent && !ending) void all().agents.follow(id);
-    const whole = readable && (await readWhole(`log ${id}`, logEnds, () => copyLog(id, copy, logEnds)));
+    const whole =
+      readable && (await readWhole(`log ${id}`, logEnds, () => copyLog(id, copy, logEnds)));
     if (!ending || typeof facts.log === "number") return false;
     const missing = facts.logGap ?? (whole ? undefined : GAP);
     const over = { logOver: true, end: clock.now(), ...(missing && { logMissing: missing }) };
@@ -290,14 +408,33 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
         mark(tx, id, { facts, ...over });
         const now = attemptOf(tx, row);
         const event = now && gone(tx, now, tx.table("executions").get(id) ?? row, facts, read);
-        if (event && row.launchVersion !== undefined) apply(tx, clock, row.run, { is: "agent", attempt: now.id, launchVersion: row.launchVersion, event });
+        if (event && row.launchVersion !== undefined)
+          apply(tx, clock, row.run, {
+            is: "agent",
+            attempt: now.id,
+            launchVersion: row.launchVersion,
+            event,
+          });
         logEnded(tx, clock, row);
       });
       return true;
     }
     // Only what the script itself ended has words: the reasons of Runvo say more.
-    const words = exited && !missing ? store.read((tx) => lastWords(copy.last, maskRunText(tx, vault, row.run))) : undefined;
-    tell({ is: "ended", attempt, ending: powerCut ? { known: false } : ending, powerCut, ...(filesUnsafe && { filesUnsafe }), ...(words && { words }) }, over);
+    const words =
+      exited && !missing
+        ? store.read((tx) => lastWords(copy.last, maskRunText(tx, vault, row.run)))
+        : undefined;
+    tell(
+      {
+        is: "ended",
+        attempt,
+        ending: powerCut ? { known: false } : ending,
+        powerCut,
+        ...(filesUnsafe && { filesUnsafe }),
+        ...(words && { words }),
+      },
+      over,
+    );
     return true;
   }
 
@@ -314,7 +451,8 @@ export function makeFollow({ store, logs, backend, clock, vault }: Ports, life: 
         if (await look(id, copy)) return;
         await pause(LOOK_AGAIN);
       } catch {
-        // The connection broke, or a line was written but not saved: compared again before going on.
+        // The connection broke, or a line was written but not saved: compared again before going
+        // on.
         copy = undefined;
         await pause(TRY_AGAIN);
       }

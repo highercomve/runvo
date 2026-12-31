@@ -1,5 +1,6 @@
 // What the runner reports about a step, one function for each kind of event; the reports of an agent are in agents.ts.
-// Reports can come late or twice, so each one counts only while the attempt is in the state it belongs to.
+// Reports can come late or twice, so each one counts only while the attempt is in the state it
+// belongs to.
 import type { Attempt, Given, RunEvent, RunFacts, RunJob } from "../types";
 import { agentRefused, agentReported } from "./agents";
 import { closeApproval } from "./approval";
@@ -9,7 +10,19 @@ import { active, entryOf, fresh, restartRoots, willBeReplaced } from "./steps";
 
 export function observe(
   facts: RunFacts,
-  event: Exclude<RunEvent, { is: "tap" | "time" | "model_picked" | "expire_restart" | "release_copy" | "quota_choices" | "quota_answer" }>,
+  event: Exclude<
+    RunEvent,
+    {
+      is:
+        | "tap"
+        | "time"
+        | "model_picked"
+        | "expire_restart"
+        | "release_copy"
+        | "quota_choices"
+        | "quota_answer";
+    }
+  >,
   given: Given,
   jobs: RunJob[],
 ) {
@@ -17,33 +30,59 @@ export function observe(
   if (!attempt) return;
   if (event.is === "agent") return agentReported(facts, attempt, event, given, jobs);
   if (attempt.agent && attempt.state !== "collecting") {
-    // The same agent attempt can have more than one execution. Only the launch refusal already carries a version.
+    // The same agent attempt can have more than one execution. Only the launch refusal already
+    // carries a version.
     if (event.is === "refused") return agentRefused(facts, attempt, event, given, jobs);
-    if (event.is === "ended" || event.is === "never_started" || event.is === "quiet" || event.is === "started") return;
+    if (
+      event.is === "ended" ||
+      event.is === "never_started" ||
+      event.is === "quiet" ||
+      event.is === "started"
+    )
+      return;
   }
-  if (event.is === "approval_decided" || event.is === "approval_expired") return closeApproval(facts, attempt, event, given, jobs);
-  if (event.is === "refused" && event.launchVersion !== undefined && event.launchVersion !== attempt.launchVersion) return;
+  if (event.is === "approval_decided" || event.is === "approval_expired")
+    return closeApproval(facts, attempt, event, given, jobs);
+  if (
+    event.is === "refused" &&
+    event.launchVersion !== undefined &&
+    event.launchVersion !== attempt.launchVersion
+  )
+    return;
   if (event.is === "resume_expired") resumeExpired(facts, attempt, given.now, jobs);
   if (event.is === "epoch_confirmed") confirmEpoch(attempt);
   if (event.is === "stop_confirmed") confirmStop(attempt);
   if (attempt.state === "replaced") return cleanUpReplaced(attempt, event, jobs);
   if (event.is === "started") scriptStarted(attempt);
   if (event.is === "quiet") scriptQuiet(attempt);
-  if (event.is === "never_started" && (attempt.state === "starting" || attempt.state === "running")) neverStarted(facts, attempt, event, given, jobs);
-  if (event.is === "refused" && attempt.state === "starting") launchRefused(facts, attempt, event, given, jobs);
-  if (event.is === "ended" && (attempt.state === "starting" || attempt.state === "running")) scriptEnded(facts, attempt, event, given, jobs);
+  if (event.is === "never_started" && (attempt.state === "starting" || attempt.state === "running"))
+    neverStarted(facts, attempt, event, given, jobs);
+  if (event.is === "refused" && attempt.state === "starting")
+    launchRefused(facts, attempt, event, given, jobs);
+  if (event.is === "ended" && (attempt.state === "starting" || attempt.state === "running"))
+    scriptEnded(facts, attempt, event, given, jobs);
   // Manual fixes can publish the retained workspace of a step that has already ended.
-  if (attempt.state === "failed" && attempt.publication) return repairFilesReported(facts, attempt, event, jobs);
+  if (attempt.state === "failed" && attempt.publication)
+    return repairFilesReported(facts, attempt, event, jobs);
   if (attempt.state !== "collecting") return;
-  if (event.is === "publishing" && !attempt.publication) startPublishing(facts, attempt, given, jobs);
-  if (event.is === "publish_failed" && attempt.publication === "publishing") publishFailed(attempt, event, jobs);
-  if (event.is === "not_saved" && attempt.publication !== "publishing") finish(facts, attempt, "failed", event.reason, given, jobs);
-  if (event.is === "saved" && attempt.publication === "publishing" && event.files === attempt.publicationFile) filesSaved(facts, attempt, event, given, jobs);
+  if (event.is === "publishing" && !attempt.publication)
+    startPublishing(facts, attempt, given, jobs);
+  if (event.is === "publish_failed" && attempt.publication === "publishing")
+    publishFailed(attempt, event, jobs);
+  if (event.is === "not_saved" && attempt.publication !== "publishing")
+    finish(facts, attempt, "failed", event.reason, given, jobs);
+  if (
+    event.is === "saved" &&
+    attempt.publication === "publishing" &&
+    event.files === attempt.publicationFile
+  )
+    filesSaved(facts, attempt, event, given, jobs);
 }
 
 function resumeExpired(facts: RunFacts, attempt: Attempt, now: number, jobs: RunJob[]) {
   const expired = attempt.resumeUntil !== undefined && attempt.resumeUntil <= now;
-  if (!expired || (facts.restart?.resume && restartRoots(facts.restart).includes(attempt.step))) return;
+  if (!expired || (facts.restart?.resume && restartRoots(facts.restart).includes(attempt.step)))
+    return;
   delete attempt.resumeUntil;
   if (!needsFiles(facts, attempt)) {
     release(attempt, jobs);
@@ -62,7 +101,13 @@ function confirmStop(attempt: Attempt) {
 }
 
 function cleanUpReplaced(attempt: Attempt, event: RunEvent, jobs: RunJob[]) {
-  if (!attempt.quiet && (event.is === "quiet" || event.is === "ended" || event.is === "never_started" || event.is === "refused")) {
+  if (
+    !attempt.quiet &&
+    (event.is === "quiet" ||
+      event.is === "ended" ||
+      event.is === "never_started" ||
+      event.is === "refused")
+  ) {
     attempt.quiet = true;
     jobs.push({ do: "cleanup", attempt: attempt.id });
   }
@@ -76,7 +121,13 @@ function scriptQuiet(attempt: Attempt) {
   if (active(attempt)) attempt.quiet = true;
 }
 
-function neverStarted(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent, { is: "never_started" }>, given: Given, jobs: RunJob[]) {
+function neverStarted(
+  facts: RunFacts,
+  attempt: Attempt,
+  event: Extract<RunEvent, { is: "never_started" }>,
+  given: Given,
+  jobs: RunJob[],
+) {
   attempt.mayHaveRun = false;
   attempt.quiet = true;
   jobs.push({ do: "cleanup", attempt: attempt.id });
@@ -96,22 +147,44 @@ function neverStarted(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent
   }
 }
 
-function launchRefused(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent, { is: "refused" }>, given: Given, jobs: RunJob[]) {
+function launchRefused(
+  facts: RunFacts,
+  attempt: Attempt,
+  event: Extract<RunEvent, { is: "refused" }>,
+  given: Given,
+  jobs: RunJob[],
+) {
   attempt.quiet = true;
   attempt.mayHaveRun = false;
   if (event.again && !facts.wantStop && !attempt.held && !attempt.stopRequested) {
     attempt.state = "pending";
     attempt.nextTryAt = given.now + 60_000;
     jobs.push({ do: "look_again", at: attempt.nextTryAt });
-  } else finish(facts, attempt, facts.wantStop || attempt.held || attempt.stopRequested ? "stopped" : "failed", event.reason, given, jobs);
+  } else
+    finish(
+      facts,
+      attempt,
+      facts.wantStop || attempt.held || attempt.stopRequested ? "stopped" : "failed",
+      event.reason,
+      given,
+      jobs,
+    );
 }
 
-function scriptEnded(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent, { is: "ended" }>, given: Given, jobs: RunJob[]) {
+function scriptEnded(
+  facts: RunFacts,
+  attempt: Attempt,
+  event: Extract<RunEvent, { is: "ended" }>,
+  given: Given,
+  jobs: RunJob[],
+) {
   const { ending } = event;
   const stopping = facts.wantStop || attempt.held || attempt.stopRequested || attempt.stopConfirmed;
   attempt.quiet = true;
-  if (event.powerCut || event.filesUnsafe || (!ending.known && !stopping)) finish(facts, attempt, "lost", "The step's result is unclear.", given, jobs, event.filesUnsafe);
-  else if (!ending.known || (stopping && !ending.endedBeforeSignal)) finish(facts, attempt, "stopped", "Stopped.", given, jobs, event.filesUnsafe);
+  if (event.powerCut || event.filesUnsafe || (!ending.known && !stopping))
+    finish(facts, attempt, "lost", "The step's result is unclear.", given, jobs, event.filesUnsafe);
+  else if (!ending.known || (stopping && !ending.endedBeforeSignal))
+    finish(facts, attempt, "stopped", "Stopped.", given, jobs, event.filesUnsafe);
   else if (!ending.success) {
     if (event.words) attempt.words = event.words;
     const entry = entryOf(facts, attempt.step);
@@ -131,7 +204,16 @@ function scriptEnded(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent,
       attempt.failedAfterPublish = ending.reason ?? "The script failed.";
       attempt.state = "collecting";
       jobs.push({ do: "collect", attempt: attempt.id });
-    } else finish(facts, attempt, "failed", ending.reason ?? "The script failed.", given, jobs, event.filesUnsafe);
+    } else
+      finish(
+        facts,
+        attempt,
+        "failed",
+        ending.reason ?? "The script failed.",
+        given,
+        jobs,
+        event.filesUnsafe,
+      );
   } else {
     attempt.state = "collecting";
     jobs.push({ do: "collect", attempt: attempt.id });
@@ -143,7 +225,12 @@ function repairFilesReported(facts: RunFacts, attempt: Attempt, event: RunEvent,
     attempt.publication = "taking_back";
     jobs.push({ do: "take_back", attempt: attempt.id });
   }
-  if ((event.is === "saved" && attempt.publication === "publishing" && event.files === attempt.publicationFile) || (event.is === "not_saved" && attempt.publication === "taking_back")) {
+  if (
+    (event.is === "saved" &&
+      attempt.publication === "publishing" &&
+      event.files === attempt.publicationFile) ||
+    (event.is === "not_saved" && attempt.publication === "taking_back")
+  ) {
     if (event.is === "saved") attempt.files = event.files;
     delete attempt.publication;
     delete attempt.publicationFile;
@@ -154,17 +241,28 @@ function repairFilesReported(facts: RunFacts, attempt: Attempt, event: RunEvent,
 function startPublishing(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
   attempt.publication = "publishing";
   const step = entryOf(facts, attempt.step)?.step;
-  if (step && step.type !== "approval" && step.workspace === undefined) attempt.publicationFile = fileId.parse(given.newId());
+  if (step && step.type !== "approval" && step.workspace === undefined)
+    attempt.publicationFile = fileId.parse(given.newId());
   jobs.push({ do: "publish", attempt: attempt.id });
 }
 
-function publishFailed(attempt: Attempt, event: Extract<RunEvent, { is: "publish_failed" }>, jobs: RunJob[]) {
+function publishFailed(
+  attempt: Attempt,
+  event: Extract<RunEvent, { is: "publish_failed" }>,
+  jobs: RunJob[],
+) {
   attempt.publication = "taking_back";
   attempt.reason = event.reason;
   jobs.push({ do: "take_back", attempt: attempt.id });
 }
 
-function filesSaved(facts: RunFacts, attempt: Attempt, event: Extract<RunEvent, { is: "saved" }>, given: Given, jobs: RunJob[]) {
+function filesSaved(
+  facts: RunFacts,
+  attempt: Attempt,
+  event: Extract<RunEvent, { is: "saved" }>,
+  given: Given,
+  jobs: RunJob[],
+) {
   if (attempt.failedAfterPublish !== undefined) {
     attempt.files = event.files;
     finish(facts, attempt, "failed", attempt.failedAfterPublish, given, jobs);

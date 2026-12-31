@@ -27,19 +27,34 @@ test("phone pictures keep the sticky header at the top after a deferred scroll",
     const browser = await chromium.launch();
     try {
       const origin = new URL(server.url).origin;
-      const view = { name: "settled", path: "/", shows: "Publish step", phoneOnly: true, guest: true, ready: (page: Page) => page.getByRole("heading").waitFor() };
+      const view = {
+        name: "settled",
+        path: "/",
+        shows: "Publish step",
+        phoneOnly: true,
+        guest: true,
+        ready: (page: Page) => page.getByRole("heading").waitFor(),
+      };
       const deferred = {
         ...view,
         name: "deferred",
         ready: async (page: Page) => {
           await view.ready(page);
           await page.evaluate(() => {
-            void fetch("/step").then(() => requestAnimationFrame(() => document.querySelector("h1")?.scrollIntoView()));
+            void fetch("/step").then(() =>
+              requestAnimationFrame(() => document.querySelector("h1")?.scrollIntoView()),
+            );
           });
         },
       };
       const out = join(folder, "pictures");
-      await captureViews(browser, [view, deferred], { origin, firstUse: origin, cookie: "" }, folder, out);
+      await captureViews(
+        browser,
+        [view, deferred],
+        { origin, firstUse: origin, cookie: "" },
+        folder,
+        out,
+      );
       for (const theme of ["light", "dark"]) {
         const settled = await Bun.file(join(out, `01-settled-390-${theme}.webp`)).arrayBuffer();
         const late = await Bun.file(join(out, `02-deferred-390-${theme}.webp`)).arrayBuffer();
@@ -75,8 +90,20 @@ test("an interrupted capture is named and later pictures still save; an all-miss
       const origin = new URL(server.url).origin;
       const session = { origin, firstUse: origin, cookie: "" };
       const views = [
-        { name: "interrupted", path: "/", shows: "Interrupted page", guest: true, ready: async (page: Page) => page.close() },
-        { name: "ready", path: "/", shows: "Loaded page", guest: true, ready: (page: Page) => page.getByRole("heading", { name: "Trail guide" }).waitFor() },
+        {
+          name: "interrupted",
+          path: "/",
+          shows: "Interrupted page",
+          guest: true,
+          ready: async (page: Page) => page.close(),
+        },
+        {
+          name: "ready",
+          path: "/",
+          shows: "Loaded page",
+          guest: true,
+          ready: (page: Page) => page.getByRole("heading", { name: "Trail guide" }).waitFor(),
+        },
         {
           name: "expected",
           path: "/ready",
@@ -88,22 +115,51 @@ test("an interrupted capture is named and later pictures still save; an all-miss
       const out = join(folder, "partial");
       await captureViews(browser, views, session, folder, out);
       const manifest = await Bun.file(join(out, "shots.json")).json();
-      expect(manifest.missing.map(({ file }: { file: string }) => file)).toContain("01-interrupted-390-dark.webp");
-      expect(manifest.pictures.map(({ file }: { file: string }) => file)).toContain("02-ready-390-dark.webp");
+      expect(manifest.missing.map(({ file }: { file: string }) => file)).toContain(
+        "01-interrupted-390-dark.webp",
+      );
+      expect(manifest.pictures.map(({ file }: { file: string }) => file)).toContain(
+        "02-ready-390-dark.webp",
+      );
       const loaded = await Bun.file(join(out, "02-ready-390-dark.webp")).arrayBuffer();
       const expected = await Bun.file(join(out, "03-expected-390-dark.webp")).arrayBuffer();
       expect(Buffer.from(loaded).equals(Buffer.from(expected))).toBe(true);
 
       const stopped = join(folder, "stopped");
-      const finished = { name: "finished", path: "/ready", shows: "Finished page", guest: true, ready: (page: Page) => page.getByRole("heading").waitFor() };
-      await captureViews(browser, [finished, { ...finished, name: "disconnect", ready: () => browser.close() }, { ...finished, name: "unavailable" }], session, folder, stopped);
+      const finished = {
+        name: "finished",
+        path: "/ready",
+        shows: "Finished page",
+        guest: true,
+        ready: (page: Page) => page.getByRole("heading").waitFor(),
+      };
+      await captureViews(
+        browser,
+        [
+          finished,
+          { ...finished, name: "disconnect", ready: () => browser.close() },
+          { ...finished, name: "unavailable" },
+        ],
+        session,
+        folder,
+        stopped,
+      );
       expect(await Bun.file(join(stopped, "shots.json")).json()).toMatchObject({
         pictures: [expect.objectContaining({ file: "01-finished-1440-light.webp" })],
-        missing: expect.arrayContaining([expect.objectContaining({ file: "03-unavailable-390-dark.webp" })]),
+        missing: expect.arrayContaining([
+          expect.objectContaining({ file: "03-unavailable-390-dark.webp" }),
+        ]),
       });
       const empty = join(folder, "empty");
-      await expect(captureViews(browser, views, session, folder, empty)).rejects.toThrow("No pictures could be taken.");
-      expect(await Bun.file(join(empty, "shots.json")).json()).toMatchObject({ pictures: [], missing: expect.arrayContaining([expect.objectContaining({ file: "02-ready-390-dark.webp" })]) });
+      await expect(captureViews(browser, views, session, folder, empty)).rejects.toThrow(
+        "No pictures could be taken.",
+      );
+      expect(await Bun.file(join(empty, "shots.json")).json()).toMatchObject({
+        pictures: [],
+        missing: expect.arrayContaining([
+          expect.objectContaining({ file: "02-ready-390-dark.webp" }),
+        ]),
+      });
     } finally {
       await browser.close();
     }
@@ -143,14 +199,27 @@ test("large desktop pictures leave room for both phone themes", async () => {
     const browser = await chromium.launch();
     try {
       const origin = new URL(server.url).origin;
-      const view = { name: "texture", path: "/", shows: "Detailed image", guest: true, ready: (page: Page) => page.getByLabel("Texture").waitFor() };
+      const view = {
+        name: "texture",
+        path: "/",
+        shows: "Detailed image",
+        guest: true,
+        ready: (page: Page) => page.getByLabel("Texture").waitFor(),
+      };
       const out = join(folder, "pictures");
       await captureViews(browser, [view], { origin, firstUse: origin, cookie: "" }, folder, out);
       const manifest = await Bun.file(join(out, "shots.json")).json();
       expect(manifest.missing).toEqual([]);
       const files = manifest.pictures.map(({ file }: { file: string }) => file);
-      expect(files).toEqual(["01-texture-1440-light.webp", "01-texture-1440-dark.webp", "01-texture-390-light.webp", "01-texture-390-dark.webp"]);
-      expect(files.reduce((size: number, file: string) => size + Bun.file(join(out, file)).size, 0)).toBeLessThanOrEqual(12_900_000);
+      expect(files).toEqual([
+        "01-texture-1440-light.webp",
+        "01-texture-1440-dark.webp",
+        "01-texture-390-light.webp",
+        "01-texture-390-dark.webp",
+      ]);
+      expect(
+        files.reduce((size: number, file: string) => size + Bun.file(join(out, file)).size, 0),
+      ).toBeLessThanOrEqual(12_900_000);
     } finally {
       await browser.close();
     }
@@ -159,6 +228,7 @@ test("large desktop pictures leave room for both phone themes", async () => {
     await rm(folder, { recursive: true, force: true });
   }
 }, 30_000);
+
 test("renaming interface copy keeps the same empty, settings and open-dialog views", async () => {
   const folder = await mkdtemp(join(tmpdir(), "runvo-design-copy-"));
   try {
@@ -183,7 +253,9 @@ test("renaming interface copy keeps the same empty, settings and open-dialog vie
         const w = await world(app);
         const out = join(folder, name);
         try {
-          const selected = views(w).filter(({ name }) => ["inbox-empty", "project-empty", "keys", "stop-dialog"].includes(name));
+          const selected = views(w).filter(({ name }) =>
+            ["inbox-empty", "project-empty", "keys", "stop-dialog"].includes(name),
+          );
           await captureViews(browser, selected, { ...w, firstUse: w.origin }, folder, out);
           return await Bun.file(join(out, "shots.json")).json();
         } finally {
@@ -195,7 +267,9 @@ test("renaming interface copy keeps the same empty, settings and open-dialog vie
       expect(before.pictures).toHaveLength(16);
       const after = await capture(revised, "after");
       expect(after.missing).toEqual([]);
-      expect(after.pictures.map(({ file }: { file: string }) => file)).toEqual(before.pictures.map(({ file }: { file: string }) => file));
+      expect(after.pictures.map(({ file }: { file: string }) => file)).toEqual(
+        before.pictures.map(({ file }: { file: string }) => file),
+      );
     } finally {
       await browser.close();
     }

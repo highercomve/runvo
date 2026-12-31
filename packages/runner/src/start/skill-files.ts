@@ -17,6 +17,7 @@ export function skillFiles(folder: string) {
     tail = next.catch(() => {});
     return next;
   }
+
   const publish = (hash: string, files: () => { path: string; text: string }[], skills: boolean) =>
     serial(async () => {
       if (!hashPattern.test(hash)) throw new Refused(400, "The shared file set is invalid.");
@@ -31,7 +32,10 @@ export function skillFiles(folder: string) {
       const staged = join(sets, `.partial-${hash}`);
       await removeTree(staged);
       // The agy config mount has only an empty directory for the nested skills mount.
-      await mkdir(skills ? join(staged, "config", "skills") : staged, { recursive: true, mode: 0o755 });
+      await mkdir(skills ? join(staged, "config", "skills") : staged, {
+        recursive: true,
+        mode: 0o755,
+      });
       for (const { path, text } of entries) {
         const file = join(staged, path);
         await mkdir(dirname(file), { recursive: true, mode: 0o755 });
@@ -49,23 +53,39 @@ export function skillFiles(folder: string) {
         () => {
           const entries = items.map(({ name, files }) => {
             const content = readSkill(files);
-            if (!content.ok || content.value.name !== name) throw new Refused(400, "The shared skill set contains an invalid skill.");
+            if (!content.ok || content.value.name !== name)
+              throw new Refused(400, "The shared skill set contains an invalid skill.");
             return { name, files: content.value.files };
           });
-          if (new Set(entries.map(({ name }) => name)).size !== entries.length || digest(entries.map((entry) => ({ name: entry.name, revision: digest(entry) }))) !== hash)
+          if (
+            new Set(entries.map(({ name }) => name)).size !== entries.length ||
+            digest(entries.map((entry) => ({ name: entry.name, revision: digest(entry) }))) !== hash
+          )
             throw new Refused(400, "The shared skill set does not match its name.");
-          return entries.flatMap(({ name, files }) => files.map(({ path, text }) => ({ path: `skills/${name}/${path}`, text })));
+          return entries.flatMap(({ name, files }) =>
+            files.map(({ path, text }) => ({ path: `skills/${name}/${path}`, text })),
+          );
         },
         true,
       ),
     async prepareMemories({ hash, files }: SharedMemories) {
       const paths = new Set(files.map(({ path }) => path));
-      const projects = new Set(files.filter(({ path }) => path.startsWith("projects/")).map(({ path }) => path.split("/")[1]));
-      if (paths.size !== files.length || projects.size > 1 || files.some(({ path }) => !MEMORY_FILE_PATH.test(path))) throw new Refused(400, "The shared memory set has invalid paths.");
+      const projects = new Set(
+        files
+          .filter(({ path }) => path.startsWith("projects/"))
+          .map(({ path }) => path.split("/")[1]),
+      );
+      if (
+        paths.size !== files.length ||
+        projects.size > 1 ||
+        files.some(({ path }) => !MEMORY_FILE_PATH.test(path))
+      )
+        throw new Refused(400, "The shared memory set has invalid paths.");
       return publish(
         hash,
         () => {
-          if (digest(files) !== hash) throw new Refused(400, "The shared memory set does not match its name.");
+          if (digest(files) !== hash)
+            throw new Refused(400, "The shared memory set does not match its name.");
           return files.map(({ path, text }) => ({ path: `memories/${path}`, text }));
         },
         false,
@@ -81,7 +101,9 @@ export function skillFiles(folder: string) {
             const retired = join(sets, `.removed-${name}-${crypto.randomUUID()}`);
             await rename(join(sets, name), retired);
             removing.push(retired);
-          } else if (/^(?:\.partial-[a-f0-9]{64}|\.removed-[a-f0-9]{64}-[a-f0-9-]{36})$/.test(name)) {
+          } else if (
+            /^(?:\.partial-[a-f0-9]{64}|\.removed-[a-f0-9]{64}-[a-f0-9-]{36})$/.test(name)
+          ) {
             removing.push(join(sets, name));
           }
         }

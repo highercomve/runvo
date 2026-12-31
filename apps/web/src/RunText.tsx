@@ -27,8 +27,15 @@ export function RunText({ name, text, device }: { name: string; text: string; de
   return (
     <div className="min-w-0 space-y-1">
       <div className="flex items-center gap-2 text-xs">
-        <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{showHiddenChars(name)}</p>
-        <button type="button" className="btn min-h-11" aria-label={`Copy ${showHiddenChars(name)}`} onClick={() => void copy()}>
+        <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+          {showHiddenChars(name)}
+        </p>
+        <button
+          type="button"
+          className="btn min-h-11"
+          aria-label={`Copy ${showHiddenChars(name)}`}
+          onClick={() => void copy()}
+        >
           Copy
         </button>
         {notice && <span role="status">{notice}</span>}

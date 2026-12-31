@@ -44,7 +44,10 @@ export function NewPipelinePage({
   onChoose: (name: string) => void;
   editor: (example: PipelineExample) => React.ReactNode;
 }) {
-  const examples = useWatch(() => client.watch("pipeline.examples", { project }), [client, project]);
+  const examples = useWatch(
+    () => client.watch("pipeline.examples", { project }),
+    [client, project],
+  );
   const offline = useWatched(client.live.state) !== "connected";
   const entries = examples.is === "ready" ? examples.value : [];
   const copy = entries.find(({ name }) => name === selected);
@@ -66,12 +69,20 @@ export function NewPipelinePage({
     >
       <div className="space-y-5">
         <h1 className="text-xl font-bold">New pipeline</h1>
-        <button type="button" className="btn btn-primary min-h-[44px]" onClick={() => onChoose("empty")}>
+        <button
+          type="button"
+          className="btn btn-primary min-h-[44px]"
+          onClick={() => onChoose("empty")}
+        >
           Empty pipeline
         </button>
         {examples.is === "loading" ? <p role="status">Loading examples…</p> : null}
-        {examples.is === "failed" ? <ProblemsList problems={examples.problems} title="Could not load examples" /> : null}
-        {selected && examples.is === "ready" ? <p role="status">This example is unavailable. Choose another pipeline.</p> : null}
+        {examples.is === "failed" ? (
+          <ProblemsList problems={examples.problems} title="Could not load examples" />
+        ) : null}
+        {selected && examples.is === "ready" ? (
+          <p role="status">This example is unavailable. Choose another pipeline.</p>
+        ) : null}
         {[...new Set(entries.map(({ group }) => group))].map((group) => (
           <section key={group} className="space-y-2" aria-label={group}>
             <h2 className="text-base font-bold">{group}</h2>
@@ -80,7 +91,11 @@ export function NewPipelinePage({
                 .filter((item) => item.group === group)
                 .map(({ name, about, needs, offer }) => (
                   <li className="card p-4 space-y-2 min-w-0" key={name}>
-                    <button type="button" className="btn min-h-[44px] text-left whitespace-normal max-w-full" onClick={() => onChoose(name)}>
+                    <button
+                      type="button"
+                      className="btn min-h-[44px] text-left whitespace-normal max-w-full"
+                      onClick={() => onChoose(name)}
+                    >
                       {name}
                     </button>
                     <p className="text-sm">{about}</p>
@@ -92,7 +107,12 @@ export function NewPipelinePage({
                             {need.kind === "repository" ? (
                               <>
                                 {" "}
-                                <Link to="/projects/$projectId" params={{ projectId: project }} hash="trusted-repos" className="underline">
+                                <Link
+                                  to="/projects/$projectId"
+                                  params={{ projectId: project }}
+                                  hash="trusted-repos"
+                                  className="underline"
+                                >
                                   Add your repository
                                 </Link>
                               </>

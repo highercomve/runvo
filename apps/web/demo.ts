@@ -18,8 +18,14 @@ const fileTxt = "01900000-0000-7000-8000-000000000301";
 const filePng = "01900000-0000-7000-8000-000000000302";
 const fileSvg = "01900000-0000-7000-8000-000000000303";
 const fileHtml = "01900000-0000-7000-8000-000000000304";
+
 // 1x1 teal PNG
-const pngBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEwgI5+9R0tQAAAABJRU5ErkJggg=="), (ch) => ch.charCodeAt(0));
+const pngBytes = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEwgI5+9R0tQAAAABJRU5ErkJggg==",
+  ),
+  (ch) => ch.charCodeAt(0),
+);
 
 let needsSetUp = true;
 let signedIn = false;
@@ -72,13 +78,60 @@ steps:
 
 const compiledSteps = [
   { step: { id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" }, after: [] },
-  { step: { id: "lint_and_formatting_check", type: "script", image: "oven/bun:1", run: "bun run check" }, after: ["prepare"], group: "verification_group" },
-  { step: { id: "end_to_end_browser_tests", type: "script", image: "oven/bun:1", run: "bun test apps/web" }, after: ["prepare"], group: "verification_group" },
-  { step: { id: "security_dependency_audit", type: "script", image: "oven/bun:1", run: "bun audit" }, after: ["prepare"], group: "verification_group" },
-  { step: { id: "build_production_bundle", type: "script", image: "oven/bun:1", run: "bun run build" }, after: ["prepare"], group: "verification_group" },
   {
-    step: { id: "publish_release", type: "script", image: "oven/bun:1", when: { "inputs.deploy": true }, run: "./publish.sh" },
-    after: ["lint_and_formatting_check", "end_to_end_browser_tests", "security_dependency_audit", "build_production_bundle"],
+    step: {
+      id: "lint_and_formatting_check",
+      type: "script",
+      image: "oven/bun:1",
+      run: "bun run check",
+    },
+    after: ["prepare"],
+    group: "verification_group",
+  },
+  {
+    step: {
+      id: "end_to_end_browser_tests",
+      type: "script",
+      image: "oven/bun:1",
+      run: "bun test apps/web",
+    },
+    after: ["prepare"],
+    group: "verification_group",
+  },
+  {
+    step: {
+      id: "security_dependency_audit",
+      type: "script",
+      image: "oven/bun:1",
+      run: "bun audit",
+    },
+    after: ["prepare"],
+    group: "verification_group",
+  },
+  {
+    step: {
+      id: "build_production_bundle",
+      type: "script",
+      image: "oven/bun:1",
+      run: "bun run build",
+    },
+    after: ["prepare"],
+    group: "verification_group",
+  },
+  {
+    step: {
+      id: "publish_release",
+      type: "script",
+      image: "oven/bun:1",
+      when: { "inputs.deploy": true },
+      run: "./publish.sh",
+    },
+    after: [
+      "lint_and_formatting_check",
+      "end_to_end_browser_tests",
+      "security_dependency_audit",
+      "build_production_bundle",
+    ],
   },
 ];
 
@@ -113,13 +166,39 @@ let runState = {
           id: "verification_group",
           fail_fast: false,
           parallel: [
-            { id: "lint_and_formatting_check", type: "script", image: "oven/bun:1", run: "bun run check" },
-            { id: "end_to_end_browser_tests", type: "script", image: "oven/bun:1", run: "bun test apps/web" },
-            { id: "security_dependency_audit", type: "script", image: "oven/bun:1", run: "bun audit" },
-            { id: "build_production_bundle", type: "script", image: "oven/bun:1", run: "bun run build" },
+            {
+              id: "lint_and_formatting_check",
+              type: "script",
+              image: "oven/bun:1",
+              run: "bun run check",
+            },
+            {
+              id: "end_to_end_browser_tests",
+              type: "script",
+              image: "oven/bun:1",
+              run: "bun test apps/web",
+            },
+            {
+              id: "security_dependency_audit",
+              type: "script",
+              image: "oven/bun:1",
+              run: "bun audit",
+            },
+            {
+              id: "build_production_bundle",
+              type: "script",
+              image: "oven/bun:1",
+              run: "bun run build",
+            },
           ],
         },
-        { id: "publish_release", type: "script", image: "oven/bun:1", when: { "inputs.deploy": true }, run: "./publish.sh" },
+        {
+          id: "publish_release",
+          type: "script",
+          image: "oven/bun:1",
+          when: { "inputs.deploy": true },
+          run: "./publish.sh",
+        },
       ],
     },
     steps: compiledSteps,
@@ -127,10 +206,32 @@ let runState = {
   inputs: { branch: "main", retries: 2, deploy: false },
   steps: [
     { name: "prepare", state: "succeeded", continuedAnyway: false, executions: [exec1] },
-    { name: "lint_and_formatting_check", state: "succeeded", continuedAnyway: false, executions: [exec1] },
-    { name: "end_to_end_browser_tests", state: "lost", reason: "Runner restarted before exit code arrived.", continuedAnyway: false, executions: [exec2] },
-    { name: "security_dependency_audit", state: "running", continuedAnyway: false, executions: [exec3] },
-    { name: "build_production_bundle", state: "failed", reason: "Out of memory during bundle.", continuedAnyway: true, executions: [exec3] },
+    {
+      name: "lint_and_formatting_check",
+      state: "succeeded",
+      continuedAnyway: false,
+      executions: [exec1],
+    },
+    {
+      name: "end_to_end_browser_tests",
+      state: "lost",
+      reason: "Runner restarted before exit code arrived.",
+      continuedAnyway: false,
+      executions: [exec2],
+    },
+    {
+      name: "security_dependency_audit",
+      state: "running",
+      continuedAnyway: false,
+      executions: [exec3],
+    },
+    {
+      name: "build_production_bundle",
+      state: "failed",
+      reason: "Out of memory during bundle.",
+      continuedAnyway: true,
+      executions: [exec3],
+    },
     {
       name: "publish_release",
       state: "skipped",
@@ -142,9 +243,27 @@ let runState = {
   ],
   buttons: [
     { name: "stop_run", runsAgain: [] },
-    { name: "restart_step", step: "prepare", runsAgain: ["prepare", "lint_and_formatting_check", "end_to_end_browser_tests", "publish_release"] },
-    { name: "continue_anyway", step: "end_to_end_browser_tests", runsAgain: [], warning: "Only continue if you checked that this step finished its work." },
-    { name: "restart_step", step: "end_to_end_browser_tests", runsAgain: ["end_to_end_browser_tests", "publish_release"] },
+    {
+      name: "restart_step",
+      step: "prepare",
+      runsAgain: [
+        "prepare",
+        "lint_and_formatting_check",
+        "end_to_end_browser_tests",
+        "publish_release",
+      ],
+    },
+    {
+      name: "continue_anyway",
+      step: "end_to_end_browser_tests",
+      runsAgain: [],
+      warning: "Only continue if you checked that this step finished its work.",
+    },
+    {
+      name: "restart_step",
+      step: "end_to_end_browser_tests",
+      runsAgain: ["end_to_end_browser_tests", "publish_release"],
+    },
   ],
   basis: "7",
 };
@@ -161,7 +280,9 @@ const mime = (path: string) => {
 };
 
 const ok = (value: unknown) => Response.json({ ok: true, value });
-const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+
+const refuse = (code: string, text: string, status = 400) =>
+  Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
 const server = Bun.serve({
   port: 0,
@@ -169,21 +290,35 @@ const server = Bun.serve({
     const url = new URL(req.url);
     if (url.pathname === "/api/live") {
       // Stays open, as the real one does.
-      const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
+      const line = new ReadableStream({
+        start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")),
+      });
       return new Response(line, {
         headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
       });
     }
     if (url.pathname.startsWith("/api/files/")) {
       const fid = url.pathname.slice("/api/files/".length);
-      if (fid === fileTxt) return new Response("Build summary:\n12 checks passed\n0 warnings\n", { headers: { "content-type": "text/plain; charset=utf-8" } });
-      if (fid === filePng) return new Response(pngBytes, { headers: { "content-type": "image/png" } });
-      if (fid === fileSvg) return new Response("<svg><script>alert(1)</script></svg>", { headers: { "content-type": "image/svg+xml" } });
-      return new Response("<script>alert(1)</script>", { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (fid === fileTxt)
+        return new Response("Build summary:\n12 checks passed\n0 warnings\n", {
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
+      if (fid === filePng)
+        return new Response(pngBytes, { headers: { "content-type": "image/png" } });
+      if (fid === fileSvg)
+        return new Response("<svg><script>alert(1)</script></svg>", {
+          headers: { "content-type": "image/svg+xml" },
+        });
+      return new Response("<script>alert(1)</script>", {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     }
     if (url.pathname.startsWith("/api/")) {
       const action = url.pathname.slice(5);
-      const rawInput = req.method === "GET" ? JSON.parse(url.searchParams.get("input") ?? "{}") : (((await req.json()) as { input?: Record<string, unknown> }).input ?? {});
+      const rawInput =
+        req.method === "GET"
+          ? JSON.parse(url.searchParams.get("input") ?? "{}")
+          : (((await req.json()) as { input?: Record<string, unknown> }).input ?? {});
 
       if (action === "system.status") {
         return ok({
@@ -197,14 +332,20 @@ const server = Bun.serve({
       }
       if (action === "person.me") {
         if (!signedIn) return refuse("signed_out", "Sign in first.", 401);
-        return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "demo-csrf" });
+        return ok({
+          id: "01900000-0000-7000-8000-000000000999",
+          name: "Sam",
+          entry: "web",
+          csrf: "demo-csrf",
+        });
       }
       if (action === "person.set_up") {
         needsSetUp = false;
         return ok(null);
       }
       if (action === "person.sign_in") {
-        if (rawInput.password === "wrong") return refuse("not_allowed", "That password isn't right.", 403);
+        if (rawInput.password === "wrong")
+          return refuse("not_allowed", "That password isn't right.", 403);
         signedIn = true;
         return ok(null);
       }
@@ -231,9 +372,24 @@ const server = Bun.serve({
               name: "Build the site",
               on: true,
               version: 3,
-              lastRun: { id: run1, pipeline: pipe1, name: "Build the site", state: "running", startedBy: "Sam", begin: Date.now() - 120_000, trust: "trusted", progress },
+              lastRun: {
+                id: run1,
+                pipeline: pipe1,
+                name: "Build the site",
+                state: "running",
+                startedBy: "Sam",
+                begin: Date.now() - 120_000,
+                trust: "trusted",
+                progress,
+              },
               images: [{ name: "oven/bun:1", state: "ready" }],
-              savedInputs: [{ name: "release", values: { branch: "release", retries: 3, deploy: true }, complete: true }],
+              savedInputs: [
+                {
+                  name: "release",
+                  values: { branch: "release", retries: 3, deploy: true },
+                  complete: true,
+                },
+              ],
             },
           ],
         });
@@ -247,7 +403,13 @@ const server = Bun.serve({
           version: 3,
           yaml: sampleYaml,
           images: [{ name: "oven/bun:1", state: "ready" }],
-          savedInputs: [{ name: "release", values: { branch: "release", retries: 3, deploy: true }, complete: true }],
+          savedInputs: [
+            {
+              name: "release",
+              values: { branch: "release", retries: 3, deploy: true },
+              complete: true,
+            },
+          ],
         });
       }
       if (action === "pipeline.check") return ok({ problems: [] });
@@ -282,10 +444,34 @@ const server = Bun.serve({
       }
       if (action === "run.files") {
         return ok([
-          { id: fileTxt, step: "lint_and_formatting_check", name: "summary.txt", size: 1536, preview: "text" },
-          { id: filePng, step: "end_to_end_browser_tests", name: "screenshot.png", size: 84_200, preview: "image" },
-          { id: fileSvg, step: "build_production_bundle", name: "chart.svg", size: 4_100, preview: "image" },
-          { id: fileHtml, step: "build_production_bundle", name: "report.html", size: 19_400, preview: "text" },
+          {
+            id: fileTxt,
+            step: "lint_and_formatting_check",
+            name: "summary.txt",
+            size: 1536,
+            preview: "text",
+          },
+          {
+            id: filePng,
+            step: "end_to_end_browser_tests",
+            name: "screenshot.png",
+            size: 84_200,
+            preview: "image",
+          },
+          {
+            id: fileSvg,
+            step: "build_production_bundle",
+            name: "chart.svg",
+            size: 4_100,
+            preview: "image",
+          },
+          {
+            id: fileHtml,
+            step: "build_production_bundle",
+            name: "report.html",
+            size: 19_400,
+            preview: "text",
+          },
         ]);
       }
       if (action === "run.get") return ok(runState);
@@ -298,7 +484,8 @@ const server = Bun.serve({
           position: i,
           at: Date.now() - (550 - i) * 1000,
           stream: (i % 17 === 0 ? "err" : "out") as "out" | "err",
-          text: i === 548 ? "Warning: connection lost before exit status" : `step output line ${i + 1}`,
+          text:
+            i === 548 ? "Warning: connection lost before exit status" : `step output line ${i + 1}`,
         }));
         const from = Number(rawInput.from ?? 0);
         const start = from < 0 ? Math.max(0, lines.length + from) : from;
@@ -308,10 +495,16 @@ const server = Bun.serve({
       return refuse("unavailable", `${action} not mocked`, 503);
     }
 
-    const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+    const filePath =
+      url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+        ? join(distDir, url.pathname)
+        : join(distDir, "index.html");
     const file = Bun.file(filePath);
-    if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-    return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+    if (await file.exists())
+      return new Response(file, { headers: { "content-type": mime(filePath) } });
+    return new Response(Bun.file(join(distDir, "index.html")), {
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
   },
 });
 
@@ -320,7 +513,10 @@ const browser = await chromium.launch();
 
 try {
   // 1. 390px light: setup -> home -> pipeline -> run
-  const mobileLightCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+  const mobileLightCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    colorScheme: "light",
+  });
   const m = await mobileLightCtx.newPage();
   await m.goto(baseUrl, { waitUntil: "networkidle" });
   await m.getByLabel("Setup code").waitFor();
@@ -339,7 +535,9 @@ try {
   await m.screenshot({ path: join(outDir, "pipeline-390-light.png"), fullPage: true });
 
   await m.getByRole("button", { name: "Start run" }).click();
-  await m.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
+  await m
+    .getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ })
+    .waitFor();
   await m.screenshot({ path: join(outDir, "run-390-light.png"), fullPage: true });
 
   await m.getByRole("button", { name: /publish_release/ }).click();
@@ -355,7 +553,10 @@ try {
   // 2. 390px dark
   signedIn = false;
   needsSetUp = false;
-  const mobileDarkCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+  const mobileDarkCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    colorScheme: "dark",
+  });
   const md = await mobileDarkCtx.newPage();
   await md.goto(baseUrl, { waitUntil: "networkidle" });
   await md.getByLabel("Password").fill("a-very-strong-password");
@@ -367,13 +568,18 @@ try {
   await md.getByText("Build the site").first().click();
   await md.getByRole("heading", { name: "Build the site" }).waitFor();
   await md.getByRole("button", { name: "Start run" }).click();
-  await md.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
+  await md
+    .getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ })
+    .waitFor();
   await md.screenshot({ path: join(outDir, "run-390-dark.png"), fullPage: true });
   await mobileDarkCtx.close();
 
   // 3. 1280px light
   signedIn = false;
-  const desktopLightCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" });
+  const desktopLightCtx = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    colorScheme: "light",
+  });
   const dl = await desktopLightCtx.newPage();
   await dl.goto(baseUrl, { waitUntil: "networkidle" });
   await dl.getByLabel("Password").fill("a-very-strong-password");
@@ -385,13 +591,18 @@ try {
   await dl.screenshot({ path: join(outDir, "pipeline-1280-light.png"), fullPage: true });
 
   await dl.getByRole("button", { name: "Start run" }).click();
-  await dl.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
+  await dl
+    .getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ })
+    .waitFor();
   await dl.screenshot({ path: join(outDir, "run-1280-light.png"), fullPage: true });
   await desktopLightCtx.close();
 
   // 4. 1280px dark
   signedIn = false;
-  const desktopDarkCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark" });
+  const desktopDarkCtx = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    colorScheme: "dark",
+  });
   const d = await desktopDarkCtx.newPage();
   await d.goto(baseUrl, { waitUntil: "networkidle" });
   await d.getByLabel("Password").fill("a-very-strong-password");
@@ -403,7 +614,9 @@ try {
   await d.screenshot({ path: join(outDir, "pipeline-1280-dark.png"), fullPage: true });
 
   await d.getByRole("button", { name: "Start run" }).click();
-  await d.getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ }).waitFor();
+  await d
+    .getByRole("button", { name: /Continue anyway without end_to_end_browser_tests/ })
+    .waitFor();
   await d.screenshot({ path: join(outDir, "run-1280-dark.png"), fullPage: true });
   await desktopDarkCtx.close();
 

@@ -1,7 +1,19 @@
 import { expect, test } from "bun:test";
-import { containsMemorySecret, id, maySuggest, memoryIndex, memoryMove, memoryText, requestsFull } from "..";
+import {
+  containsMemorySecret,
+  id,
+  maySuggest,
+  memoryIndex,
+  memoryMove,
+  memoryText,
+  requestsFull,
+} from "..";
 
-const lesson = { title: "Use Redis", appliesWhen: "When running the integration tests.", body: "Use the local Redis service." };
+const lesson = {
+  title: "Use Redis",
+  appliesWhen: "When running the integration tests.",
+  body: "Use the local Redis service.",
+};
 
 test("only owner decisions move suggestions into use and retired or rejected memories stay out", () => {
   expect(memoryMove("suggested", "approve")).toBe("in_use");
@@ -21,7 +33,13 @@ test("only owner decisions move suggestions into use and retired or rejected mem
 
 test("memory fields and the UTF-8 index have hard limits", () => {
   expect(memoryText.safeParse(lesson).success).toBe(true);
-  for (const broken of [{ title: "one\ntwo" }, { appliesWhen: "one\u2028two" }, { body: "x".repeat(4001) }, { title: "a".repeat(121) }, { appliesWhen: "a".repeat(301) }]) {
+  for (const broken of [
+    { title: "one\ntwo" },
+    { appliesWhen: "one\u2028two" },
+    { body: "x".repeat(4001) },
+    { title: "a".repeat(121) },
+    { appliesWhen: "a".repeat(301) },
+  ]) {
     expect(memoryText.safeParse({ ...lesson, ...broken }).success).toBe(false);
   }
   const entries = Array.from({ length: 200 }, (_, i) => ({
@@ -43,7 +61,12 @@ test("memory fields and the UTF-8 index have hard limits", () => {
 test("secret detection checks every field and refuses token shapes", () => {
   expect(containsMemorySecret(lesson, () => false)).toBe(false);
   expect(containsMemorySecret(lesson, (text) => text.includes("Redis"))).toBe(true);
-  expect(containsMemorySecret({ ...lesson, body: ["-----BEGIN", "PRIVATE KEY-----"].join(" ") }, () => false)).toBe(true);
+  expect(
+    containsMemorySecret(
+      { ...lesson, body: ["-----BEGIN", "PRIVATE KEY-----"].join(" ") },
+      () => false,
+    ),
+  ).toBe(true);
   for (const body of [
     "Use Bearer authentication for the API.",
     "Run skip-integration-tests-on-local-machines first",
@@ -53,5 +76,7 @@ test("secret detection checks every field and refuses token shapes", () => {
   ]) {
     expect(containsMemorySecret({ ...lesson, body }, () => false)).toBe(false);
   }
-  expect(containsMemorySecret({ ...lesson, body: ["Bearer", "Aa1.".repeat(8)].join(" ") }, () => false)).toBe(true);
+  expect(
+    containsMemorySecret({ ...lesson, body: ["Bearer", "Aa1.".repeat(8)].join(" ") }, () => false),
+  ).toBe(true);
 });

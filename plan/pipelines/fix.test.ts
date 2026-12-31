@@ -118,6 +118,7 @@ function fixture() {
     const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], { cwd, env: { ...env, TEST_STEP: id, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: "stand-in" }), PR: "42", ...vars } });
     return { code: result.exitCode, log: result.stdout.toString() + result.stderr.toString() };
   };
+
   const fetchReport = (vars: Record<string, string> = {}) => {
     git(checkout, "checkout", "main");
     return run("fetch", vars, checkout);
@@ -129,12 +130,14 @@ function fixture() {
       if (!filled.ok) throw new Error(JSON.stringify(filled.problems));
       return [name, filled.value];
     }));
+
   /** The first steps of the validation. `onSleep` is what happens at GitHub while it waits. */
   const beginValidation = (commit: string, onSleep = "", at = "main") => {
     writeFileSync(join(root, "sleep"), `#!/bin/sh\n${onSleep}\n`, { mode: 0o700 });
     git(checkout, "checkout", at);
     return run("fetch", { COMMIT: commit, GIVEN: "" }, checkout, validationSteps);
   };
+
   const finishValidation = (verdict: "met" | "not_met") => {
     const step = validationSteps.find((step) => step.id === "verdict");
     if (step?.type !== "script") throw new Error("Expected verdict script");
@@ -166,6 +169,7 @@ function fixture() {
     expect(run("patch")).toMatchObject({ code: 0 });
     return main;
   };
+
   const patch = () => {
     git(workspace, "init");
     git(workspace, "fetch", origin, "main");
@@ -175,6 +179,7 @@ function fixture() {
     git(workspace, "add", ".");
     writeFileSync(join(workspace, "change.patch"), `${git(workspace, "diff", "--cached", "--binary")}\n`);
   };
+
   const update = (given: {
     main?: string;
     head?: string;

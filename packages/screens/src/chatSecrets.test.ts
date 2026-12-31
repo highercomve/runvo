@@ -13,6 +13,9 @@ test("recognized tokens and private keys move out of the message without deletin
     expect(secretInDraft(text)?.text).toBe("Before\n\nAfter");
     expect(draftWithoutSecrets(text)).toBe("Before\n\nAfter");
   }
-  expect(secretInDraft("password: example phrase\nAfter")).toEqual({ value: "example phrase", text: "\nAfter" });
+  expect(secretInDraft("password: example phrase\nAfter")).toEqual({
+    value: "example phrase",
+    text: "\nAfter",
+  });
   expect(secretInDraft("passwords can be changed")).toBeUndefined();
 });

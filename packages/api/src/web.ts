@@ -3,10 +3,17 @@ import type { Action, Problem, Result } from "@runvo/core";
 
 /** Goes up when an older client would no longer understand the answers. */
 export const API = 1;
-/** Reads: `GET <path>?input=<JSON>`. Writes: `POST <path>` with a `Write`. The answer is a `Result` as JSON. A successful `knowledge.export` returns ZIP bytes. */
+/**
+ * Reads: `GET <path>?input=<JSON>`. Writes: `POST <path>` with a `Write`. The answer is a `Result`
+ * as JSON. A successful `knowledge.export` returns ZIP bytes.
+ */
 export const pathOf = (action: Action): string => `/api/${action}`;
 export type Write = { input: unknown; request: string };
-/** Actions that change nothing. All others are writes and need a request id and, with a cookie, the CSRF header. */
+
+/**
+ * Actions that change nothing. All others are writes and need a request id and, with a cookie, the
+ * CSRF header.
+ */
 export const READS: readonly Action[] = [
   "project.list",
   "project.setup",
@@ -73,6 +80,7 @@ export const READS: readonly Action[] = [
   "system.standby",
   "system.audit",
 ];
+
 /** YAML can be larger than an HTTP request line. This read also accepts a JSON body. */
 export const BODY_READS: readonly Action[] = ["pipeline.check", "project.setup_preview"];
 export const OPERATION_HEADER = "x-runvo-operation";
@@ -82,9 +90,27 @@ export const CSRF_HEADER = "x-runvo-csrf";
 export const LIVE_PATH = "/api/live";
 /** The bytes as a download (`attachment`), status 200, or a `Result` with its status. */
 export const filePath = (file: string): string => `/api/files/${file}`;
-/** An attachment of the main agent's chat, only for the signed-in owner. `PUT` with the bytes answers with a `Result<ChatFile>`. `GET` shows a picture and downloads anything else. */
+/**
+ * An attachment of the main agent's chat, only for the signed-in owner. `PUT` with the bytes
+ * answers with a `Result<ChatFile>`. `GET` shows a picture and downloads anything else.
+ */
 export const chatFilePath = (file: string): string => `/api/chat/files/${file}`;
-/** A WebSocket: binary messages with keys from the client, with output from the server. A text message from the client is `{ columns, rows }`. */
+/**
+ * A WebSocket: binary messages with keys from the client, with output from the server. A text
+ * message from the client is `{ columns, rows }`.
+ */
 export const terminalPath = (id: string): string => `/api/terminals/${encodeURIComponent(id)}`;
-const status: Record<Problem["code"], number> = { invalid: 400, signed_out: 401, not_allowed: 403, not_found: 404, changed_meanwhile: 409, paused: 409, locked: 423, unavailable: 503 };
-export const statusOf = (result: Result<unknown>): number => (result.ok ? 200 : status[result.problems[0]?.code ?? "unavailable"]);
+
+const status: Record<Problem["code"], number> = {
+  invalid: 400,
+  signed_out: 401,
+  not_allowed: 403,
+  not_found: 404,
+  changed_meanwhile: 409,
+  paused: 409,
+  locked: 423,
+  unavailable: 503,
+};
+
+export const statusOf = (result: Result<unknown>): number =>
+  result.ok ? 200 : status[result.problems[0]?.code ?? "unavailable"];

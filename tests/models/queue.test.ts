@@ -1,6 +1,12 @@
 import { test } from "bun:test";
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { id, queueRules as production, type QueueRules, type RunId, release } from "../../packages/core/src";
+import {
+  id,
+  queueRules as production,
+  type QueueRules,
+  type RunId,
+  release,
+} from "../../packages/core/src";
 import { type Model, replay } from "./replay";
 
 const broken = process.env.RUNVO_BROKEN_QUEUE;
@@ -12,11 +18,19 @@ type Situation = { runs: Run[]; clock: number; taps: number; bad: string };
 type Mode = "wait in line" | "replace the old one" | "skip the new one";
 
 const queueModelPath = "../../plan/model/queue.model.ts";
-const { model, MODES }: { model(mode: Mode, arrivals: number, maxTaps: number): Model<Situation>; MODES: Mode[] } = await import(queueModelPath);
 
-const toApiMode = (mode: Mode): "cancel_previous" | "queue" | "skip" => (mode === "wait in line" ? "queue" : mode === "replace the old one" ? "cancel_previous" : "skip");
+const {
+  model,
+  MODES,
+}: { model(mode: Mode, arrivals: number, maxTaps: number): Model<Situation>; MODES: Mode[] } =
+  await import(queueModelPath);
 
-const runId = (index: number): RunId => id<"run">().parse(`01890f3d-4f4a-7000-8000-${String(index + 1).padStart(12, "0")}`);
+const toApiMode = (mode: Mode): "cancel_previous" | "queue" | "skip" =>
+  mode === "wait in line" ? "queue" : mode === "replace the old one" ? "cancel_previous" : "skip";
+
+const runId = (index: number): RunId =>
+  id<"run">().parse(`01890f3d-4f4a-7000-8000-${String(index + 1).padStart(12, "0")}`);
+
 const holds = (r: Run) => r.q === "running" || r.q === "stopping";
 
 test("replays every queue-model move across all modes", () => {
@@ -46,11 +60,18 @@ test("replays every queue-model move across all modes", () => {
         const expectedReplace = s.runs.flatMap((r, i) => {
           const after = to.runs[i];
           if (!after) return [];
-          const stoppedByArrive = apiMode === "cancel_previous" && (r.q === "running" || r.q === "stopping") && after.q === "stopping";
+          const stoppedByArrive =
+            apiMode === "cancel_previous" &&
+            (r.q === "running" || r.q === "stopping") &&
+            after.q === "stopping";
           const replacedByArrive = r.q === "waiting" && after.q === "replaced";
           return stoppedByArrive || replacedByArrive ? [runId(i)] : [];
         });
-        deepStrictEqual(decision.replace.sort(), expectedReplace.sort(), `${mode}: replace mismatch`);
+        deepStrictEqual(
+          decision.replace.sort(),
+          expectedReplace.sort(),
+          `${mode}: replace mismatch`,
+        );
 
         // Verify at most one holder after arrival.
         const holdersAfter = (decision.hold ? 1 : 0) + (holder !== undefined ? 1 : 0);
@@ -70,7 +91,11 @@ test("replays every queue-model move across all modes", () => {
         return;
       }
 
-      if (name.endsWith(" ends well") || name.endsWith(" ends with an error") || name.endsWith(" has really stopped")) {
+      if (
+        name.endsWith(" ends well") ||
+        name.endsWith(" ends with an error") ||
+        name.endsWith(" has really stopped")
+      ) {
         const match = /^run (\d+) /.exec(name);
         ok(match, `unparsed move: ${name}`);
         const done = runId(Number(match[1]) - 1);
@@ -100,8 +125,16 @@ test("replays every queue-model move across all modes", () => {
           .map(({ idx }) => runId(idx));
         if (wasWaiting) {
           const after = release(holder, waiting, target);
-          equal(after.holder, afterHolder, `${mode}: holder mismatch after stopping waiting ${name}`);
-          deepStrictEqual(after.waiting, afterWaiting, `${mode}: waiting mismatch after stopping waiting ${name}`);
+          equal(
+            after.holder,
+            afterHolder,
+            `${mode}: holder mismatch after stopping waiting ${name}`,
+          );
+          deepStrictEqual(
+            after.waiting,
+            afterWaiting,
+            `${mode}: waiting mismatch after stopping waiting ${name}`,
+          );
         } else {
           // Stopping a running holder keeps it as holder until it really stops.
           equal(holder, afterHolder, `${mode}: stopping running run must keep holder`);
@@ -119,15 +152,47 @@ test("queueRules rejects overtaking, double holding, and skipping when idle", ()
   const r2 = runId(1);
   const r3 = runId(2);
 
-  deepStrictEqual(queueRules.arrive("queue", undefined, [], r1), { hold: true, replace: [], skip: false });
-  deepStrictEqual(queueRules.arrive("queue", r1, [], r2), { hold: false, replace: [], skip: false });
-  deepStrictEqual(queueRules.arrive("queue", undefined, [r2], r3), { hold: false, replace: [], skip: false });
+  deepStrictEqual(queueRules.arrive("queue", undefined, [], r1), {
+    hold: true,
+    replace: [],
+    skip: false,
+  });
+  deepStrictEqual(queueRules.arrive("queue", r1, [], r2), {
+    hold: false,
+    replace: [],
+    skip: false,
+  });
+  deepStrictEqual(queueRules.arrive("queue", undefined, [r2], r3), {
+    hold: false,
+    replace: [],
+    skip: false,
+  });
 
-  deepStrictEqual(queueRules.arrive("skip", undefined, [], r1), { hold: true, replace: [], skip: false });
+  deepStrictEqual(queueRules.arrive("skip", undefined, [], r1), {
+    hold: true,
+    replace: [],
+    skip: false,
+  });
   deepStrictEqual(queueRules.arrive("skip", r1, [], r2), { hold: false, replace: [], skip: true });
-  deepStrictEqual(queueRules.arrive("skip", undefined, [r2], r3), { hold: false, replace: [], skip: true });
+  deepStrictEqual(queueRules.arrive("skip", undefined, [r2], r3), {
+    hold: false,
+    replace: [],
+    skip: true,
+  });
 
-  deepStrictEqual(queueRules.arrive("cancel_previous", undefined, [], r1), { hold: true, replace: [], skip: false });
-  deepStrictEqual(queueRules.arrive("cancel_previous", r1, [r2], r3), { hold: false, replace: [r1, r2], skip: false });
-  deepStrictEqual(queueRules.arrive("cancel_previous", undefined, [r2], r3), { hold: true, replace: [r2], skip: false });
+  deepStrictEqual(queueRules.arrive("cancel_previous", undefined, [], r1), {
+    hold: true,
+    replace: [],
+    skip: false,
+  });
+  deepStrictEqual(queueRules.arrive("cancel_previous", r1, [r2], r3), {
+    hold: false,
+    replace: [r1, r2],
+    skip: false,
+  });
+  deepStrictEqual(queueRules.arrive("cancel_previous", undefined, [r2], r3), {
+    hold: true,
+    replace: [r2],
+    skip: false,
+  });
 });

@@ -4,6 +4,7 @@ export const UNFINISHED = "runvo:unfinished";
 const FENCE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/;
 /** What may become a list, a heading, a rule or a code block with the next letter, and is nothing yet. */
 const NOTHING_YET = /(?:^|\n)[ \t>]*(?:[-+*=_~`|]|--|==|\*\*|__|~~|``|#{1,6}|\d{1,9}[.)]?)[ \t]*$/;
+
 const EMPTY_TASK = /((?:^|\n)[ \t>]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[(?:[ xX]\]?)?[ \t]*$/;
 const BLOCK_START = /^[ \t]*(?:[-*+]|\d{1,9}[.)]|#{1,6}|>)[ \t]/;
 const RULER = /^[ \t]*[|:-][ \t|:-]*$/;
@@ -20,9 +21,12 @@ export function finishMarkdown(text: string): string {
   if (fence) {
     const last = text.lastIndexOf("\n") + 1;
     // The language isn't whole yet.
-    if (fence.at === last) return text.slice(0, last) + text.slice(last).replace(/([`~]{3,}).*$/, "$1");
+    if (fence.at === last)
+      return text.slice(0, last) + text.slice(last).replace(/([`~]{3,}).*$/, "$1");
     const line = text.slice(last).replace(/^[ \t>]+/, "");
-    return line && line === fence.mark[0]?.repeat(line.length) ? text.slice(0, Math.max(0, last - 1)) : text;
+    return line && line === fence.mark[0]?.repeat(line.length)
+      ? text.slice(0, Math.max(0, last - 1))
+      : text;
   }
   const whole = text.replace(/\n$/, "").replace(EMPTY_TASK, "$1").replace(NOTHING_YET, "");
   const all = whole.split("\n");
@@ -30,8 +34,11 @@ export function finishMarkdown(text: string): string {
   const last = lines.length - 1;
   const line = lines[last] ?? "";
   const head = lines[last - 1] ?? "";
-  const inTable = lines.slice(0, last).some((one, index) => index > 0 && RULER.test(one) && one.includes("-"));
-  if (!inTable && head.includes("|") && RULER.test(line)) return whole.slice(0, whole.length - line.length) + ruler(head, line);
+  const inTable = lines
+    .slice(0, last)
+    .some((one, index) => index > 0 && RULER.test(one) && one.includes("-"));
+  if (!inTable && head.includes("|") && RULER.test(line))
+    return whole.slice(0, whole.length - line.length) + ruler(head, line);
   if (!inTable && /^[ \t]*\|/.test(line)) {
     if (!/[^\s|]/.test(line)) return whole.slice(0, whole.length - line.length);
     const done = `${finishCell(line).trimEnd().replace(/\|$/, "").trimEnd()} |`;
@@ -41,7 +48,9 @@ export function finishMarkdown(text: string): string {
   const start = lines.findLastIndex((one) => BLOCK_START.test(one));
   const scope = start < 0 ? lines.join("\n") : lines.slice(start).join("\n");
   const marker = BLOCK_START.exec(scope)?.[0] ?? "";
-  return whole.slice(0, whole.length - scope.length) + marker + finishInline(scope.slice(marker.length));
+  return (
+    whole.slice(0, whole.length - scope.length) + marker + finishInline(scope.slice(marker.length))
+  );
 }
 
 function openFence(text: string): { mark: string; at: number } | undefined {
@@ -72,6 +81,7 @@ function ruler(head: string, begun: string): string {
     })
     .join("|")}|`;
 }
+
 function finishCell(line: string): string {
   const at = line.search(/(?<!\\)\|[^|]*$/) + 1;
   return line.slice(0, at) + finishInline(line.slice(at));
@@ -99,7 +109,8 @@ function finishInline(text: string): string {
       continue;
     }
     if (ch === "[") {
-      if (open.length < MOST_OPEN) open.push(text[i - 1] === "!" ? { mark: "![", at: i - 1 } : { mark: "[", at: i });
+      if (open.length < MOST_OPEN)
+        open.push(text[i - 1] === "!" ? { mark: "![", at: i - 1 } : { mark: "[", at: i });
       i++;
       continue;
     }
@@ -109,7 +120,8 @@ function finishInline(text: string): string {
       if (at >= 0) {
         open.length = at;
         const next = text[i + 1];
-        const end = next === "(" ? closing(text, i + 2) : next === "[" ? text.indexOf("]", i + 2) : i;
+        const end =
+          next === "(" ? closing(text, i + 2) : next === "[" ? text.indexOf("]", i + 2) : i;
         const maybe = next === undefined && !/^\[(?:\^.*|\d+|[ xX]?)\]$/.test(label);
         if (end < 0 || maybe) return close(`${text.slice(0, i + 1)}(${UNFINISHED})`);
         i = end;
@@ -137,12 +149,24 @@ function finishInline(text: string): string {
     const after = text[end];
     const at = before && !/\s/.test(before) ? open.findLastIndex((one) => one.mark === mark) : -1;
     if (at >= 0) open.length = at;
-    else if (after === undefined && (open.at(-1)?.mark.startsWith(mark) || !before || !WORD.test(before))) return close(text.slice(0, i));
-    else if (after !== undefined && !/\s/.test(after) && !(before && WORD.test(before)) && (ch !== "~" || mark.length === 2) && open.length < MOST_OPEN) open.push({ mark, at: i });
+    else if (
+      after === undefined &&
+      (open.at(-1)?.mark.startsWith(mark) || !before || !WORD.test(before))
+    )
+      return close(text.slice(0, i));
+    else if (
+      after !== undefined &&
+      !/\s/.test(after) &&
+      !(before && WORD.test(before)) &&
+      (ch !== "~" || mark.length === 2) &&
+      open.length < MOST_OPEN
+    )
+      open.push({ mark, at: i });
     i = end;
   }
   return close(text);
 }
+
 /** The place of the bracket that ends an address. */
 function closing(text: string, from: number): number {
   let depth = 0;
@@ -153,6 +177,7 @@ function closing(text: string, from: number): number {
   }
   return -1;
 }
+
 /** The end of the next run of exactly so many backticks. */
 function sameRun(text: string, from: number, length: number): number {
   for (let i = text.indexOf("`", from); i >= 0; i = text.indexOf("`", i)) {

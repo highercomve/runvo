@@ -6,7 +6,15 @@ import { id, type Result } from "@runvo/core";
 import { createStore, openStore } from "../../packages/db/src/store";
 import type { Row } from "../../packages/ports/src";
 import { addVersion } from "../../packages/services/src/knowledge";
-import { addOwner, agent, makeWorldOnStore, pipeline, request, savePipeline, who } from "../../packages/services/src/runs/world.test";
+import {
+  addOwner,
+  agent,
+  makeWorldOnStore,
+  pipeline,
+  request,
+  savePipeline,
+  who,
+} from "../../packages/services/src/runs/world.test";
 
 function take<T>(result: Result<T>): T {
   if (!result.ok) throw new Error(result.problems[0]?.text);
@@ -23,7 +31,13 @@ test("the launch gives at most three fitting notes plus existing memories, and r
     addOwner(world);
     const program = world.live();
     const prompt = `Review the ${Array.from({ length: 50 }, (_, i) => `detail${i}`).join(" ")} replication`;
-    const saved = await savePipeline(program, pipeline(agent("redis").replace("Do redis.", prompt), agent("without", "    knowledge: off\n")));
+    const saved = await savePipeline(
+      program,
+      pipeline(
+        agent("redis").replace("Do redis.", prompt),
+        agent("without", "    knowledge: off\n"),
+      ),
+    );
     const row = store.read((tx) => tx.table("pipelines").get(saved));
     if (!row) throw new Error("No pipeline");
     const privateProject = id<"project">().parse(world.clock.newId());
@@ -50,13 +64,39 @@ test("the launch gives at most three fitting notes plus existing memories, and r
           always_given: title === "Redis old file" ? 1 : 0,
         };
         tx.table("knowledge_items").add(item);
-        addVersion(tx, world.clock, item, { title, appliesWhen: title === "Log shipping" ? "When verifying replication." : "When tuning caching.", body: "Use local caching." }, who.actor);
+        addVersion(
+          tx,
+          world.clock,
+          item,
+          {
+            title,
+            appliesWhen:
+              title === "Log shipping" ? "When verifying replication." : "When tuning caching.",
+            body: "Use local caching.",
+          },
+          who.actor,
+        );
       }
     });
     world.boot(program);
-    const started = take(await program.services.starts["start.now"](who, { pipeline: saved, inputs: {} }, request("launch")));
-    expect(await world.pass(100, () => [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "agent").length === 2)).toBe(true);
-    const launches = [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "agent");
+    const started = take(
+      await program.services.starts["start.now"](
+        who,
+        { pipeline: saved, inputs: {} },
+        request("launch"),
+      ),
+    );
+    expect(
+      await world.pass(
+        100,
+        () =>
+          [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "agent")
+            .length === 2,
+      ),
+    ).toBe(true);
+    const launches = [...world.runner.executions.values()].filter(
+      ({ spec }) => spec.kind === "agent",
+    );
     const first = launches[0]?.spec;
     const off = launches[1]?.spec;
     const notes = first?.agent?.knowledgeNotes ?? "";
@@ -64,13 +104,30 @@ test("the launch gives at most three fitting notes plus existing memories, and r
     expect(notes.match(/"title"/g)).toHaveLength(3);
     expect(notes).toContain("Use local caching.");
     expect(notes).toContain("Log shipping");
-    for (const excluded of ["private", "suggested", "stale", "rejected", "the mobile app", "old file"]) expect(notes).not.toContain(excluded);
+    for (const excluded of [
+      "private",
+      "suggested",
+      "stale",
+      "rejected",
+      "the mobile app",
+      "old file",
+    ])
+      expect(notes).not.toContain(excluded);
     expect(first?.memories?.files[0]?.text).toContain("Redis old file");
     expect(off?.agent?.knowledge).toBe("off");
     expect(off?.agent?.knowledgeNotes).toBeUndefined();
     expect(off?.memories).toBeUndefined();
-    expect(await world.pass(100, () => store.read((tx) => tx.table("knowledge_uses").find({ run_id: started.run, how: "given" }).length === 4))).toBe(true);
-    const uses = store.read((tx) => tx.table("knowledge_uses").find({ run_id: started.run, how: "given" }));
+    expect(
+      await world.pass(100, () =>
+        store.read(
+          (tx) =>
+            tx.table("knowledge_uses").find({ run_id: started.run, how: "given" }).length === 4,
+        ),
+      ),
+    ).toBe(true);
+    const uses = store.read((tx) =>
+      tx.table("knowledge_uses").find({ run_id: started.run, how: "given" }),
+    );
     expect(uses).toHaveLength(4);
     expect(uses.every(({ step_id, version }) => step_id === "redis" && version === 1)).toBe(true);
     program.dead = true;
@@ -123,13 +180,33 @@ test("launch checks scope before sending, keeps accepted notes on retry, and wai
         [kept, "Redis approved note", 0],
         [moved, "Redis moved memory", 1],
       ] as const) {
-        const item: Row<"knowledge_items"> = { id, kind: "lesson", project_id: null, state: "in_use", version: 1, created_at: world.clock.now(), always_given };
+        const item: Row<"knowledge_items"> = {
+          id,
+          kind: "lesson",
+          project_id: null,
+          state: "in_use",
+          version: 1,
+          created_at: world.clock.now(),
+          always_given,
+        };
         tx.table("knowledge_items").add(item);
-        addVersion(tx, world.clock, item, { title, appliesWhen: "When using Redis.", body: "Use a local cache." }, who.actor);
+        addVersion(
+          tx,
+          world.clock,
+          item,
+          { title, appliesWhen: "When using Redis.", body: "Use a local cache." },
+          who.actor,
+        );
       }
     });
     world.boot(program);
-    take(await program.services.starts["start.now"](who, { pipeline: saved, inputs: {} }, request("retry")));
+    take(
+      await program.services.starts["start.now"](
+        who,
+        { pipeline: saved, inputs: {} },
+        request("retry"),
+      ),
+    );
     expect(
       await world.pass(100, () =>
         store.read((tx) =>
@@ -140,7 +217,9 @@ test("launch checks scope before sending, keeps accepted notes on retry, and wai
         ),
       ),
     ).toBe(true);
-    const execution = [...world.runner.executions.values()].find(({ spec }) => spec.kind === "agent");
+    const execution = [...world.runner.executions.values()].find(
+      ({ spec }) => spec.kind === "agent",
+    );
     if (!execution) throw new Error("Missing accepted launch");
     expect(sends).toBe(1);
     expect(execution.spec.memories).toBeUndefined();
@@ -148,7 +227,13 @@ test("launch checks scope before sending, keeps accepted notes on retry, and wai
     expect(execution.spec.agent?.knowledgeNotes).not.toContain("Redis moved memory");
     expect(store.read((tx) => tx.table("knowledge_uses").find())).toEqual([]);
     execution.facts = { ...execution.facts, state: "running" };
-    expect(await world.pass(100, () => store.read((tx) => tx.table("knowledge_uses").find({ item_id: kept, how: "given" }).length === 1))).toBe(true);
+    expect(
+      await world.pass(100, () =>
+        store.read(
+          (tx) => tx.table("knowledge_uses").find({ item_id: kept, how: "given" }).length === 1,
+        ),
+      ),
+    ).toBe(true);
     program.dead = true;
   } finally {
     store.close();

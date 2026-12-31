@@ -14,10 +14,14 @@ function start() {
   const store = fakeStore();
   const logs = fakeLogs();
   const services = makeServices({ store, logs, clock: fakeClock() } as Partial<Ports> as Ports);
-  services.runs = { "run.get": async () => ok({ id: run, steps: [] } as unknown as RunView) } as Partial<Runs> as Runs;
-  const add = (is: string, about: SavedEvent["about"], data: unknown = {}) => store.change((tx) => void tx.events.add({ at: 0, about, is, data }));
+  services.runs = {
+    "run.get": async () => ok({ id: run, steps: [] } as unknown as RunView),
+  } as Partial<Runs> as Runs;
+  const add = (is: string, about: SavedEvent["about"], data: unknown = {}) =>
+    store.change((tx) => void tx.events.add({ at: 0, about, is, data }));
   return { store, logs, services, add };
 }
+
 async function take(lines: AsyncIterator<LiveEvent>, count: number) {
   const found: LiveEvent[] = [];
   for (let i = 0; i < count; i++) {
@@ -59,7 +63,14 @@ test("the log of a run from outside reaches the app and nobody else", async () =
   const callers: [Caller, LiveEvent["is"][]][] = [
     [who, ["log", "changed"]],
     [{ ...who, entry: "telegram" }, ["changed"]],
-    [{ ...who, entry: "cli", key: { id: "key", name: "Agent", may: "read_and_run", projects: "all" } }, ["changed"]],
+    [
+      {
+        ...who,
+        entry: "cli",
+        key: { id: "key", name: "Agent", may: "read_and_run", projects: "all" },
+      },
+      ["changed"],
+    ],
   ];
   add("changed", {}, { what: "projects" });
   add("log", { run, execution }, { from: 0, to: 1 });
@@ -72,9 +83,13 @@ test("the log of a run from outside reaches the app and nobody else", async () =
 
 test("a number the server doesn't have, or one far behind, starts over", async () => {
   const { services, add } = start();
-  expect(await take(services.live.follow(who, [], 7)[Symbol.asyncIterator](), 1)).toEqual([{ number: 0, is: "start_over" }]);
+  expect(await take(services.live.follow(who, [], 7)[Symbol.asyncIterator](), 1)).toEqual([
+    { number: 0, is: "start_over" },
+  ]);
   for (let i = 0; i < 1001; i++) add("changed", {}, { what: "system" });
-  expect(await take(services.live.follow(who, [], 0)[Symbol.asyncIterator](), 1)).toEqual([{ number: 1001, is: "start_over" }]);
+  expect(await take(services.live.follow(who, [], 0)[Symbol.asyncIterator](), 1)).toEqual([
+    { number: 1001, is: "start_over" },
+  ]);
 });
 
 test("leaving ends a line that is waiting", async () => {

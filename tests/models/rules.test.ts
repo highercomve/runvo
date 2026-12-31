@@ -12,7 +12,11 @@ test("a restart waits for the later step's fence and its quiet execution", () =>
   d.time();
   const oldSecond = latest(d.facts, second);
   const staleBasis = d.facts.basis;
-  expect(runRules.buttons(d.facts)).toContainEqual({ name: "restart_step", step: first, runsAgain: names });
+  expect(runRules.buttons(d.facts)).toContainEqual({
+    name: "restart_step",
+    step: first,
+    runsAgain: names,
+  });
 
   d.tap("restart_step", first);
   d.time();
@@ -28,7 +32,11 @@ test("a restart waits for the later step's fence and its quiet execution", () =>
   d.work("launch", []);
   expect(d.facts.restarting).toBe(first);
 
-  const stale = runRules.next(d.facts, { is: "tap", button: "restart_step", step: first, by: owner, basis: staleBasis }, given);
+  const stale = runRules.next(
+    d.facts,
+    { is: "tap", button: "restart_step", step: first, by: owner, basis: staleBasis },
+    given,
+  );
   expect(stale.ok ? null : stale.problems[0]?.code).toBe("changed_meanwhile");
 
   d.event({ is: "quiet", attempt: oldSecond.id });

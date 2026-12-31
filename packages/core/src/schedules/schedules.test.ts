@@ -51,7 +51,11 @@ describe("schedule rules", () => {
     const res = nextScheduleTimes("0 8 31 * *", "UTC", utc("2026-01-01T00:00:00Z"), 3);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.value.map((ms) => new Date(ms).toISOString())).toEqual(["2026-01-31T08:00:00.000Z", "2026-03-31T08:00:00.000Z", "2026-05-31T08:00:00.000Z"]);
+    expect(res.value.map((ms) => new Date(ms).toISOString())).toEqual([
+      "2026-01-31T08:00:00.000Z",
+      "2026-03-31T08:00:00.000Z",
+      "2026-05-31T08:00:00.000Z",
+    ]);
   });
 
   test("returns plain error for invalid cron or wrong field count", () => {
@@ -81,9 +85,19 @@ describe("schedule rules", () => {
   });
 
   test("collectDueTimes counts missed runs in range", () => {
-    const collected = collectDueTimes("0 * * * *", "UTC", utc("2026-01-01T09:00:00Z"), utc("2026-01-01T12:15:00Z"));
+    const collected = collectDueTimes(
+      "0 * * * *",
+      "UTC",
+      utc("2026-01-01T09:00:00Z"),
+      utc("2026-01-01T12:15:00Z"),
+    );
     expect(collected.count).toBe(4);
-    expect(collected.times).toEqual([utc("2026-01-01T09:00:00Z"), utc("2026-01-01T10:00:00Z"), utc("2026-01-01T11:00:00Z"), utc("2026-01-01T12:00:00Z")]);
+    expect(collected.times).toEqual([
+      utc("2026-01-01T09:00:00Z"),
+      utc("2026-01-01T10:00:00Z"),
+      utc("2026-01-01T11:00:00Z"),
+      utc("2026-01-01T12:00:00Z"),
+    ]);
     expect(collected.truncated).toBe(false);
   });
 
@@ -97,7 +111,12 @@ describe("schedule rules", () => {
 
   test("collectDueTimes keeps newest times when more than 200 are missed", () => {
     // 300 minutes: 00:00 to 04:59 inclusive = 300 times.
-    const collected = collectDueTimes("* * * * *", "UTC", utc("2026-01-10T00:00:00Z"), utc("2026-01-10T04:59:00Z"));
+    const collected = collectDueTimes(
+      "* * * * *",
+      "UTC",
+      utc("2026-01-10T00:00:00Z"),
+      utc("2026-01-10T04:59:00Z"),
+    );
     expect(collected.count).toBe(300);
     expect(collected.truncated).toBe(true);
     expect(collected.times.at(-1)).toBe(utc("2026-01-10T04:59:00Z"));
@@ -105,7 +124,12 @@ describe("schedule rules", () => {
 
   test("collectDueTimes stops scanning at 1000 and keeps the newest day window", () => {
     // 2 days of every-minute cron = 2880 minutes (> 1000).
-    const collected = collectDueTimes("* * * * *", "UTC", utc("2026-01-10T00:00:00Z"), utc("2026-01-12T00:00:00Z"));
+    const collected = collectDueTimes(
+      "* * * * *",
+      "UTC",
+      utc("2026-01-10T00:00:00Z"),
+      utc("2026-01-12T00:00:00Z"),
+    );
     expect(collected.truncated).toBe(true);
     expect(collected.capped).toBe(true);
     expect(collected.count).toBe(1000);

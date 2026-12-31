@@ -12,7 +12,10 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "paths": { "electrobun": ["./.hutch/devkit/api/sdks/main/index.ts"], "electrobun/main": ["./.hutch/devkit/api/sdks/main/index.ts"] }
+    "paths": {
+      "electrobun": ["./.hutch/devkit/api/sdks/main/index.ts"],
+      "electrobun/main": ["./.hutch/devkit/api/sdks/main/index.ts"]
+    }
   },
   "include": ["src/index.ts", "electrobun.config.ts"]
 }

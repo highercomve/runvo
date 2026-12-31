@@ -51,15 +51,23 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
     trust: "trusted",
     version: 1,
     compiled: {
-      pipeline: { version: 1, name: "Twelve steps", steps: stepIds.map((id) => ({ id, type: "script", image: "oven/bun:1", run: "echo ok" })) },
-      steps: stepIds.map((id, i) => ({ step: { id, type: "script", image: "oven/bun:1", run: "echo ok" }, after: i === 0 ? [] : [stepIds[i - 1]] })),
+      pipeline: {
+        version: 1,
+        name: "Twelve steps",
+        steps: stepIds.map((id) => ({ id, type: "script", image: "oven/bun:1", run: "echo ok" })),
+      },
+      steps: stepIds.map((id, i) => ({
+        step: { id, type: "script", image: "oven/bun:1", run: "echo ok" },
+        after: i === 0 ? [] : [stepIds[i - 1]],
+      })),
     },
     inputs: {},
     steps: stepIds.map((name, i) => ({
       name,
       state: i < activeIndex ? "succeeded" : i === activeIndex ? "running" : "waiting",
       continuedAnyway: false,
-      executions: i <= activeIndex ? [`01900000-0000-7000-8000-0000000002${String(i).padStart(2, "0")}`] : [],
+      executions:
+        i <= activeIndex ? [`01900000-0000-7000-8000-0000000002${String(i).padStart(2, "0")}`] : [],
     })),
     buttons: [
       { name: "stop_run", runsAgain: [] },
@@ -71,7 +79,8 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
 
   let activeIndex = 1;
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 400) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -89,20 +98,51 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
             liveController = undefined;
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "person.sign_out") return failSignOut ? refuse("unavailable", "Can't sign out right now.", 503) : ok(null);
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: 0 }]);
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "person.sign_out")
+          return failSignOut ? refuse("unavailable", "Can't sign out right now.", 503) : ok(null);
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: 0 }]);
         if (action === "pipeline.list") {
           return ok({
-            items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version: 1, images: [], savedInputs: [] }],
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Build the site",
+                on: true,
+                version: 1,
+                images: [],
+                savedInputs: [],
+              },
+            ],
           });
         }
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Build the site",
+            on: true,
+            version: 1,
+            yaml: sampleYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "run.list") return ok({ items: [] });
         if (action === "run.get") return ok(makeRun(activeIndex));
@@ -110,16 +150,25 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
         if (action === "run.log") return ok({ lines: [], next: 0, over: false });
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
@@ -148,21 +197,30 @@ test("pages at 390 px cover unsaved guard, start gating, confirm focus, stable s
     await page.getByRole("button", { name: "Back" }).click();
     expect(dialogCount).toBe(1);
 
-    // Points 4 & 5: 12 steps at 390 px, picked step stays picked on live advance, confirm + refusal focused near button
+    // Points 4 & 5: 12 steps at 390 px, picked step stays picked on live advance, confirm + refusal
+    // focused near button
     page.once("dialog", (d) => d.accept());
     await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Restart step2" }).waitFor();
     await page.getByRole("button", { name: /step2/ }).first().click();
-    expect(await page.getByRole("button", { name: /step2/ }).first().getAttribute("aria-pressed")).toBe("true");
+    expect(
+      await page.getByRole("button", { name: /step2/ }).first().getAttribute("aria-pressed"),
+    ).toBe("true");
 
     activeIndex = 2;
     runBasis = "8";
     if (liveController) {
-      liveController.enqueue(new TextEncoder().encode(`id: 1\ndata: ${JSON.stringify({ number: 1, is: "run", run: makeRun(activeIndex) })}\n\n`));
+      liveController.enqueue(
+        new TextEncoder().encode(
+          `id: 1\ndata: ${JSON.stringify({ number: 1, is: "run", run: makeRun(activeIndex) })}\n\n`,
+        ),
+      );
     }
     await page.waitForTimeout(100);
     // step2 stays picked even after step3 starts running
-    expect(await page.getByRole("button", { name: /step2/ }).first().getAttribute("aria-pressed")).toBe("true");
+    expect(
+      await page.getByRole("button", { name: /step2/ }).first().getAttribute("aria-pressed"),
+    ).toBe("true");
 
     await page.getByRole("button", { name: "Restart step2" }).click();
     const confirmDialog = page.getByRole("alertdialog", { name: "Confirm action" });
@@ -221,22 +279,72 @@ steps:
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
-        const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
-        return new Response(line, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        const line = new ReadableStream({
+          start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")),
+        });
+        return new Response(line, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname === `/api/files/${fileTxt}`) {
-        return new Response("<b>not html</b>", { headers: { "content-type": "text/plain; charset=utf-8" } });
+        return new Response("<b>not html</b>", {
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: 0 }]);
-        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Parallel site", on: true, version: 1, images: [], savedInputs: [] }] });
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Parallel site", on: true, version: 1, yaml: parallelYaml, images: [], savedInputs: [] });
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: 0 }]);
+        if (action === "pipeline.list")
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Parallel site",
+                on: true,
+                version: 1,
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Parallel site",
+            on: true,
+            version: 1,
+            yaml: parallelYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "inbox.list") {
-          return ok({ items: [{ id: run2, run: run1, kind: "sign_in", title: "GitHub sign-in", text: "Sign in to the work login.", tool: "gh", state: "open", basis: "1" }] });
+          return ok({
+            items: [
+              {
+                id: run2,
+                run: run1,
+                kind: "sign_in",
+                title: "GitHub sign-in",
+                text: "Sign in to the work login.",
+                tool: "gh",
+                state: "open",
+                basis: "1",
+              },
+            ],
+          });
         }
         if (action === "tool.list") return ok([]);
         if (action === "run.list") {
@@ -276,60 +384,189 @@ steps:
                   {
                     id: "checks",
                     parallel: [
-                      { id: "lint_and_formatting_check", type: "script", image: "oven/bun:1", run: "bun run check" },
-                      { id: "end_to_end_browser_tests", type: "script", image: "oven/bun:1", run: "bun test" },
-                      { id: "security_dependency_audit", type: "script", image: "oven/bun:1", run: "bun audit" },
-                      { id: "build_production_bundle", type: "script", image: "oven/bun:1", run: "bun run build" },
+                      {
+                        id: "lint_and_formatting_check",
+                        type: "script",
+                        image: "oven/bun:1",
+                        run: "bun run check",
+                      },
+                      {
+                        id: "end_to_end_browser_tests",
+                        type: "script",
+                        image: "oven/bun:1",
+                        run: "bun test",
+                      },
+                      {
+                        id: "security_dependency_audit",
+                        type: "script",
+                        image: "oven/bun:1",
+                        run: "bun audit",
+                      },
+                      {
+                        id: "build_production_bundle",
+                        type: "script",
+                        image: "oven/bun:1",
+                        run: "bun run build",
+                      },
                     ],
                   },
                   { id: "publish", type: "script", image: "oven/bun:1", run: "./publish.sh" },
                 ],
               },
               steps: [
-                { step: { id: "lint_and_formatting_check", type: "script", image: "oven/bun:1", run: "bun run check" }, after: [], group: "checks" },
-                { step: { id: "end_to_end_browser_tests", type: "script", image: "oven/bun:1", run: "bun test" }, after: [], group: "checks" },
-                { step: { id: "security_dependency_audit", type: "script", image: "oven/bun:1", run: "bun audit" }, after: [], group: "checks" },
-                { step: { id: "build_production_bundle", type: "script", image: "oven/bun:1", run: "bun run build" }, after: [], group: "checks" },
+                {
+                  step: {
+                    id: "lint_and_formatting_check",
+                    type: "script",
+                    image: "oven/bun:1",
+                    run: "bun run check",
+                  },
+                  after: [],
+                  group: "checks",
+                },
+                {
+                  step: {
+                    id: "end_to_end_browser_tests",
+                    type: "script",
+                    image: "oven/bun:1",
+                    run: "bun test",
+                  },
+                  after: [],
+                  group: "checks",
+                },
+                {
+                  step: {
+                    id: "security_dependency_audit",
+                    type: "script",
+                    image: "oven/bun:1",
+                    run: "bun audit",
+                  },
+                  after: [],
+                  group: "checks",
+                },
+                {
+                  step: {
+                    id: "build_production_bundle",
+                    type: "script",
+                    image: "oven/bun:1",
+                    run: "bun run build",
+                  },
+                  after: [],
+                  group: "checks",
+                },
                 {
                   step: { id: "publish", type: "script", image: "oven/bun:1", run: "./publish.sh" },
-                  after: ["lint_and_formatting_check", "end_to_end_browser_tests", "security_dependency_audit", "build_production_bundle"],
+                  after: [
+                    "lint_and_formatting_check",
+                    "end_to_end_browser_tests",
+                    "security_dependency_audit",
+                    "build_production_bundle",
+                  ],
                 },
               ],
             },
             inputs: {},
             steps: [
-              { name: "lint_and_formatting_check", state: "succeeded", continuedAnyway: false, executions: [] },
-              { name: "end_to_end_browser_tests", state: "lost", reason: "Lost contact.", continuedAnyway: false, executions: [] },
-              { name: "security_dependency_audit", state: "running", continuedAnyway: false, executions: [] },
-              { name: "build_production_bundle", state: "failed", reason: "OOM", continuedAnyway: true, executions: [] },
-              { name: "publish", state: "skipped", reason: "Deploy was false.", when: { run: false, saw: { "inputs.deploy": false } }, continuedAnyway: false, executions: [] },
+              {
+                name: "lint_and_formatting_check",
+                state: "succeeded",
+                continuedAnyway: false,
+                executions: [],
+              },
+              {
+                name: "end_to_end_browser_tests",
+                state: "lost",
+                reason: "Lost contact.",
+                continuedAnyway: false,
+                executions: [],
+              },
+              {
+                name: "security_dependency_audit",
+                state: "running",
+                continuedAnyway: false,
+                executions: [],
+              },
+              {
+                name: "build_production_bundle",
+                state: "failed",
+                reason: "OOM",
+                continuedAnyway: true,
+                executions: [],
+              },
+              {
+                name: "publish",
+                state: "skipped",
+                reason: "Deploy was false.",
+                when: { run: false, saw: { "inputs.deploy": false } },
+                continuedAnyway: false,
+                executions: [],
+              },
             ],
             buttons: [
-              { name: "continue_anyway", step: "end_to_end_browser_tests", runsAgain: [], warning: "May have already run." },
-              { name: "restart_step", step: "end_to_end_browser_tests", runsAgain: ["end_to_end_browser_tests", "publish"] },
+              {
+                name: "continue_anyway",
+                step: "end_to_end_browser_tests",
+                runsAgain: [],
+                warning: "May have already run.",
+              },
+              {
+                name: "restart_step",
+                step: "end_to_end_browser_tests",
+                runsAgain: ["end_to_end_browser_tests", "publish"],
+              },
             ],
             basis: "1",
           });
         }
         if (action === "run.files") {
           return ok([
-            { id: fileTxt, step: "lint_and_formatting_check", name: "summary.txt", size: 2048, preview: "text" },
-            { id: fileSvg, step: "build_production_bundle", name: "chart.svg", size: 1024, preview: "image" },
-            { id: fileHtml, step: "build_production_bundle", name: "report.html", size: 4096, preview: "text" },
+            {
+              id: fileTxt,
+              step: "lint_and_formatting_check",
+              name: "summary.txt",
+              size: 2048,
+              preview: "text",
+            },
+            {
+              id: fileSvg,
+              step: "build_production_bundle",
+              name: "chart.svg",
+              size: 1024,
+              preview: "image",
+            },
+            {
+              id: fileHtml,
+              step: "build_production_bundle",
+              name: "report.html",
+              size: 4096,
+              preview: "text",
+            },
           ]);
         }
-        return Response.json({ ok: false, problems: [{ code: "unavailable", text: `${action} not mocked` }] }, { status: 503 });
+        return Response.json(
+          { ok: false, problems: [{ code: "unavailable", text: `${action} not mocked` }] },
+          { status: 503 },
+        );
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
@@ -341,7 +578,8 @@ steps:
     await page.getByRole("button", { name: "Website" }).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
 
-    // Run page shows waiting in line, parallel group barrier, continue anyway, blocked SVG/HTML previews, safe text preview, disk use
+    // Run page shows waiting in line, parallel group barrier, continue anyway, blocked SVG/HTML
+    // previews, safe text preview, disk use
     await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
     await page.getByText("Waiting in line").waitFor();
     await page.getByRole("button", { name: "Open Deploy main" }).waitFor();
@@ -361,11 +599,15 @@ steps:
     await page.getByText("inputs.deploy").waitFor();
 
     // Ensure no horizontal overflow at 390 px
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
     expect(overflow).toBe(false);
 
     // No delete-files button (size kept)
-    expect(await page.getByRole("button", { name: "Delete the files of this run" }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "Delete the files of this run" }).count()).toBe(
+      0,
+    );
 
     await page.getByRole("button", { name: "Open Tools", exact: true }).click();
     await page.getByRole("heading", { name: "Tools", exact: true }).waitFor();
@@ -384,7 +626,8 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
   const greetExecution = "01900000-0000-7000-8000-000000000201";
   const failedExecution = "01900000-0000-7000-8000-000000000202";
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 503) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 503) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -392,8 +635,12 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
-        const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
-        return new Response(line, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        const line = new ReadableStream({
+          start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")),
+        });
+        return new Response(line, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
@@ -405,17 +652,60 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
             signedIn: true,
             paused: { note: "Holiday" },
             locked: "The runner database needs repair. Restore a backup.",
-            problems: [{ code: "unavailable", text: "The disk is nearly full. No new steps start until there is room." }],
+            problems: [
+              {
+                code: "unavailable",
+                text: "The disk is nearly full. No new steps start until there is room.",
+              },
+            ],
           });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
-        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Hello Runvo", on: true, version: 1, images: [], savedInputs: [] }] });
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Hello Runvo", on: true, version: 1, yaml: savedYaml, images: [], savedInputs: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list")
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Hello Runvo",
+                on: true,
+                version: 1,
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Hello Runvo",
+            on: true,
+            version: 1,
+            yaml: savedYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "pipeline.save") {
           const body = (await req.json()) as { input: { yaml: string } };
           savedYaml = body.input.yaml;
-          return ok({ id: pipe1, project: p1, name: "Hello Runvo", on: true, version: 1, images: [], savedInputs: [] });
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Hello Runvo",
+            on: true,
+            version: 1,
+            images: [],
+            savedInputs: [],
+          });
         }
         if (action === "start.now") {
           startCalls++;
@@ -480,7 +770,12 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
           if (input.execution === greetExecution) {
             return ok({
               lines: [
-                { position: 0, at: Date.now(), stream: "out", text: "\u001b[31mred\u001b[0m \u202Elog" },
+                {
+                  position: 0,
+                  at: Date.now(),
+                  stream: "out",
+                  text: "\u001b[31mred\u001b[0m \u202Elog",
+                },
                 { position: 1, at: Date.now(), stream: "err", text: "Progress on stderr" },
               ],
               next: 2,
@@ -488,22 +783,37 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
             });
           }
           if (input.execution === failedExecution) {
-            return ok({ lines: [{ position: 0, at: Date.now(), stream: "err", text: "Build failed on stderr" }], next: 1, over: true });
+            return ok({
+              lines: [
+                { position: 0, at: Date.now(), stream: "err", text: "Build failed on stderr" },
+              ],
+              next: 1,
+              over: true,
+            });
           }
         }
         if (action === "run.files") return ok([]);
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
@@ -511,7 +821,9 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     await page.goto(base, { waitUntil: "domcontentloaded" });
     await page.getByText("Paused: Holiday").waitFor();
     await page.getByText("Locked: The runner database needs repair. Restore a backup.").waitFor();
-    await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
+    await page
+      .getByText("The disk is nearly full. No new steps start until there is room.")
+      .waitFor();
     expect(await page.getByRole("button", { name: /^Go on/ }).count()).toBe(1);
 
     // Item 7 & 11: Save on /pipelines/new goes to /pipelines/<id> with saved note
@@ -547,16 +859,21 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     expect(startCalls).toBe(2);
     await page.getByRole("button", { name: "Stop waiting" }).click();
 
-    // Items 3, 6, 9 on RunPage: paused banner, hidden chars visible, Following hidden, step name not uppercase, Project link
+    // Items 3, 6, 9 on RunPage: paused banner, hidden chars visible, Following hidden, step name
+    // not uppercase, Project link
     await page.goto(`${base}/runs/${run1}`, { waitUntil: "domcontentloaded" });
     await page.getByText("Paused: Holiday").waitFor();
     await page.getByText("Locked: The runner database needs repair. Restore a backup.").waitFor();
-    await page.getByText("The disk is nearly full. No new steps start until there is room.").waitFor();
+    await page
+      .getByText("The disk is nearly full. No new steps start until there is room.")
+      .waitFor();
     await page.getByRole("button", { name: /greet_step/ }).click();
     await page.getByText("red [U+202E]log").waitFor();
     await page.getByRole("heading", { name: "Hidden[U+202E]name" }).waitFor();
     expect(await page.getByRole("button", { name: /^Follow/ }).count()).toBe(0);
-    const stepHeadingTransform = await page.getByRole("heading", { name: "greet_step" }).evaluate((el) => getComputedStyle(el).textTransform);
+    const stepHeadingTransform = await page
+      .getByRole("heading", { name: "greet_step" })
+      .evaluate((el) => getComputedStyle(el).textTransform);
     expect(stepHeadingTransform).not.toBe("uppercase");
 
     const log = page.getByRole("log");
@@ -566,7 +883,9 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     const marker = stderrRow.getByRole("img", { name: "Error stream" });
     await marker.waitFor();
     expect(await marker.textContent()).toBe("");
-    expect(await stderr.evaluate((el) => getComputedStyle(el).color)).toBe(await stdout.evaluate((el) => getComputedStyle(el).color));
+    expect(await stderr.evaluate((el) => getComputedStyle(el).color)).toBe(
+      await stdout.evaluate((el) => getComputedStyle(el).color),
+    );
 
     await page.getByRole("button", { name: /failed_step/ }).click();
     await page.getByRole("heading", { name: "failed_step" }).waitFor();
@@ -597,7 +916,8 @@ test("review additions at 390 px: start version conflict reload, checkout checki
   let getAttempt = 0;
   let deletes = 0;
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 409) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 409) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const makeSimpleRun = (id: string) => ({
     id,
@@ -610,8 +930,17 @@ test("review additions at 390 px: start version conflict reload, checkout checki
     trust: "trusted",
     version: pipelineVersion,
     compiled: {
-      pipeline: { version: 1, name: "Build the site", steps: [{ id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" }] },
-      steps: [{ step: { id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" }, after: [] }],
+      pipeline: {
+        version: 1,
+        name: "Build the site",
+        steps: [{ id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" }],
+      },
+      steps: [
+        {
+          step: { id: "prepare", type: "script", image: "oven/bun:1", run: "bun install" },
+          after: [],
+        },
+      ],
     },
     inputs: {},
     steps: [{ name: "prepare", state: "succeeded", continuedAnyway: false, executions: [] }],
@@ -625,26 +954,67 @@ test("review additions at 390 px: start version conflict reload, checkout checki
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
-        const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
-        return new Response(line, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        const line = new ReadableStream({
+          start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")),
+        });
+        return new Response(line, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
-        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version: pipelineVersion, images: [], savedInputs: [] }] });
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version: pipelineVersion, yaml: sampleYaml, images: [], savedInputs: [] });
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list")
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Build the site",
+                on: true,
+                version: pipelineVersion,
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Build the site",
+            on: true,
+            version: pipelineVersion,
+            yaml: sampleYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "start.now") {
           startAttempt++;
-          if (startAttempt === 1) return refuse("changed_meanwhile", "This pipeline was changed elsewhere.");
+          if (startAttempt === 1)
+            return refuse("changed_meanwhile", "This pipeline was changed elsewhere.");
           return ok({ checking: `chk-${startAttempt}` });
         }
         if (action === "start.get") {
           getAttempt++;
-          if (getAttempt === 1) return ok({ state: "checking", reason: "The disk is nearly full. No new steps start until there is room." });
-          if (getAttempt === 2) return ok({ state: "refused", problem: "Checkout failed: branch not found." });
+          if (getAttempt === 1)
+            return ok({
+              state: "checking",
+              reason: "The disk is nearly full. No new steps start until there is room.",
+            });
+          if (getAttempt === 2)
+            return ok({ state: "refused", problem: "Checkout failed: branch not found." });
           return ok({ state: "started", run: run1 });
         }
         if (action === "run.get") {
@@ -655,20 +1025,31 @@ test("review additions at 390 px: start version conflict reload, checkout checki
         if (action === "run.files") return ok([]);
         if (action === "pipeline.delete") {
           deletes++;
-          return deletes === 1 ? refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.") : ok(null);
+          return deletes === 1
+            ? refuse("changed_meanwhile", "A run of this pipeline isn't over. Stop it first.")
+            : ok(null);
         }
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
@@ -684,7 +1065,11 @@ test("review additions at 390 px: start version conflict reload, checkout checki
 
     // 2. Start returns checking -> refused with Try again -> retry succeeds and navigates to run1
     await page.getByRole("button", { name: "Start run" }).click();
-    await page.getByText("Checking the code… The disk is nearly full. No new steps start until there is room.").waitFor();
+    await page
+      .getByText(
+        "Checking the code… The disk is nearly full. No new steps start until there is room.",
+      )
+      .waitFor();
     await page.getByText("Checkout failed: branch not found.").waitFor();
     await page.getByRole("button", { name: "Try again" }).click();
     await page.getByRole("button", { name: "Start run" }).click();
@@ -700,7 +1085,9 @@ test("review additions at 390 px: start version conflict reload, checkout checki
     await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
     const remove = page.getByRole("button", { name: "Delete", exact: true });
     await remove.waitFor();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
     let question = "";
     page.once("dialog", (dialog) => {
       question = dialog.message();
@@ -728,7 +1115,8 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
   const fileB = "01900000-0000-7000-8000-000000000312";
   let releaseA: (() => void) | undefined;
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 409) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 409) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -736,28 +1124,76 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
-        const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
-        return new Response(line, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        const line = new ReadableStream({
+          start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")),
+        });
+        return new Response(line, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname === `/api/files/${fileA}`) {
         await new Promise<void>((resolve) => {
           releaseA = resolve;
         });
-        return new Response("STALE_CONTENT_FROM_A", { headers: { "content-type": "text/plain; charset=utf-8" } });
+        return new Response("STALE_CONTENT_FROM_A", {
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
       }
       if (url.pathname === `/api/files/${fileB}`) {
-        return new Response("FRESH_CONTENT_FROM_B", { headers: { "content-type": "text/plain; charset=utf-8" } });
+        return new Response("FRESH_CONTENT_FROM_B", {
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, paused: { note: "Maintenance" }, problems: [] });
-        if (action === "system.pause") return refuse("unavailable", "Cannot resume right now.", 503);
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
-        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Build the site", on: true, version: 1, images: [], savedInputs: [] }] });
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Build the site", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] });
+        if (action === "system.status")
+          return ok({
+            version: "0.1.0",
+            api: 1,
+            needsSetUp: false,
+            signedIn: true,
+            paused: { note: "Maintenance" },
+            problems: [],
+          });
+        if (action === "system.pause")
+          return refuse("unavailable", "Cannot resume right now.", 503);
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list")
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Build the site",
+                on: true,
+                version: 1,
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Build the site",
+            on: true,
+            version: 1,
+            yaml: sampleYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "pipeline.check") return ok({ problems: [] });
-        if (action === "start.now") return refuse("changed_meanwhile", "This pipeline was changed elsewhere.");
+        if (action === "start.now")
+          return refuse("changed_meanwhile", "This pipeline was changed elsewhere.");
         if (action === "run.list") return ok({ items: [] });
         if (action === "run.get") {
           return ok({
@@ -770,8 +1206,17 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
             trust: "trusted",
             version: 1,
             compiled: {
-              pipeline: { version: 1, name: "Build the site", steps: [{ id: "prepare", type: "script", image: "alpine:3", run: "echo hi" }] },
-              steps: [{ step: { id: "prepare", type: "script", image: "alpine:3", run: "echo hi" }, after: [] }],
+              pipeline: {
+                version: 1,
+                name: "Build the site",
+                steps: [{ id: "prepare", type: "script", image: "alpine:3", run: "echo hi" }],
+              },
+              steps: [
+                {
+                  step: { id: "prepare", type: "script", image: "alpine:3", run: "echo hi" },
+                  after: [],
+                },
+              ],
             },
             inputs: {},
             steps: [{ name: "prepare", state: "waiting", continuedAnyway: false, executions: [] }],
@@ -787,16 +1232,25 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
         }
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
@@ -819,7 +1273,8 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
     expect(await page.getByText("STALE_CONTENT_FROM_A").count()).toBe(0);
     expect(await page.getByText("FRESH_CONTENT_FROM_B").isVisible()).toBe(true);
 
-    // 4. Confirm box has aria-describedby pointing to its text, Cancel restores focus to triggering button
+    // 4. Confirm box has aria-describedby pointing to its text, Cancel restores focus to triggering
+    // button
     const restartBtn = page.getByRole("button", { name: "Restart prepare" });
     await restartBtn.click();
     const dialog = page.getByRole("alertdialog", { name: "Confirm action" });
@@ -831,7 +1286,9 @@ test("P5 round 3 at 390 px: stale preview ignored, hidden YAML warning, Load new
     expect(focusedText).toContain("Restart prepare");
 
     // 5. Editor: hidden char warning with line number + PipelinePage changed elsewhere
-    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}/edit`, {
+      waitUntil: "domcontentloaded",
+    });
     await page.getByRole("button", { name: "YAML" }).click();
     await page.getByLabel("Pipeline YAML").fill(`${sampleYaml}\n# bad \u202E line`);
     await page.getByText(/line \d+ \(\[U\+202E\]\)/).waitFor();
@@ -856,7 +1313,8 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
   let repos = ["https://github.com/runvo/one\u202E"];
   let rejectNext = true;
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 400) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -864,22 +1322,62 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/api/live") {
-        const line = new ReadableStream({ start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")) });
-        return new Response(line, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        const line = new ReadableStream({
+          start: (out) => out.enqueue(new TextEncoder().encode(": open\n\n")),
+        });
+        return new Response(line, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
-        if (action === "pipeline.list") return ok({ items: [{ id: pipe1, project: p1, name: "Repo job", on: true, version: 1, images: [], savedInputs: [] }] });
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Repo job", on: true, version: 1, yaml: sampleYaml, images: [], savedInputs: [] });
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
+        if (action === "pipeline.list")
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Repo job",
+                on: true,
+                version: 1,
+                images: [],
+                savedInputs: [],
+              },
+            ],
+          });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Repo job",
+            on: true,
+            version: 1,
+            yaml: sampleYaml,
+            images: [],
+            savedInputs: [],
+          });
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "run.list") return ok({ items: [] });
         if (action === "start.now") return ok({ checking: "chk-repo" });
-        if (action === "start.get") return ok({ state: "refused", problem: "The repository isn't on the project's trusted list." });
+        if (action === "start.get")
+          return ok({
+            state: "refused",
+            problem: "The repository isn't on the project's trusted list.",
+          });
         if (action === "project.trusted_repos.get") return ok({ repos });
-        if (action === "notification.webhook_list") return ok({ addresses: [], pipelines: [], standby: false });
+        if (action === "notification.webhook_list")
+          return ok({ addresses: [], pipelines: [], standby: false });
         if (action === "project.trusted_repos.set") {
           if (rejectNext) {
             rejectNext = false;
@@ -891,16 +1389,25 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
         }
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
   const browser = await chromium.launch();
   try {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "light",
+    });
     const page = await ctx.newPage();
     const base = `http://127.0.0.1:${server.port}`;
 
@@ -913,7 +1420,11 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
 
     // Section heading, helper text, and hidden chars rendered visibly
     await page.getByRole("heading", { name: "Repositories Runvo may use" }).waitFor();
-    await page.getByText("Pipelines of this project may only get code from these. Public repositories only for now.").waitFor();
+    await page
+      .getByText(
+        "Pipelines of this project may only get code from these. Public repositories only for now.",
+      )
+      .waitFor();
     await page.getByText("https://github.com/runvo/one[U+202E]").waitFor();
 
     // Keyboard Add -> server error beside input -> second Enter succeeds and clears input
@@ -928,10 +1439,14 @@ test("trusted repositories section at 390 px: link from refused start, keyboard 
 
     // Remove works
     await page.getByRole("button", { name: "Remove https://github.com/runvo/two" }).click();
-    await page.waitForFunction(() => !document.body.textContent?.includes("https://github.com/runvo/two"));
+    await page.waitForFunction(
+      () => !document.body.textContent?.includes("https://github.com/runvo/two"),
+    );
 
     // No horizontal overflow at 390 px
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
     expect(overflow).toBe(false);
 
     await ctx.close();
@@ -959,13 +1474,19 @@ steps:
   let globalPause: { since?: number; until?: number; note?: string } | undefined;
   let stopping: { left: number; done: boolean; unclear?: number } | undefined;
   let projectPause: { since?: number; until?: number; note?: string } | undefined;
-  let savedInputs: { name: string; values: Record<string, string | number | boolean>; complete: boolean }[] = [{ name: "old-api", values: { target: "api" }, complete: false }];
+  let savedInputs: {
+    name: string;
+    values: Record<string, string | number | boolean>;
+    complete: boolean;
+  }[] = [{ name: "old-api", values: { target: "api" }, complete: false }];
   const liveClients = new Set<ReadableStreamDefaultController<Uint8Array>>();
   const encoder = new TextEncoder();
   let eventNum = 1;
   const emitSystem = () => {
     const num = eventNum++;
-    const payload = encoder.encode(`id: ${num}\ndata: ${JSON.stringify({ number: num, is: "changed", what: "system" })}\n\n`);
+    const payload = encoder.encode(
+      `id: ${num}\ndata: ${JSON.stringify({ number: num, is: "changed", what: "system" })}\n\n`,
+    );
     for (const ctrl of liveClients) {
       try {
         ctrl.enqueue(payload);
@@ -974,9 +1495,12 @@ steps:
       }
     }
   };
+
   const emitProjects = () => {
     const num = eventNum++;
-    const payload = encoder.encode(`id: ${num}\ndata: ${JSON.stringify({ number: num, is: "changed", what: "projects" })}\n\n`);
+    const payload = encoder.encode(
+      `id: ${num}\ndata: ${JSON.stringify({ number: num, is: "changed", what: "projects" })}\n\n`,
+    );
     for (const ctrl of liveClients) {
       try {
         ctrl.enqueue(payload);
@@ -987,7 +1511,8 @@ steps:
   };
 
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 400) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -1006,13 +1531,24 @@ steps:
             if (controller) liveClients.delete(controller);
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        const raw = req.method === "POST" ? ((await req.json().catch(() => ({}))) as { input?: Record<string, unknown> }) : {};
+        const raw =
+          req.method === "POST"
+            ? ((await req.json().catch(() => ({}))) as { input?: Record<string, unknown> })
+            : {};
         const input = raw.input ?? {};
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Owner", entry: "app", csrf: "csrf-1" });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Owner",
+            entry: "app",
+            csrf: "csrf-1",
+          });
         if (action === "system.status") {
           return ok({
             version: "0.1.0",
@@ -1026,7 +1562,13 @@ steps:
         }
         if (action === "system.pause") {
           if (input.project) {
-            projectPause = input.on ? { since: now, ...(typeof input.until === "number" && { until: input.until }), ...(typeof input.note === "string" && { note: input.note }) } : undefined;
+            projectPause = input.on
+              ? {
+                  since: now,
+                  ...(typeof input.until === "number" && { until: input.until }),
+                  ...(typeof input.note === "string" && { note: input.note }),
+                }
+              : undefined;
             emitProjects();
           } else {
             if (input.on) {
@@ -1052,22 +1594,65 @@ steps:
           return ok(null);
         }
         if (action === "project.list") {
-          return ok([{ id: p1, name: "Website", paused: Boolean(globalPause || projectPause), ...(projectPause && { pause: projectPause }), running: 2, asks: 0 }]);
+          return ok([
+            {
+              id: p1,
+              name: "Website",
+              paused: Boolean(globalPause || projectPause),
+              ...(projectPause && { pause: projectPause }),
+              running: 2,
+              asks: 0,
+            },
+          ]);
         }
         if (action === "project.trusted_repos.get") return ok({ repos: [] });
-        if (action === "notification.webhook_list") return ok({ addresses: [], pipelines: [], standby: false });
+        if (action === "notification.webhook_list")
+          return ok({ addresses: [], pipelines: [], standby: false });
         if (action === "pipeline.list") {
-          return ok({ items: [{ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, images: [], savedInputs }] });
+          return ok({
+            items: [
+              {
+                id: pipe1,
+                project: p1,
+                name: "Deploy site",
+                on: true,
+                version: 1,
+                images: [],
+                savedInputs,
+              },
+            ],
+          });
         }
         if (action === "pipeline.get") {
-          return ok({ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, yaml: deployYaml, images: [], savedInputs });
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Deploy site",
+            on: true,
+            version: 1,
+            yaml: deployYaml,
+            images: [],
+            savedInputs,
+          });
         }
         if (action === "pipeline.check") return ok({ problems: [] });
         if (action === "pipeline.save_inputs") {
           const name = String(input.name);
           if (input.values === null) savedInputs = savedInputs.filter((s) => s.name !== name);
-          else savedInputs = [...savedInputs.filter((s) => s.name !== name), { name, values: input.values as Record<string, string>, complete: true }];
-          return ok({ id: pipe1, project: p1, name: "Deploy site", on: true, version: 1, images: [], savedInputs });
+          else
+            savedInputs = [
+              ...savedInputs.filter((s) => s.name !== name),
+              { name, values: input.values as Record<string, string>, complete: true },
+            ];
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Deploy site",
+            on: true,
+            version: 1,
+            images: [],
+            savedInputs,
+          });
         }
         if (action === "run.list") return ok({ items: [] });
         if (action === "run.files") return ok([]);
@@ -1082,7 +1667,11 @@ steps:
             end: now,
             trust: "trusted",
             version: 1,
-            compiled: { pipeline: { version: 1, name: "Deploy site", steps: [] }, steps: [], groups: [] },
+            compiled: {
+              pipeline: { version: 1, name: "Deploy site", steps: [] },
+              steps: [],
+              groups: [],
+            },
             inputs: {},
             steps: [],
             buttons: [],
@@ -1091,7 +1680,10 @@ steps:
         }
         return refuse("not_found", `Unhandled ${action}`, 404);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
       if (await file.exists()) return new Response(file);
       return new Response("Not found", { status: 404 });
@@ -1103,7 +1695,10 @@ steps:
     const base = `http://127.0.0.1:${server.port}`;
 
     // 1200 px: home pause/stop + live Stopping… -> Stopped + project pause + saved inputs
-    const ctx1200 = await browser.newContext({ viewport: { width: 1200, height: 800 }, colorScheme: "light" });
+    const ctx1200 = await browser.newContext({
+      viewport: { width: 1200, height: 800 },
+      colorScheme: "light",
+    });
     const page = await ctx1200.newPage();
 
     await page.goto(base, { waitUntil: "domcontentloaded" });
@@ -1118,20 +1713,30 @@ steps:
     // Live update to Stopping with unclear step, then Stopped without reload
     stopping = { left: 1, done: false, unclear: 1 };
     emitSystem();
-    await page.getByText(/Stopping… 1 left \(1 step is unclear, see the run\)/).waitFor({ timeout: 5000 });
+    await page
+      .getByText(/Stopping… 1 left \(1 step is unclear, see the run\)/)
+      .waitFor({ timeout: 5000 });
 
     stopping = { left: 0, done: true, unclear: 0 };
     emitSystem();
     await page.getByText(/Stopped \(since/).waitFor({ timeout: 5000 });
     await page.getByRole("button", { name: "Go on" }).click();
-    await page.waitForFunction(() => !document.body.textContent?.includes("Stopped (since"), undefined, { timeout: 5000 });
+    await page.waitForFunction(
+      () => !document.body.textContent?.includes("Stopped (since"),
+      undefined,
+      { timeout: 5000 },
+    );
 
     // Pause everything with a short end time expires automatically without reload
     globalPause = { since: Date.now(), until: Date.now() + 800, note: "Brief pause" };
     emitSystem();
     await page.getByText(/Brief pause/).waitFor({ timeout: 5000 });
     globalPause = undefined;
-    await page.waitForFunction(() => !document.body.textContent?.includes("Brief pause"), undefined, { timeout: 5000 });
+    await page.waitForFunction(
+      () => !document.body.textContent?.includes("Brief pause"),
+      undefined,
+      { timeout: 5000 },
+    );
 
     // Pause everything with note
     await page.getByRole("button", { name: "Pause everything" }).click();
@@ -1150,7 +1755,8 @@ steps:
     await page.screenshot({ path: `${shots}/project-paused-2560.png` });
     await page.setViewportSize({ width: 1200, height: 800 });
 
-    // Pipeline page shows project pause banner AND saved inputs: incomplete badge, save as, delete with confirmation
+    // Pipeline page shows project pause banner AND saved inputs: incomplete badge, save as, delete
+    // with confirmation
     await page.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
     await page.getByText(/This project is paused.*Release freeze/).waitFor();
     await page.getByText("old-api").waitFor();
@@ -1178,11 +1784,18 @@ steps:
     await ctx1200.close();
 
     // 390 px dark mode: verify no horizontal overflow and capture screenshot
-    const ctx390 = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: "dark" });
+    const ctx390 = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      colorScheme: "dark",
+    });
     const phone = await ctx390.newPage();
-    await phone.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, { waitUntil: "domcontentloaded" });
+    await phone.goto(`${base}/projects/${p1}/pipelines/${pipe1}`, {
+      waitUntil: "domcontentloaded",
+    });
     await phone.getByRole("button", { name: "Use saved inputs website" }).waitFor();
-    const overflow = await phone.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    const overflow = await phone.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    );
     expect(overflow).toBe(false);
     await phone.screenshot({ path: `${shots}/pipeline-saved-inputs-390-dark.png` });
     await ctx390.close();
@@ -1210,7 +1823,10 @@ for (const width of [360, 1400]) {
       startedBy: "Sam",
       begin: Date.UTC(2026, 11, 20),
       end: Date.UTC(2026, 11, 21),
-      compiled: { pipeline: { version: 1, name: "Build", steps: [step] }, steps: [{ step, after: [] }] },
+      compiled: {
+        pipeline: { version: 1, name: "Build", steps: [step] },
+        steps: [{ step, after: [] }],
+      },
       inputs: {},
       steps: [{ name: "build", state: "failed", executions: [] }],
       buttons: freed
@@ -1243,7 +1859,14 @@ for (const width of [360, 1400]) {
           case "person.me":
             return ok({ id: p1, name: "Sam", entry: "web", csrf: "csrf" });
           case "system.status":
-            return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+            return ok({
+              version: "0.1.0",
+              api: 1,
+              needsSetUp: false,
+              signedIn: true,
+              problems: [],
+              recoveryConfirmed: true,
+            });
           case "project.list":
             return ok([{ id: p1, name: "Website", paused: false, running: 0, asks: 0 }]);
           case "pipeline.get":
@@ -1257,7 +1880,9 @@ for (const width of [360, 1400]) {
             return ok({ items: [] });
           case "system.space_to_free": {
             const input = JSON.parse(url.searchParams.get("input") ?? "{}");
-            return ok(input.id ? { runs: 1, basis: "one", bytes: 1024 } : { runs: 2, basis: "all" });
+            return ok(
+              input.id ? { runs: 1, basis: "one", bytes: 1024 } : { runs: 2, basis: "all" },
+            );
           }
           case "system.free_up_space": {
             const { input } = await req.json();
@@ -1267,7 +1892,9 @@ for (const width of [360, 1400]) {
             number++;
             for (const controller of listeners) {
               try {
-                controller.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "run", run: run() })}\n\n`);
+                controller.enqueue(
+                  `id: ${number}\ndata: ${JSON.stringify({ number, is: "run", run: run() })}\n\n`,
+                );
               } catch {
                 listeners.delete(controller);
               }
@@ -1294,7 +1921,9 @@ for (const width of [360, 1400]) {
         await dialog.getByText(/results, artifacts, logs and conversations/).waitFor();
         expect(await dialog.evaluate((element) => document.activeElement === element)).toBe(true);
         expect(writes).toBe(0);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
         await dialog.getByRole("button", { name: "Cancel" }).press("Enter");
         expect(await button.evaluate((element) => document.activeElement === element)).toBe(true);
         await button.press("Enter");
@@ -1305,20 +1934,28 @@ for (const width of [360, 1400]) {
         expect(await page.getByRole("button", { name: /^(Resume|Restart)/ }).count()).toBe(0);
         await page.getByRole("button", { name: "Open pipeline to start a new run" }).waitFor();
         await page.getByText("report.txt").waitFor();
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
 
         await page.goto(base);
         const overviewButton = page.getByRole("button", { name: "Free up space", exact: true });
         await overviewButton.press("Enter");
         await dialog.getByText(/2 runs/).waitFor();
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
         expect(await dialog.getByText(/KB|MB|GB/).count()).toBe(0);
         expect(writes).toBe(1);
         await dialog.getByRole("button", { name: "Confirm: Free up space" }).press("Enter");
         await page.getByText(/Cleanup queued for 2 runs/).waitFor();
-        expect(await overviewButton.evaluate((element) => document.activeElement === element)).toBe(true);
+        expect(await overviewButton.evaluate((element) => document.activeElement === element)).toBe(
+          true,
+        );
         expect(writes).toBe(2);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+          width,
+        );
       } finally {
         await browser.close();
       }

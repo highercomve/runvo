@@ -11,12 +11,25 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
     const source = resolve(import.meta.dir, "..");
     const root = mkdtempSync(join(tmpdir(), "runvo-rehearsal-docker-"));
     const label = `rehearsal-${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
-    const command = (...args: string[]) => run(root, args, `Docker rehearsal fixture failed: ${args.join(" ")}`);
+    const command = (...args: string[]) =>
+      run(root, args, `Docker rehearsal fixture failed: ${args.join(" ")}`);
     try {
       await command("git", "clone", "--shared", "--", source, ".");
       mkdirSync(join(root, ".runvo"), { recursive: true });
       const from = await command("git", "rev-parse", "HEAD");
-      await command("git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=Rehearsal", "-c", "user.email=rehearsal@example.test", "commit", "--allow-empty", "-m", "Rehearsal target");
+      await command(
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "user.name=Rehearsal",
+        "-c",
+        "user.email=rehearsal@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Rehearsal target",
+      );
       const commit = await command("git", "rev-parse", "HEAD");
       expect(commit).not.toBe(from);
       try {

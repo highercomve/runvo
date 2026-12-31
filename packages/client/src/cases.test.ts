@@ -1,17 +1,21 @@
-// The tests of the client. They run in Bun and in a browser, so they use nothing but the client and its platform.
+// The tests of the client. They run in Bun and in a browser, so they use nothing but the client and
+// its platform.
 import type { LiveEvent } from "@runvo/api";
 import { makeClient } from "./client";
 import type { Client, Platform, Watched } from "./interfaces";
 
 function equal(got: unknown, wanted: unknown) {
-  if (JSON.stringify(got) !== JSON.stringify(wanted)) throw new Error(`got ${JSON.stringify(got)}, wanted ${JSON.stringify(wanted)}`);
+  if (JSON.stringify(got) !== JSON.stringify(wanted))
+    throw new Error(`got ${JSON.stringify(got)}, wanted ${JSON.stringify(wanted)}`);
 }
+
 async function until(done: () => boolean) {
   for (let i = 0; !done(); i++) {
     if (i > 300) throw new Error(`waited too long for ${done}`);
     await new Promise((next) => setTimeout(next, 10));
   }
 }
+
 const settle = () => new Promise((next) => setTimeout(next, 100));
 const value = <T>(view: Watched<{ is: string; value?: T }>) => view.now().value;
 
@@ -25,7 +29,11 @@ type Seen = {
 };
 
 async function setUp(server: string, real: Platform) {
-  const control = async (what: string, body: unknown = {}): Promise<Seen> => JSON.parse((await real.request(`${server}/test/${what}`, { method: "POST", body: JSON.stringify(body) })).body);
+  const control = async (what: string, body: unknown = {}): Promise<Seen> =>
+    JSON.parse(
+      (await real.request(`${server}/test/${what}`, { method: "POST", body: JSON.stringify(body) }))
+        .body,
+    );
   await control("reset");
   await real.keep.set("key", undefined);
   /** Replies of writes to throw away after the server has done the work. */
@@ -66,7 +74,16 @@ async function setUp(server: string, real: Platform) {
       return reply;
     },
   };
-  return { client: makeClient(server, platform), server, platform, control, lose, streams, kept, seen: () => control("seen") };
+  return {
+    client: makeClient(server, platform),
+    server,
+    platform,
+    control,
+    lose,
+    streams,
+    kept,
+    seen: () => control("seen"),
+  };
 }
 
 function follow(client: Client) {
@@ -74,12 +91,14 @@ function follow(client: Client) {
   const stop = client.live.follow(["overview"], (event) => got.push(event));
   return { got, stop, numbers: () => got.map((e) => `${e.is} ${e.number}`) };
 }
+
 const changed = { is: "changed", what: "projects" };
 const uuid = (n: number) => `01900000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const runTopic = (n: number) => ({ run: uuid(n) as never });
 const save = { name: "Site" };
 
 type Case = (world: Awaited<ReturnType<typeof setUp>>) => Promise<void>;
+
 export const cases: Record<string, Case> = {
   async "a lost reply counts once"({ client, lose, seen }) {
     lose.replies = 2;
@@ -88,7 +107,10 @@ export const cases: Record<string, Case> = {
     equal([writes.length, done, new Set(writes.map((w) => w.request)).size], [3, 1, 1]);
   },
   async "a repeated tap counts once"({ client, seen }) {
-    const [a, b] = await Promise.all([client.call("project.save", save), client.call("project.save", save)]);
+    const [a, b] = await Promise.all([
+      client.call("project.save", save),
+      client.call("project.save", save),
+    ]);
     equal(a, b);
     equal((await seen()).writes.length, 1);
     await client.call("project.save", save);
@@ -131,9 +153,14 @@ export const cases: Record<string, Case> = {
     );
     line.stop();
   },
-  async "a changed run may have a new name, so the Inbox is asked again"({ client, control, seen }) {
+  async "a changed run may have a new name, so the Inbox is asked again"({
+    client,
+    control,
+    seen,
+  }) {
     const view = client.watch("inbox.list", {});
-    const asked = async () => (await seen()).reads.filter((action) => action === "inbox.list").length;
+    const asked = async () =>
+      (await seen()).reads.filter((action) => action === "inbox.list").length;
     await until(() => view.now().is !== "loading" && client.live.state.now() === "connected");
     const before = await asked();
     await control("tell", { is: "run", run: { id: uuid(1), pipeline: uuid(2) } });
@@ -157,7 +184,12 @@ export const cases: Record<string, Case> = {
   async "two views share one request and are renewed by news"({ client, control, seen }) {
     const one = client.watch("project.list", {});
     const two = client.watch("project.list", {});
-    await until(() => one.now().is === "ready" && two.now().is === "ready" && client.live.state.now() === "connected");
+    await until(
+      () =>
+        one.now().is === "ready" &&
+        two.now().is === "ready" &&
+        client.live.state.now() === "connected",
+    );
     equal((await seen()).reads.filter((r) => r === "project.list").length, 1);
     const late = client.watch("project.list", {});
     equal(late.now().is, "ready");
@@ -231,16 +263,25 @@ export const cases: Record<string, Case> = {
     );
     equal(failed, true);
   },
-  async "an attachment goes up with the CSRF value and tells how much has gone; what breaks is a sentence"({ client, platform, control, seen }) {
+  async "an attachment goes up with the CSRF value and tells how much has gone; what breaks is a sentence"({
+    client,
+    platform,
+    control,
+    seen,
+  }) {
     const sent: number[] = [];
-    const up = (id: string) => client.transfers.upload(id as never, "hello", (bytes) => sent.push(bytes)).answer;
+    const up = (id: string) =>
+      client.transfers.upload(id as never, "hello", (bytes) => sent.push(bytes)).answer;
     if (!platform.upload) return equal((await up("1")).ok, false);
     equal(await up("1"), { ok: true, value: { id: "1", name: "hello", size: 5 } });
     equal(sent.at(-1), 5);
     await control("csrf");
     equal((await up("1")).ok, true);
     equal((await seen()).uploads.length, 3);
-    equal(await up("junk"), { ok: false, problems: [{ code: "unavailable", text: "The upload broke off. Try again." }] });
+    equal(await up("junk"), {
+      ok: false,
+      problems: [{ code: "unavailable", text: "The upload broke off. Try again." }],
+    });
     const stopped = client.transfers.upload("1" as never, "hello", () => {});
     stopped.stop();
     equal((await stopped.answer).ok, false);
@@ -270,7 +311,10 @@ Object.assign(cases, {
   },
   async "a key is tried on its own before it is kept or used"({ client, seen, kept }) {
     await until(() => client.session.state.now() === "signed_in");
-    const [trial] = await Promise.all([client.session.signIn({ key: "bad" }), client.call("project.list", {})]);
+    const [trial] = await Promise.all([
+      client.session.signIn({ key: "bad" }),
+      client.call("project.list", {}),
+    ]);
     equal(trial.ok, false);
     equal(client.session.state.now(), "signed_in");
     equal(kept, []);
@@ -310,7 +354,11 @@ Object.assign(cases, {
       [true, true, true],
     );
   },
-  async "beyond 20 topics the newest follow is heard and a dropped one comes back"({ client, control, seen }) {
+  async "beyond 20 topics the newest follow is heard and a dropped one comes back"({
+    client,
+    control,
+    seen,
+  }) {
     const log = client.watch("run.log", { execution: uuid(999) as never, from: 0 });
     const old = () => {
       const now = log.now();
@@ -329,7 +377,10 @@ Object.assign(cases, {
     );
     await settle();
     const full = await heard();
-    equal([full.includes(uuid(0)), full.includes(uuid(20)), full.includes(uuid(999))], [true, true, false]);
+    equal(
+      [full.includes(uuid(0)), full.includes(uuid(20)), full.includes(uuid(999))],
+      [true, true, false],
+    );
     const before = await reads();
     for (const stop of stops) stop();
     await until(() => !old() && client.live.state.now() === "connected");
@@ -347,7 +398,12 @@ Object.assign(cases, {
     const writes = (await seen()).writes.filter((w) => w.action === "project.save");
     equal(new Set(writes.map((w) => w.request)).size, 2);
   },
-  async "after the server says signed out an open write gets a new id"({ client, control, lose, seen }) {
+  async "after the server says signed out an open write gets a new id"({
+    client,
+    control,
+    lose,
+    seen,
+  }) {
     lose.replies = 5;
     await client.call("project.save", save);
     await control("sign_out");
@@ -368,7 +424,11 @@ Object.assign(cases, {
     equal(client.live.state.now(), "connecting");
     again.stop();
   },
-  async "a stale CSRF value is fetched again and the write sent once more"({ client, control, seen }) {
+  async "a stale CSRF value is fetched again and the write sent once more"({
+    client,
+    control,
+    seen,
+  }) {
     await client.call("project.save", save);
     await control("csrf");
     equal((await client.call("project.save", { name: "Other" })).ok, true);

@@ -21,7 +21,8 @@ export const brokenRules: Broken[] = [
   },
   {
     law: "cancelled Restart does not hold the successor",
-    before: 'else target = following.find((entry) => active(entry) || entry.state === "pending") ?? target;',
+    before:
+      'else target = following.find((entry) => active(entry) || entry.state === "pending") ?? target;',
     after: "",
     test: "review",
     matches: "cancelling a restart holds a later",
@@ -64,13 +65,15 @@ export const brokenRules: Broken[] = [
   {
     law: "unclear is success",
     before: 'attempt.state === "succeeded" || attempt.state === "skipped"',
-    after: 'attempt.state === "succeeded" || attempt.state === "lost" || attempt.state === "skipped"',
+    after:
+      'attempt.state === "succeeded" || attempt.state === "lost" || attempt.state === "skipped"',
     test: "random",
     matches: "random runner preserves the run laws",
   },
   {
     law: "retry after Stop",
-    before: "!facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome",
+    before:
+      "!facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome",
     after: "!willBeReplaced(facts, attempt) && (outcome",
     test: "review",
     matches: "Stop suppresses retry",
@@ -84,8 +87,10 @@ export const brokenRules: Broken[] = [
   },
   {
     law: "launch without ready",
-    before: 'const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held && ready(facts, steps, attempt));',
-    after: 'const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held);',
+    before:
+      'const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held && ready(facts, steps, attempt));',
+    after:
+      'const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held);',
     test: "random",
     matches: "random runner preserves the run laws",
   },
@@ -100,10 +105,24 @@ export const brokenRules: Broken[] = [
 
 const sourceDir = resolve(import.meta.dir, "../../packages/core/src");
 
-/** Copies a folder of core with one text replaced, and returns the entry of the copy. The text must be there exactly once. */
-export async function brokenCopy(folder: "runs" | "queue", to: string, { law, before, after }: Pick<Broken, "law" | "before" | "after">) {
-  const names = (await readdir(join(sourceDir, folder))).filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"));
-  const files = await Promise.all(names.map(async (name) => ({ name, text: await readFile(join(sourceDir, folder, name), "utf8") })));
+/**
+ * Copies a folder of core with one text replaced, and returns the entry of the copy. The text must
+ * be there exactly once.
+ */
+export async function brokenCopy(
+  folder: "runs" | "queue",
+  to: string,
+  { law, before, after }: Pick<Broken, "law" | "before" | "after">,
+) {
+  const names = (await readdir(join(sourceDir, folder))).filter(
+    (name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+  );
+  const files = await Promise.all(
+    names.map(async (name) => ({
+      name,
+      text: await readFile(join(sourceDir, folder, name), "utf8"),
+    })),
+  );
   equal(
     files.reduce((found, { text }) => found + text.split(before).length - 1, 0),
     1,
@@ -111,7 +130,11 @@ export async function brokenCopy(folder: "runs" | "queue", to: string, { law, be
   );
   await mkdir(to);
   for (const { name, text } of files) {
-    const source = text.replace(before, after).replace(/"\.\.\/(\w+)"/g, (_, other: string) => JSON.stringify(join(sourceDir, other, "index.ts")));
+    const source = text
+      .replace(before, after)
+      .replace(/"\.\.\/(\w+)"/g, (_, other: string) =>
+        JSON.stringify(join(sourceDir, other, "index.ts")),
+      );
     await writeFile(join(to, name), source);
   }
   return join(to, "index.ts");

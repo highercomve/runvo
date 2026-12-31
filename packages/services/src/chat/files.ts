@@ -23,52 +23,101 @@ type FileRow = Row<"chat_files">;
 type Hide = (text: string) => string;
 const PIECE = 2_000_000;
 
-export const fileView = ({ id, name, size, picture, missing }: FileRow, hide: Hide): ChatFile => ({ id, name: hide(name), size, ...(picture && { picture }), ...(missing && { missing }) });
-export const filesOf = (tx: ReadTx, message: Row<"chat_messages">): FileRow[] => (message.files ?? []).flatMap((id) => tx.table("chat_files").get(id) ?? []);
+export const fileView = ({ id, name, size, picture, missing }: FileRow, hide: Hide): ChatFile => ({
+  id,
+  name: hide(name),
+  size,
+  ...(picture && { picture }),
+  ...(missing && { missing }),
+});
+
+export const filesOf = (tx: ReadTx, message: Row<"chat_messages">): FileRow[] =>
+  (message.files ?? []).flatMap((id) => tx.table("chat_files").get(id) ?? []);
+
 export const unsentFiles = (tx: ReadTx, conversation: ConversationId): FileRow[] =>
   tx
     .table("chat_files")
     .find({ conversation })
     .filter(({ hash, message, gone }) => hash && !message && !gone)
     .reverse();
+
 export function dropContext(tx: Tx, clock: Clock, message: Row<"chat_messages">) {
   if (!message.contextFiles?.length) return;
   for (const archive of message.contextFiles) {
-    tx.table("chat_files").add({ id: clock.newId() as FileId, conversation: message.conversation, at: clock.now(), name: "", size: 0, message: archive, gone: true });
+    tx.table("chat_files").add({
+      id: clock.newId() as FileId,
+      conversation: message.conversation,
+      at: clock.now(),
+      name: "",
+      size: 0,
+      message: archive,
+      gone: true,
+    });
   }
   wantTidy(tx);
 }
+
 export const placeOf = ({ message, as }: FileRow) => `${ATTACHMENTS}/${message}/${as}`;
 
 /** Deletes what is marked, soon. */
 export function wantTidy(tx: Tx) {
-  if (tx.table("chat_files").find({ gone: true }, { limit: 1 }).length) tx.jobs.add({ key: "chat_files", job: { do: "chat_files" } });
+  if (tx.table("chat_files").find({ gone: true }, { limit: 1 }).length)
+    tx.jobs.add({ key: "chat_files", job: { do: "chat_files" } });
 }
+
 export function dropFiles(tx: Tx, rows: FileRow[]) {
   for (const row of rows) tx.table("chat_files").replace(row, { ...row, gone: true });
   wantTidy(tx);
 }
-const wantUnsentTidy = (tx: Tx, id: FileId, at: number) => tx.jobs.add({ key: `chat_files:${id}`, notBefore: at + UNSENT_FILE_LIFE, job: { do: "chat_files" } });
+
+const wantUnsentTidy = (tx: Tx, id: FileId, at: number) =>
+  tx.jobs.add({
+    key: `chat_files:${id}`,
+    notBefore: at + UNSENT_FILE_LIFE,
+    job: { do: "chat_files" },
+  });
 
 /** Takes them back from a message that wasn't sent, so that another one can have them. */
 export function freeFiles(tx: Tx, clock: Clock, message: Row<"chat_messages">) {
   const rows = filesOf(tx, message);
   for (const row of rows) {
-    tx.table("chat_files").replace(row, { ...row, message: undefined, as: undefined, at: clock.now() });
+    tx.table("chat_files").replace(row, {
+      ...row,
+      message: undefined,
+      as: undefined,
+      at: clock.now(),
+    });
     wantUnsentTidy(tx, row.id, clock.now());
   }
   // The agent may have its copy already: this row remembers that it has to go.
-  if (rows.length) tx.table("chat_files").add({ id: clock.newId() as FileId, conversation: message.conversation, at: clock.now(), name: "", size: 0, message: message.id, gone: true });
+  if (rows.length)
+    tx.table("chat_files").add({
+      id: clock.newId() as FileId,
+      conversation: message.conversation,
+      at: clock.now(),
+      name: "",
+      size: 0,
+      message: message.id,
+      gone: true,
+    });
   wantTidy(tx);
 }
 
 /** Gives them to a message, in the same transaction that saves it. */
-export function takeFiles(tx: Tx, conversation: ConversationId, message: string, ids: FileId[]): Result<FileRow[]> {
+export function takeFiles(
+  tx: Tx,
+  conversation: ConversationId,
+  message: string,
+  ids: FileId[],
+): Result<FileRow[]> {
   const rows: FileRow[] = [];
   for (const id of new Set(ids)) {
     const row = tx.table("chat_files").get(id);
     if (row?.conversation !== conversation || !row.hash || row.message || row.gone || row.missing)
-      return refuse("changed_meanwhile", `${row ? `"${visibleName(row.name)}"` : "An attachment"} isn't there any more. Remove it and add it again.`);
+      return refuse(
+        "changed_meanwhile",
+        `${row ? `"${visibleName(row.name)}"` : "An attachment"} isn't there any more. Remove it and add it again.`,
+      );
     const problem = chatFileProblem({ ...row, picture: !!row.picture }, rows);
     if (problem) return refuse("invalid", problem);
     rows.push({
@@ -115,7 +164,11 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
       store.read((tx) => explainerMask(tx, vault)),
     );
 
-  async function save(row: FileRow, bytes: AsyncIterable<Uint8Array>, stopped: Promise<never>): Promise<Result<ChatFile>> {
+  async function save(
+    row: FileRow,
+    bytes: AsyncIterable<Uint8Array>,
+    stopped: Promise<never>,
+  ): Promise<Result<ChatFile>> {
     let begin = new Uint8Array(0);
     let picture: FileRow["picture"];
     async function* checked() {
@@ -138,7 +191,11 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
         yield chunk;
       }
       if (begin.length < 12) look();
-      if (size !== row.size) throw new Refused({ code: "unavailable", text: `"${visibleName(row.name)}" didn't arrive completely. Try again.` });
+      if (size !== row.size)
+        throw new Refused({
+          code: "unavailable",
+          text: `"${visibleName(row.name)}" didn't arrive completely. Try again.`,
+        });
     }
     let hash: string;
     try {
@@ -165,7 +222,10 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
   }
 
   return {
-    /** The bytes of a file that `chat.upload` announced. Sending them again is safe; the newest attempt counts. */
+    /**
+     * The bytes of a file that `chat.upload` announced. Sending them again is safe; the newest
+     * attempt counts.
+     */
     async receive(id: FileId, bytes: AsyncIterable<Uint8Array>): Promise<Result<ChatFile>> {
       for (let before = coming.get(id); before; before = coming.get(id)) {
         before.stop();
@@ -176,7 +236,13 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
       if (row.hash) return ok(view(row));
       let stop = () => {};
       const stopped = new Promise<never>((_, reject) => {
-        stop = () => reject(new Refused({ code: "changed_meanwhile", text: "This file was removed or is being sent again." }));
+        stop = () =>
+          reject(
+            new Refused({
+              code: "changed_meanwhile",
+              text: "This file was removed or is being sent again.",
+            }),
+          );
       });
       stopped.catch(() => {});
       const over = save(row, bytes, stopped);
@@ -190,17 +256,32 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
     },
     open(id: FileId): Result<{ file: ChatFile; bytes: AsyncIterable<Uint8Array> }> {
       const row = get(id);
-      if (!row?.hash || row.gone || row.missing) return refuse("not_found", "There is no such attachment.");
+      if (!row?.hash || row.gone || row.missing)
+        return refuse("not_found", "There is no such attachment.");
       return ok({ file: view(row), bytes: files.read(id) });
     },
-    async announce(conversation: ConversationId, name: string, size: number): Promise<Result<ChatFile>> {
+    async announce(
+      conversation: ConversationId,
+      name: string,
+      size: number,
+    ): Promise<Result<ChatFile>> {
       const { disk } = await backend.usage().catch(() => ({ disk: undefined }));
-      if (disk) return refuse("unavailable", "The disk is nearly full. Free some space before you attach files.");
+      if (disk)
+        return refuse(
+          "unavailable",
+          "The disk is nearly full. Free some space before you attach files.",
+        );
       return store.change((tx) => {
         const owner = tx.table("conversations").get(conversation);
         if (!owner || owner.deleted) return refuse("not_found", "There is no such conversation.");
         const hide = explainerMask(tx, vault);
-        const row: FileRow = { id: clock.newId() as FileId, conversation, at: clock.now(), name: hide(name) || "file", size };
+        const row: FileRow = {
+          id: clock.newId() as FileId,
+          conversation,
+          at: clock.now(),
+          name: hide(name) || "file",
+          size,
+        };
         tx.table("chat_files").add(row);
         if (owner.draft) tx.table("conversations").replace(owner, { ...owner, at: row.at });
         wantUnsentTidy(tx, row.id, row.at);
@@ -216,16 +297,23 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
         return ok(null);
       });
     },
-    /** Deletes the marked files: first the agent's copies, then ours, and at last the row that remembers them. False: later. */
+    /**
+     * Deletes the marked files: first the agent's copies, then ours, and at last the row that
+     * remembers them. False: later.
+     */
     async tidy(): Promise<boolean> {
       if (isBackupHoldActive()) return false;
       const release = beginRetentionHold();
       try {
         store.change((tx) => ageFiles(tx, clock));
         const rows = store.read((tx) => tx.table("chat_files").find({ gone: true }));
-        for (const conversation of new Set(rows.flatMap((row) => (row.message ? [row.conversation] : [])))) {
+        for (const conversation of new Set(
+          rows.flatMap((row) => (row.message ? [row.conversation] : [])),
+        )) {
           await handing.get(conversation)?.catch(() => {});
-          const messages = rows.flatMap((row) => (row.conversation === conversation && row.message ? [row.message] : []));
+          const messages = rows.flatMap((row) =>
+            row.conversation === conversation && row.message ? [row.message] : [],
+          );
           await backend.tidy_attachments(conversation, [...new Set(messages)]);
         }
         for (const { id } of rows) {
@@ -240,11 +328,25 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
         release();
       }
     },
-    handContext(conversation: ConversationId, message: string, archive: string, text: string, wanted: () => boolean) {
+    handContext(
+      conversation: ConversationId,
+      message: string,
+      archive: string,
+      text: string,
+      wanted: () => boolean,
+    ) {
       return tracked(conversation, handContext(conversation, message, archive, text, wanted));
     },
-    /** Puts the attachments of a message into the agent's folder. Undefined: it isn't wanted any more. */
-    handOver(conversation: ConversationId, message: string, rows: FileRow[], wanted: () => boolean): Promise<Result<null> | undefined> {
+    /**
+     * Puts the attachments of a message into the agent's folder. Undefined: it isn't wanted any
+     * more.
+     */
+    handOver(
+      conversation: ConversationId,
+      message: string,
+      rows: FileRow[],
+      wanted: () => boolean,
+    ): Promise<Result<null> | undefined> {
       return tracked(conversation, handOver(conversation, message, rows, wanted));
     },
   };
@@ -255,15 +357,33 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
     over.then(settled, settled);
     return over;
   }
-  async function handContext(conversation: ConversationId, message: string, archive: string, text: string, wanted: () => boolean): Promise<Result<null> | undefined> {
+
+  async function handContext(
+    conversation: ConversationId,
+    message: string,
+    archive: string,
+    text: string,
+    wanted: () => boolean,
+  ): Promise<Result<null> | undefined> {
     const bytes = Buffer.from(text);
-    const pieces = Array.from({ length: Math.ceil(bytes.length / 10_000_000) }, (_, index) => bytes.subarray(index * 10_000_000, (index + 1) * 10_000_000));
-    if (pieces.length > CHAT_FILES.count) return refuse("unavailable", "This conversation's record is too large to hand over.");
-    const fileList = pieces.map((part, index) => ({ name: `record-${index + 1}.jsonl-part`, size: part.length, hash: Bun.CryptoHasher.hash("sha256", part, "hex") }));
+    const pieces = Array.from({ length: Math.ceil(bytes.length / 10_000_000) }, (_, index) =>
+      bytes.subarray(index * 10_000_000, (index + 1) * 10_000_000),
+    );
+    if (pieces.length > CHAT_FILES.count)
+      return refuse("unavailable", "This conversation's record is too large to hand over.");
+    const fileList = pieces.map((part, index) => ({
+      name: `record-${index + 1}.jsonl-part`,
+      size: part.length,
+      hash: Bun.CryptoHasher.hash("sha256", part, "hex"),
+    }));
     const known = store.change((tx) => {
       const row = tx.table("chat_messages").get(message);
       if (!row || row.removed || row.state !== "running") return false;
-      if (!row.contextFiles?.includes(archive)) tx.table("chat_messages").replace(row, { ...row, contextFiles: [...(row.contextFiles ?? []), archive] });
+      if (!row.contextFiles?.includes(archive))
+        tx.table("chat_messages").replace(row, {
+          ...row,
+          contextFiles: [...(row.contextFiles ?? []), archive],
+        });
       return true;
     });
     if (!known) return;
@@ -273,17 +393,32 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
       if (!wanted()) return;
       const { file, from } = answer.value.wants;
       const part = pieces[file]?.subarray(from, from + PIECE);
-      if (!part?.length) return refuse("unavailable", "The runner couldn't take the conversation record.");
+      if (!part?.length)
+        return refuse("unavailable", "The runner couldn't take the conversation record.");
       answer = await backend.attach(what, { file, from, data: part.toString("base64") });
-      if (answer.ok && answer.value.wants?.file === file && answer.value.wants.from === from) return refuse("unavailable", "The runner couldn't take the conversation record.");
+      if (answer.ok && answer.value.wants?.file === file && answer.value.wants.from === from)
+        return refuse("unavailable", "The runner couldn't take the conversation record.");
     }
     return answer.ok ? ok(null) : answer;
   }
 
-  async function handOver(conversation: ConversationId, message: string, rows: FileRow[], wanted: () => boolean): Promise<Result<null> | undefined> {
+  async function handOver(
+    conversation: ConversationId,
+    message: string,
+    rows: FileRow[],
+    wanted: () => boolean,
+  ): Promise<Result<null> | undefined> {
     const lost = rows.find(({ missing, hash }) => missing || !hash);
-    if (lost) return refuse("unavailable", `"${visibleName(lost.name)}" is missing, because the backup didn't have it.`);
-    const what = { conversation, message, files: rows.map(({ as = "file", size, hash = "" }) => ({ name: as, size, hash })) };
+    if (lost)
+      return refuse(
+        "unavailable",
+        `"${visibleName(lost.name)}" is missing, because the backup didn't have it.`,
+      );
+    const what = {
+      conversation,
+      message,
+      files: rows.map(({ as = "file", size, hash = "" }) => ({ name: as, size, hash })),
+    };
     let answer = await backend.attach(what);
     let last = "";
     while (answer.ok && answer.value.wants) {
@@ -297,14 +432,22 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
       const pieces = piecesOf(files.read(row.id));
       for (;;) {
         const piece = await pieces.next().catch(() => undefined);
-        if (!piece || (piece.done && !sent)) return refuse("unavailable", `"${visibleName(row.name)}" can't be read from Runvo's files.`);
+        if (!piece || (piece.done && !sent))
+          return refuse(
+            "unavailable",
+            `"${visibleName(row.name)}" can't be read from Runvo's files.`,
+          );
         if (piece.done) break;
         const begin = Math.max(at, from);
         const part = piece.value.subarray(begin - at);
         at += piece.value.length;
         if (!part.length && row.size) continue;
         if (!wanted()) return undefined;
-        answer = await backend.attach(what, { file, from: begin, data: Buffer.from(part).toString("base64") });
+        answer = await backend.attach(what, {
+          file,
+          from: begin,
+          data: Buffer.from(part).toString("base64"),
+        });
         if (!answer.ok) return answer;
         sent = true;
       }

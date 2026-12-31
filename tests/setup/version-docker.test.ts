@@ -1,4 +1,5 @@
-// What only Docker can show about the version stamp. Runs with RUNVO_DOCKER=1; builds the real images, so it needs the internet and some minutes.
+// What only Docker can show about the version stamp. Runs with RUNVO_DOCKER=1; builds the real
+// images, so it needs the internet and some minutes.
 import { afterAll, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -13,15 +14,24 @@ const images: string[] = [];
 
 async function docker(...args: string[]): Promise<{ code: number; out: string; err: string }> {
   const job = Bun.spawn(["docker", ...args], { cwd: REPO, stdout: "pipe", stderr: "pipe" });
-  const [code, out, err] = await Promise.all([job.exited, new Response(job.stdout).text(), new Response(job.stderr).text()]);
+  const [code, out, err] = await Promise.all([
+    job.exited,
+    new Response(job.stdout).text(),
+    new Response(job.stderr).text(),
+  ]);
   return { code, out: out.trim(), err };
 }
+
 async function good(...args: string[]): Promise<string> {
   const { code, out, err } = await docker(...args);
   if (code) throw new Error(`docker ${args.join(" ")}: ${err}`);
   return out;
 }
-async function build(part: string, stamp: { version: string; commit: string; date: string; after: number }) {
+
+async function build(
+  part: string,
+  stamp: { version: string; commit: string; date: string; after: number },
+) {
   const image = `runvo-version-${id}-${part}:${images.length}`;
   images.push(image);
   const { code, out, err } = await docker(
@@ -47,7 +57,12 @@ async function build(part: string, stamp: { version: string; commit: string; dat
   return { image, progress: `${out}\n${err}` };
 }
 
-const stampFor = (letter: string) => ({ version, commit: letter.repeat(40), date: "2027-01-04T09:00:00Z", after: 12 });
+const stampFor = (letter: string) => ({
+  version,
+  commit: letter.repeat(40),
+  date: "2027-01-04T09:00:00Z",
+  after: 12,
+});
 
 async function stampedFile(image: string) {
   const folder = await mkdtemp(join(tmpdir(), "runvo-image-stamp-"));
@@ -91,9 +106,12 @@ describe.skipIf(process.env.RUNVO_DOCKER !== "1")("the version in real images", 
         if (letter === "b") {
           const installs = [...progress.matchAll(/^#(\d+) \[[^\]\n]+\] RUN bun install[^\n]*$/gm)];
           expect(installs).toHaveLength(part === "server" ? 2 : 1);
-          for (const [, step] of installs) expect(progress).toMatch(new RegExp(`^#${step} CACHED$`, "m"));
+          for (const [, step] of installs)
+            expect(progress).toMatch(new RegExp(`^#${step} CACHED$`, "m"));
         }
-        layers.push(JSON.parse(await good("image", "inspect", "-f", "{{json .RootFS.Layers}}", image)));
+        layers.push(
+          JSON.parse(await good("image", "inspect", "-f", "{{json .RootFS.Layers}}", image)),
+        );
       }
       const [first = [], second = []] = layers;
       expect(second.slice(0, -1)).toEqual(first.slice(0, -1));
@@ -113,9 +131,26 @@ describe.skipIf(process.env.RUNVO_DOCKER !== "1")("the version in real images", 
     async (part, program, token) => {
       const stamp = stampFor("a");
       const { image } = await build(part, stamp);
-      const labelled = await good("image", "inspect", "-f", '{{index .Config.Labels "runvo.program-version"}}', image);
+      const labelled = await good(
+        "image",
+        "inspect",
+        "-f",
+        '{{index .Config.Labels "runvo.program-version"}}',
+        image,
+      );
       expect(labelled).toMatch(/^\d+\.\d+/);
-      const output = await good("run", "--rm", "--network", "none", "--label", label, "--entrypoint", program, image, "--version");
+      const output = await good(
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--label",
+        label,
+        "--entrypoint",
+        program,
+        image,
+        "--version",
+      );
       expect(token.exec(output)?.[1]).toBe(labelled);
       expect(await stampedFile(image)).toEqual(stamp);
     },

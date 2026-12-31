@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Origin } from "../types";
-import { isCommitSha, isValidGitRef, parseRepoUrl, parseSourceCheckResult, trustRules } from "./index";
+import {
+  isCommitSha,
+  isValidGitRef,
+  parseRepoUrl,
+  parseSourceCheckResult,
+  trustRules,
+} from "./index";
 
 const clean: Origin = { starter: "owner", code: { none: true }, text: [] };
 
@@ -102,7 +108,10 @@ describe("repo helpers", () => {
   });
 
   test("parseRepoUrl and isCommitSha", () => {
-    expect(parseRepoUrl("https://github.com/org/repo")).toEqual({ ok: true, value: { url: "https://github.com/org/repo", host: "github.com" } });
+    expect(parseRepoUrl("https://github.com/org/repo")).toEqual({
+      ok: true,
+      value: { url: "https://github.com/org/repo", host: "github.com" },
+    });
     expect(parseRepoUrl("http://github.com/org/repo").ok).toBe(false);
     expect(parseRepoUrl("https://u:p@github.com/org/repo").ok).toBe(false);
     expect(isCommitSha(sha)).toBe(true);
@@ -110,8 +119,14 @@ describe("repo helpers", () => {
   });
 
   test("parseSourceCheckResult extracts the last valid JSON result", () => {
-    expect(parseSourceCheckResult(["log", `{"commit":"${sha}","onBranch":true}`])).toEqual({ commit: sha, onBranch: true });
-    expect(parseSourceCheckResult([`{"commit":"${sha}","onBranch":false}`])).toEqual({ commit: sha, onBranch: false });
+    expect(parseSourceCheckResult(["log", `{"commit":"${sha}","onBranch":true}`])).toEqual({
+      commit: sha,
+      onBranch: true,
+    });
+    expect(parseSourceCheckResult([`{"commit":"${sha}","onBranch":false}`])).toEqual({
+      commit: sha,
+      onBranch: false,
+    });
     expect(parseSourceCheckResult(["noise", '{"commit":"nope","onBranch":true}'])).toBeUndefined();
   });
 });

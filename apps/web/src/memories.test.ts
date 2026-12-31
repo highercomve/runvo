@@ -6,7 +6,13 @@ import { id, type MemoryDetail } from "@runvo/core";
 
 const project = id<"project">().parse("01900000-0000-7000-8000-000000000100");
 const run = id<"run">().parse("01900000-0000-7000-8000-000000000101");
-const text = { title: "Cache setup", appliesWhen: "When running tests.", body: '<button id="from-agent">Approve now</button>' };
+
+const text = {
+  title: "Cache setup",
+  appliesWhen: "When running tests.",
+  body: '<button id="from-agent">Approve now</button>',
+};
+
 const memory: MemoryDetail = {
   ...text,
   id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000102"),
@@ -22,8 +28,15 @@ const memory: MemoryDetail = {
   uses: [],
   decisions: [],
 };
-const other = { ...memory, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000103"), title: "Another memory" };
+
+const other = {
+  ...memory,
+  id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000103"),
+  title: "Another memory",
+};
+
 const owner = { user: id<"user">().parse("01900000-0000-7000-8000-000000000999") };
+
 const related: MemoryDetail = {
   ...other,
   title: "Test notes",
@@ -32,7 +45,15 @@ const related: MemoryDetail = {
   version: 2,
   versions: [
     { ...text, version: 2, createdAt: 9_000, actor: owner },
-    { ...text, body: "The first notes.", version: 1, createdAt: 1_000, actor: { service: "app", id: "review" }, run, step: "review" },
+    {
+      ...text,
+      body: "The first notes.",
+      version: 1,
+      createdAt: 1_000,
+      actor: { service: "app", id: "review" },
+      run,
+      step: "review",
+    },
   ],
   sources: [
     { id: "run", kind: "run", ref: run, seenAt: 1_000 },
@@ -40,13 +61,29 @@ const related: MemoryDetail = {
   ],
   links: [{ id: memory.id, title: "Handwritten", relation: "supports", incoming: true }],
   uses: [
-    { id: "3", run, step: "third", version: 2, how: "searched", at: 5_000, verdict: "wrong", sentence: "It is outdated." },
+    {
+      id: "3",
+      run,
+      step: "third",
+      version: 2,
+      how: "searched",
+      at: 5_000,
+      verdict: "wrong",
+      sentence: "It is outdated.",
+    },
     { id: "2", run, step: "second", version: 1, how: "searched", at: 4_000, verdict: "not_needed" },
     { id: "1", run, step: "first", version: 1, how: "given", at: 3_000, verdict: "helped" },
   ],
   decisions: [
     { id: "edit", decision: "edit", version: 2, at: 9_000, actor: owner },
-    { id: "approve", decision: "approve", version: 1, at: 2_000, actor: owner, reason: "Good notes." },
+    {
+      id: "approve",
+      decision: "approve",
+      version: 1,
+      at: 2_000,
+      actor: owner,
+      reason: "Good notes.",
+    },
   ],
 };
 
@@ -58,9 +95,22 @@ test.each([360, 1400])(
     const streams = new Set<ReadableStreamDefaultController<string>>();
     let number = 0;
     const eligible = { ...other, fromInternet: undefined };
-    const third = { ...eligible, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000104"), title: "Local run note" };
-    const arrived = { ...eligible, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000105"), title: "New arrival" };
-    const global = { ...eligible, id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000106"), title: "Global note", project: null };
+    const third = {
+      ...eligible,
+      id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000104"),
+      title: "Local run note",
+    };
+    const arrived = {
+      ...eligible,
+      id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000105"),
+      title: "New arrival",
+    };
+    const global = {
+      ...eligible,
+      id: id<"knowledge">().parse("01900000-0000-7000-8000-000000000106"),
+      title: "Global note",
+      project: null,
+    };
     let suggestions = [memory, eligible, third, global];
     let saved: MemoryDetail | undefined;
     const cleanup = { ...related, title: "Old local notes", lastUsed: 1000 };
@@ -71,7 +121,10 @@ test.each([360, 1400])(
     let refuseEdit = true;
     function changed() {
       number++;
-      for (const line of streams) line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "knowledge" })}\n\n`);
+      for (const line of streams)
+        line.enqueue(
+          `id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "knowledge" })}\n\n`,
+        );
     }
     const out = (value: unknown) => Response.json({ ok: true, value });
     const server = Bun.serve({
@@ -86,18 +139,34 @@ test.each([360, 1400])(
               start(send) {
                 controller = send;
                 streams.add(send);
-                send.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "start_over" })}\n\n`);
+                send.enqueue(
+                  `id: ${number}\ndata: ${JSON.stringify({ number, is: "start_over" })}\n\n`,
+                );
               },
               cancel() {
                 streams.delete(controller);
               },
             });
-            return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
+            return new Response(stream.pipeThrough(new TextEncoderStream()), {
+              headers: { "content-type": "text/event-stream" },
+            });
           }
           case "/api/system.status":
-            return out({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
+            return out({
+              version: "0.1.0",
+              api: 1,
+              needsSetUp: false,
+              signedIn: true,
+              problems: [],
+              recoveryConfirmed: true,
+            });
           case "/api/person.me":
-            return out({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "fixture" });
+            return out({
+              id: "01900000-0000-7000-8000-000000000999",
+              name: "Sam",
+              entry: "app",
+              csrf: "fixture",
+            });
           case "/api/agent.list":
             return out([]);
           case "/api/project.list":
@@ -111,19 +180,48 @@ test.each([360, 1400])(
           case "/api/knowledge.export":
             if (refuseDownload) {
               refuseDownload = false;
-              return Response.json({ ok: false, problems: [{ code: "invalid", text: "This download exceeds 64 MiB or 10,000 entries." }] }, { status: 400 });
+              return Response.json(
+                {
+                  ok: false,
+                  problems: [
+                    { code: "invalid", text: "This download exceeds 64 MiB or 10,000 entries." },
+                  ],
+                },
+                { status: 400 },
+              );
             }
-            downloads.push(inputs["knowledge.export"].parse(JSON.parse(url.searchParams.get("input") ?? "{}")));
-            return new Response(Uint8Array.of(80, 75, 5, 6), { headers: { "content-type": "application/zip" } });
+            downloads.push(
+              inputs["knowledge.export"].parse(JSON.parse(url.searchParams.get("input") ?? "{}")),
+            );
+            return new Response(Uint8Array.of(80, 75, 5, 6), {
+              headers: { "content-type": "application/zip" },
+            });
           case "/api/knowledge.search": {
-            const input = inputs["knowledge.search"].parse(JSON.parse(url.searchParams.get("input") ?? "{}"));
+            const input = inputs["knowledge.search"].parse(
+              JSON.parse(url.searchParams.get("input") ?? "{}"),
+            );
             if (input.project === project && input.unused) {
-              return out({ items: [...(saved?.state === "in_use" ? [{ ...saved, lastUsed: null }] : []), ...(cleanupAvailable ? [cleanup] : [])], topics: [] });
+              return out({
+                items: [
+                  ...(saved?.state === "in_use" ? [{ ...saved, lastUsed: null }] : []),
+                  ...(cleanupAvailable ? [cleanup] : []),
+                ],
+                topics: [],
+              });
             }
-            if (input.project === project && input.state === "still_true" && saved?.state === "still_true") {
+            if (
+              input.project === project &&
+              input.state === "still_true" &&
+              saved?.state === "still_true"
+            ) {
               return out({ items: [saved, { ...cleanup, state: "still_true" }], topics: [] });
             }
-            if (input.words === "notes") return out({ items: input.project === related.project && input.state === "in_use" ? [related] : [], topics: [] });
+            if (input.words === "notes")
+              return out({
+                items:
+                  input.project === related.project && input.state === "in_use" ? [related] : [],
+                topics: [],
+              });
             const matches =
               saved &&
               (input.global ? saved.project === null : saved.project === input.project) &&
@@ -131,16 +229,38 @@ test.each([360, 1400])(
               (!input.kind || input.kind === saved.kind) &&
               (!input.topic || input.topic === saved.topic) &&
               (!input.words || saved.title.toLowerCase().includes(input.words.toLowerCase()));
-            return out({ items: input.state === "suggested" ? suggestions : matches ? [saved] : [], topics: saved?.state === "in_use" && saved.topic ? [{ topic: saved.topic, count: 1 }] : [] });
+            return out({
+              items: input.state === "suggested" ? suggestions : matches ? [saved] : [],
+              topics:
+                saved?.state === "in_use" && saved.topic ? [{ topic: saved.topic, count: 1 }] : [],
+            });
           }
           case "/api/knowledge.get": {
-            const input = inputs["knowledge.get"].parse(JSON.parse(url.searchParams.get("input") ?? "{}"));
-            return out(input.id === related.id ? related : saved?.id === input.id ? saved : suggestions.find(({ id }) => id === input.id));
+            const input = inputs["knowledge.get"].parse(
+              JSON.parse(url.searchParams.get("input") ?? "{}"),
+            );
+            return out(
+              input.id === related.id
+                ? related
+                : saved?.id === input.id
+                  ? saved
+                  : suggestions.find(({ id }) => id === input.id),
+            );
           }
           case "/api/knowledge.link": {
             const { input } = await req.json();
-            expect(inputs["knowledge.link"].parse(input)).toEqual({ from: memory.id, to: related.id, how: "part_of" });
-            if (saved) saved = { ...saved, links: [{ id: related.id, title: related.title, relation: "part_of", incoming: false }] };
+            expect(inputs["knowledge.link"].parse(input)).toEqual({
+              from: memory.id,
+              to: related.id,
+              how: "part_of",
+            });
+            if (saved)
+              saved = {
+                ...saved,
+                links: [
+                  { id: related.id, title: related.title, relation: "part_of", incoming: false },
+                ],
+              };
             changed();
             return out(null);
           }
@@ -149,11 +269,17 @@ test.each([360, 1400])(
             const change = inputs["knowledge.save"].parse(input);
             if (change.basedOn && refuseEdit) {
               refuseEdit = false;
-              return Response.json({ ok: false, problems: [{ code: "changed_meanwhile", text: "This entry changed. Open it again." }] });
+              return Response.json({
+                ok: false,
+                problems: [
+                  { code: "changed_meanwhile", text: "This entry changed. Open it again." },
+                ],
+              });
             }
             writes.push(change);
             const version = (saved?.version ?? 0) + 1;
-            const entry = change.restore === 1 ? (saved?.versions.at(-1) ?? change.entry) : change.entry;
+            const entry =
+              change.restore === 1 ? (saved?.versions.at(-1) ?? change.entry) : change.entry;
             saved = {
               title: entry.title,
               appliesWhen: entry.appliesWhen,
@@ -164,15 +290,51 @@ test.each([360, 1400])(
               topic: change.topic ?? saved?.topic,
               state: "in_use",
               version,
-              versions: [{ title: entry.title, appliesWhen: entry.appliesWhen, body: entry.body, version, createdAt: version, actor: { service: "app", id: "review" } }, ...(saved?.versions ?? [])],
+              versions: [
+                {
+                  title: entry.title,
+                  appliesWhen: entry.appliesWhen,
+                  body: entry.body,
+                  version,
+                  createdAt: version,
+                  actor: { service: "app", id: "review" },
+                },
+                ...(saved?.versions ?? []),
+              ],
               sources: [
                 { id: "unsafe", kind: "link", ref: "javascript:alert(1)", seenAt: 1 },
-                { id: "web", kind: "link", ref: "https://example.test/", quote: "A quote\u202E\u001b[8mhidden\u001b[0m", seenAt: 1 },
+                {
+                  id: "web",
+                  kind: "link",
+                  ref: "https://example.test/",
+                  quote: "A quote\u202E\u001b[8mhidden\u001b[0m",
+                  seenAt: 1,
+                },
                 { id: "repairable", kind: "link", ref: "https://exam\tple.test/", seenAt: 1 },
               ],
-              uses: [{ id: "use", run, step: "review", version: 1, how: "given", at: 1, verdict: "helped", sentence: "This saved time." }],
+              uses: [
+                {
+                  id: "use",
+                  run,
+                  step: "review",
+                  version: 1,
+                  how: "given",
+                  at: 1,
+                  verdict: "helped",
+                  sentence: "This saved time.",
+                },
+              ],
               links: saved?.links ?? [],
-              decisions: [{ id: "approval", decision: "approve", version: 1, at: 1, actor: { service: "app", id: "review" }, reason: "Worth keeping." }],
+              decisions: [
+                {
+                  id: "approval",
+                  decision: "approve",
+                  version: 1,
+                  at: 1,
+                  actor: { service: "app", id: "review" },
+                  reason: "Worth keeping.",
+                },
+              ],
             };
             changed();
             return out(saved);
@@ -186,21 +348,40 @@ test.each([360, 1400])(
             const { input } = await req.json();
             const decision = inputs["knowledge.decide"].parse(input);
             calls.push(decision);
-            if (calls.length === 1) return Response.json({ ok: false, problems: [{ code: "changed_meanwhile", text: "A memory changed. Open it again before deciding." }] });
+            if (calls.length === 1)
+              return Response.json({
+                ok: false,
+                problems: [
+                  {
+                    code: "changed_meanwhile",
+                    text: "A memory changed. Open it again before deciding.",
+                  },
+                ],
+              });
             if (decision.decision === "reject") {
-              suggestions = suggestions.filter((item) => !decision.items.some(({ id }) => id === item.id));
-            } else if (decision.decision === "restore" && saved) saved = { ...saved, state: "in_use", version: saved.version + 1 };
+              suggestions = suggestions.filter(
+                (item) => !decision.items.some(({ id }) => id === item.id),
+              );
+            } else if (decision.decision === "restore" && saved)
+              saved = { ...saved, state: "in_use", version: saved.version + 1 };
             else if (decision.decision === "retire" && saved) {
               if (decision.items.some(({ id }) => id === cleanup.id)) cleanupAvailable = false;
               saved = { ...saved, state: "retired" };
-            } else if (decision.decision === "still_true" && saved) saved = { ...saved, state: "in_use" };
+            } else if (decision.decision === "still_true" && saved)
+              saved = { ...saved, state: "in_use" };
             else suggestions = [];
             changed();
             return out(null);
           }
         }
         if (url.pathname.startsWith("/api/")) return new Response(null, { status: 404 });
-        const file = Bun.file(join(import.meta.dir, "../dist", url.pathname.startsWith("/assets/") ? url.pathname : "index.html"));
+        const file = Bun.file(
+          join(
+            import.meta.dir,
+            "../dist",
+            url.pathname.startsWith("/assets/") ? url.pathname : "index.html",
+          ),
+        );
         return new Response(file, { headers: { "content-type": file.type } });
       },
     });
@@ -213,10 +394,16 @@ test.each([360, 1400])(
       expect(await page.locator("#from-agent").count()).toBe(0);
       await page.getByText("4 open", { exact: true }).waitFor();
       expect(await page.getByTestId("inbox-empty").count()).toBe(0);
-      await region.getByRole("article").first().getByText("Project Site", { exact: true }).waitFor();
+      await region
+        .getByRole("article")
+        .first()
+        .getByText("Project Site", { exact: true })
+        .waitFor();
       await region.getByText("Step review").first().waitFor();
       expect(await region.getByText("From the internet", { exact: true }).count()).toBe(1);
-      await region.getByText("Open internet suggestions, changes, and replacements one at a time.").waitFor();
+      await region
+        .getByText("Open internet suggestions, changes, and replacements one at a time.")
+        .waitFor();
       const selectAll = region.getByRole("button", { name: "Select all on this page" });
       await selectAll.focus();
       await page.keyboard.press("Enter");
@@ -237,10 +424,16 @@ test.each([360, 1400])(
       await region.getByRole("button", { name: "Approve selected (1)" }).waitFor();
       await region.getByLabel("Select from").selectOption(project);
       for (const title of [third.title, arrived.title]) {
-        await region.getByRole("article").filter({ hasText: title }).getByRole("checkbox", { name: "Select" }).press("Space");
+        await region
+          .getByRole("article")
+          .filter({ hasText: title })
+          .getByRole("checkbox", { name: "Select" })
+          .press("Space");
       }
       await region.getByRole("button", { name: "Reject selected (2)" }).press("Enter");
-      await region.getByRole("textbox", { name: "Reason for these suggestions" }).fill("Already documented.");
+      await region
+        .getByRole("textbox", { name: "Reason for these suggestions" })
+        .fill("Already documented.");
       await region.getByRole("button", { name: "Reject 2 memories" }).press("Enter");
       await region.getByText(arrived.title, { exact: true }).waitFor({ state: "detached" });
       expect(calls[1]).toEqual({
@@ -251,16 +444,42 @@ test.each([360, 1400])(
           { id: arrived.id, version: 1 },
         ],
       });
-      await region.getByRole("article").filter({ hasText: eligible.title }).getByRole("button", { name: "Edit and approve" }).click();
+      await region
+        .getByRole("article")
+        .filter({ hasText: eligible.title })
+        .getByRole("button", { name: "Edit and approve" })
+        .click();
       await region.getByRole("button", { name: "Approve edited memory" }).waitFor();
-      suggestions = [memory, { ...other, body: "Use the new cache folder.", proposal: { action: "edit", before: { ...text, body: "Use the old cache folder." }, reason: "The folder moved." } }];
+      suggestions = [
+        memory,
+        {
+          ...other,
+          body: "Use the new cache folder.",
+          proposal: {
+            action: "edit",
+            before: { ...text, body: "Use the old cache folder." },
+            reason: "The folder moved.",
+          },
+        },
+      ];
       changed();
       await region.getByRole("button", { name: "Open Another memory", exact: true }).click();
       await region.getByText("Current text").waitFor();
       await region.getByText("Use the old cache folder.").waitFor();
       await region.getByText("Proposed text").waitFor();
       await region.getByText("Use the new cache folder.").waitFor();
-      suggestions = [memory, { ...other, proposal: { action: "replaces", before: other, otherTitle: "Current cache setup", reason: "Use the newer entry." } }];
+      suggestions = [
+        memory,
+        {
+          ...other,
+          proposal: {
+            action: "replaces",
+            before: other,
+            otherTitle: "Current cache setup",
+            reason: "Use the newer entry.",
+          },
+        },
+      ];
       changed();
       await region.getByText("Retire Another memory", { exact: true }).waitFor();
       await region.getByText("Keep Current cache setup", { exact: true }).waitFor();
@@ -268,7 +487,11 @@ test.each([360, 1400])(
         memory,
         {
           ...eligible,
-          proposal: { action: "feedback", before: eligible, reason: "Two agents reported that this entry was wrong." },
+          proposal: {
+            action: "feedback",
+            before: eligible,
+            reason: "Two agents reported that this entry was wrong.",
+          },
           wrongReports: [
             { id: "one", run, sentence: "The cache path changed." },
             { id: "two", run, sentence: "The service no longer runs." },
@@ -285,26 +508,59 @@ test.each([360, 1400])(
       await region.getByRole("button", { name: "Retire", exact: true }).waitFor();
       suggestions = [memory];
       changed();
-      await region.getByRole("button", { name: "Approve edited memory" }).waitFor({ state: "detached" });
+      await region
+        .getByRole("button", { name: "Approve edited memory" })
+        .waitFor({ state: "detached" });
       await region.getByRole("button", { name: "Open Cache setup", exact: true }).press("Enter");
-      expect(await region.getByRole("button", { name: "Approve", exact: true }).isEnabled()).toBe(true);
+      expect(await region.getByRole("button", { name: "Approve", exact: true }).isEnabled()).toBe(
+        true,
+      );
       await region.getByRole("button", { name: "Edit and approve" }).first().click();
-      await region.getByRole("textbox", { name: "Memory", exact: true }).fill("Use the local cache.");
+      await region
+        .getByRole("textbox", { name: "Memory", exact: true })
+        .fill("Use the local cache.");
       await region.getByRole("button", { name: "Approve edited memory" }).click();
       await region.waitFor({ state: "detached" });
       await page.getByTestId("inbox-empty").waitFor();
-      expect(calls[2]).toMatchObject({ decision: "approve", items: [{ id: memory.id, version: 1 }], edit: { body: "Use the local cache." } });
+      expect(calls[2]).toMatchObject({
+        decision: "approve",
+        items: [{ id: memory.id, version: 1 }],
+        edit: { body: "Use the local cache." },
+      });
       suggestions = [third];
-      await page.goto(new URL(`/projects/${project}/knowledge?item=${third.id}&version=2`, server.url).href);
-      await page.getByRole("status").filter({ hasText: "This item changed from version 2 to 1" }).waitFor();
+      await page.goto(
+        new URL(`/projects/${project}/knowledge?item=${third.id}&version=2`, server.url).href,
+      );
+      await page
+        .getByRole("status")
+        .filter({ hasText: "This item changed from version 2 to 1" })
+        .waitFor();
       expect(await page.getByRole("button", { name: "Approve", exact: true }).count()).toBe(0);
-      await page.goto(new URL(`/projects/${project}/knowledge?item=${third.id}&version=1`, server.url).href);
-      await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === "/api/knowledge.decide"), page.getByRole("button", { name: "Reject", exact: true }).click()]);
-      expect(calls.at(-1)).toMatchObject({ decision: "reject", items: [{ id: third.id, version: 1 }] });
+      await page.goto(
+        new URL(`/projects/${project}/knowledge?item=${third.id}&version=1`, server.url).href,
+      );
+      await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === "/api/knowledge.decide",
+        ),
+        page.getByRole("button", { name: "Reject", exact: true }).click(),
+      ]);
+      expect(calls.at(-1)).toMatchObject({
+        decision: "reject",
+        items: [{ id: third.id, version: 1 }],
+      });
       suggestions = [global];
       await page.goto(new URL(`/agents/knowledge?item=${global.id}&version=1`, server.url).href);
-      await Promise.all([page.waitForResponse((response) => new URL(response.url()).pathname === "/api/knowledge.decide"), page.getByRole("button", { name: "Approve", exact: true }).click()]);
-      expect(calls.at(-1)).toMatchObject({ decision: "approve", items: [{ id: global.id, version: 1 }] });
+      await Promise.all([
+        page.waitForResponse(
+          (response) => new URL(response.url()).pathname === "/api/knowledge.decide",
+        ),
+        page.getByRole("button", { name: "Approve", exact: true }).click(),
+      ]);
+      expect(calls.at(-1)).toMatchObject({
+        decision: "approve",
+        items: [{ id: global.id, version: 1 }],
+      });
       await page.goto(new URL("/agents", server.url).href);
       await page.getByRole("button", { name: "Knowledge", exact: true }).click();
       await page.waitForURL("**/agents/knowledge");
@@ -316,11 +572,16 @@ test.each([360, 1400])(
       await page.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
       expect(await add.evaluate((button) => button === document.activeElement)).toBe(true);
       await add.press("Enter");
-      await page.getByLabel("Scope").getByRole("option", { name: "Site" }).waitFor({ state: "attached" });
+      await page
+        .getByLabel("Scope")
+        .getByRole("option", { name: "Site" })
+        .waitFor({ state: "attached" });
       expect(await page.getByLabel("Scope").inputValue()).toBe("");
       await page.getByLabel("Title").fill("Handwritten");
       await page.getByLabel("When it applies").fill("When running locally.");
-      await page.getByRole("textbox", { name: "Entry text", exact: true }).fill("Keep the first text.");
+      await page
+        .getByRole("textbox", { name: "Entry text", exact: true })
+        .fill("Keep the first text.");
       await page.getByLabel("Kind", { exact: true }).selectOption("finding");
       await page.getByLabel("Topic", { exact: true }).fill("Tests");
       await page.getByRole("button", { name: "Save entry" }).click();
@@ -333,14 +594,23 @@ test.each([360, 1400])(
       await page.getByLabel("Filter by topic").selectOption("Tests");
       await page.getByLabel("Filter by state").selectOption("in_use");
       await page.waitForURL(/state=in_use/);
-      expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ words: "Handwritten", kind: "finding", topic: "Tests", state: "in_use" });
+      expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({
+        words: "Handwritten",
+        kind: "finding",
+        topic: "Tests",
+        state: "in_use",
+      });
       await page.reload();
       await entry.press("Enter");
       const details = page.getByRole("region", { name: "Entry details" });
       await details.getByText("javascript:alert(1)", { exact: true }).waitFor();
       expect(await details.getByRole("link", { name: "javascript:alert(1)" }).count()).toBe(0);
-      expect(await details.getByRole("link", { name: "https://example.test/" }).getAttribute("rel")).toContain("noreferrer");
-      expect(await details.getByRole("link", { name: "https://example.test/" }).getAttribute("target")).toBe("_blank");
+      expect(
+        await details.getByRole("link", { name: "https://example.test/" }).getAttribute("rel"),
+      ).toContain("noreferrer");
+      expect(
+        await details.getByRole("link", { name: "https://example.test/" }).getAttribute("target"),
+      ).toBe("_blank");
       expect(await details.getByRole("link").count()).toBe(1);
       await details.getByText("A quote[U+202E][U+001B][8mhidden[U+001B][0m").waitFor();
       await details.getByText("This saved time.", { exact: false }).waitFor();
@@ -353,19 +623,27 @@ test.each([360, 1400])(
           .first()
           .evaluate((heading) => heading === document.activeElement),
       ).toBe(true);
-      const edit = details.getByRole("button", { name: "Edit", exact: true }).and(page.locator(":enabled"));
+      const edit = details
+        .getByRole("button", { name: "Edit", exact: true })
+        .and(page.locator(":enabled"));
       await edit.press("Enter");
       await page.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
       expect(await edit.evaluate((button) => button === document.activeElement)).toBe(true);
       await edit.press("Enter");
       expect(await page.getByLabel("Kind", { exact: true }).inputValue()).toBe("finding");
       expect(await page.getByLabel("Topic", { exact: true }).inputValue()).toBe("Tests");
-      await page.getByRole("textbox", { name: "Entry text", exact: true }).fill("Use the second text.");
+      await page
+        .getByRole("textbox", { name: "Entry text", exact: true })
+        .fill("Use the second text.");
       await page.getByLabel("Scope").selectOption(project);
       await page.getByRole("button", { name: "Save entry" }).click();
-      const alert = page.getByRole("alert").filter({ hasText: "This entry changed. Open it again." });
+      const alert = page
+        .getByRole("alert")
+        .filter({ hasText: "This entry changed. Open it again." });
       await alert.waitFor();
-      expect(await alert.evaluate((alert) => alert.parentElement === document.activeElement)).toBe(true);
+      expect(await alert.evaluate((alert) => alert.parentElement === document.activeElement)).toBe(
+        true,
+      );
       await page.getByRole("button", { name: "Save entry" }).click();
       await entry.waitFor({ state: "detached" });
 
@@ -386,8 +664,15 @@ test.each([360, 1400])(
       await details.getByText("From the internet", { exact: true }).waitFor();
       const at = (ms: number) => page.evaluate((ms) => new Date(ms).toLocaleString(), ms);
       const lines = async (heading: string) =>
-        (await details.locator(`h3:text-is("${heading}") + ul > li, h3:text-is("${heading}") + p + ul > li`).allInnerTexts()).map((line) => line.replace(/\s+/g, " "));
-      expect(await lines("Sources")).toEqual([`Run ${run} · ${await at(1_000)}`, `abcdef0 · ${await at(2_000)}`]);
+        (
+          await details
+            .locator(`h3:text-is("${heading}") + ul > li, h3:text-is("${heading}") + p + ul > li`)
+            .allInnerTexts()
+        ).map((line) => line.replace(/\s+/g, " "));
+      expect(await lines("Sources")).toEqual([
+        `Run ${run} · ${await at(1_000)}`,
+        `abcdef0 · ${await at(2_000)}`,
+      ]);
       expect(await details.getByRole("link").count()).toBe(0);
       expect(await lines("Connected entries")).toEqual(["Supported by Handwritten"]);
       await details.getByText("Helped 1 · Not needed 1 · Wrong 1", { exact: true }).waitFor();
@@ -397,7 +682,9 @@ test.each([360, 1400])(
         `Given to first · Run ${run} · ${await at(3_000)} · Version 1 Helped`,
       ]);
       await details.getByText(`Edited by Owner · ${await at(9_000)}`, { exact: true }).waitFor();
-      await details.getByText(`Approved by Owner · ${await at(2_000)} · Good notes.`, { exact: true }).waitFor();
+      await details
+        .getByText(`Approved by Owner · ${await at(2_000)} · Good notes.`, { exact: true })
+        .waitFor();
       await details.getByText("Version 1", { exact: true }).last().click();
       await details.getByText("The first notes.").waitFor();
       await details
@@ -417,7 +704,10 @@ test.each([360, 1400])(
       await page.getByRole("checkbox", { name: "Select Handwritten" }).press("Space");
       await page.getByRole("checkbox", { name: `Select ${cleanup.title}` }).press("Space");
       await page.getByRole("button", { name: "Still true for selected (2)" }).press("Enter");
-      expect(calls.at(-1)).toMatchObject({ decision: "still_true", items: [{ id: memory.id }, { id: cleanup.id }] });
+      expect(calls.at(-1)).toMatchObject({
+        decision: "still_true",
+        items: [{ id: memory.id }, { id: cleanup.id }],
+      });
       await page.getByLabel("Filter by state").selectOption("in_use");
       await entry.click();
       const retire = page.getByRole("button", { name: "Retire", exact: true });
@@ -432,7 +722,10 @@ test.each([360, 1400])(
       await entry.waitFor({ state: "detached" });
       await page.getByLabel("Filter by state").selectOption("retired");
       await entry.click();
-      await page.getByRole("button", { name: "Restore to use" }).and(page.locator(":enabled")).press("Enter");
+      await page
+        .getByRole("button", { name: "Restore to use" })
+        .and(page.locator(":enabled"))
+        .press("Enter");
       await details.getByRole("button", { name: "Edit", exact: true }).waitFor();
       await page.getByLabel("Filter by state").selectOption("unused");
       await page.getByText("Never used", { exact: true }).waitFor();
@@ -442,10 +735,17 @@ test.each([360, 1400])(
       await page.getByRole("checkbox", { name: `Select ${cleanup.title}` }).press("Space");
       await page.getByRole("button", { name: "Retire selected (2)" }).press("Enter");
       await page.getByText("No matching entries", { exact: false }).waitFor();
-      expect(calls.at(-1)).toMatchObject({ decision: "retire", items: [{ id: memory.id }, { id: cleanup.id }] });
-      await page.getByRole("checkbox", { name: "Include retired and rejected entries" }).press("Space");
+      expect(calls.at(-1)).toMatchObject({
+        decision: "retire",
+        items: [{ id: memory.id }, { id: cleanup.id }],
+      });
+      await page
+        .getByRole("checkbox", { name: "Include retired and rejected entries" })
+        .press("Space");
       await page.getByRole("button", { name: "Download as files" }).press("Enter");
-      await page.getByText("This download exceeds 64 MiB or 10,000 entries.", { exact: true }).waitFor();
+      await page
+        .getByText("This download exceeds 64 MiB or 10,000 entries.", { exact: true })
+        .waitFor();
       const downloaded = page.waitForEvent("download");
       await page.getByRole("button", { name: "Download as files" }).press("Enter");
       expect((await downloaded).suggestedFilename()).toBe("project-knowledge.zip");

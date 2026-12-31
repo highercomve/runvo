@@ -3,7 +3,10 @@ import { type RunId, type RunState, id as runvoId } from "@runvo/core";
 import { askIdOf, fakeVault } from "@runvo/fakes";
 import { addOwner, makeWorld, pipeline, request, savePipeline, script, who } from "./world.test";
 
-const answer = (fixed: boolean) => ({ says: JSON.stringify({ fixed, why: fixed ? "Repaired the cause." : "Unrelated failure." }) });
+const answer = (fixed: boolean) => ({
+  says: JSON.stringify({ fixed, why: fixed ? "Repaired the cause." : "Unrelated failure." }),
+});
+
 const group = (tolerate: boolean, mustPass = "types") =>
   pipeline(
     script("prep"),
@@ -28,9 +31,15 @@ const group = (tolerate: boolean, mustPass = "types") =>
 `,
     ),
   );
+
 const publishedFile = runvoId<"file">().parse;
 const resultScript = (step: string) => step.includes("CHECK_0");
-async function setup(world: ReturnType<typeof makeWorld>, yaml: string, prepare?: (app: ReturnType<typeof world.live>) => Promise<void>) {
+
+async function setup(
+  world: ReturnType<typeof makeWorld>,
+  yaml: string,
+  prepare?: (app: ReturnType<typeof world.live>) => Promise<void>,
+) {
   const app = world.live();
   addOwner(world);
   await prepare?.(app);
@@ -45,14 +54,20 @@ async function setup(world: ReturnType<typeof makeWorld>, yaml: string, prepare?
     if (!result.ok) throw new Error("No run view");
     return result.value;
   };
+
   const press = async (button: "stop_run" | "restart_step" | "continue_anyway", step?: string) => {
     const { basis } = await view();
-    expect((await runs["run.press"](who, { id: run, button, step, basis }, request(button))).ok).toBe(true);
+    expect(
+      (await runs["run.press"](who, { id: run, button, step, basis }, request(button))).ok,
+    ).toBe(true);
   };
+
   const until = async (state: RunState) => {
     expect(await world.pass(450, () => world.facts(run).state === state)).toBe(true);
   };
-  const launches = (name: string) => [...world.runner.executions.values()].filter(({ spec }) => spec.owner.endsWith(`/${name}`));
+
+  const launches = (name: string) =>
+    [...world.runner.executions.values()].filter(({ spec }) => spec.owner.endsWith(`/${name}`));
   return { run, view, press, until, launches, services: app.services };
 }
 
@@ -62,8 +77,14 @@ test("passing checks start no fix and keep the group files and lookups", async (
   await until("succeeded");
   expect(launches("checks-fix-1")).toHaveLength(0);
   expect(launches("checks-result")).toHaveLength(0);
-  expect(launches("after")[0]?.spec).toMatchObject({ env: { STATUS: "succeeded", RESULT: "rules" }, files: { from: launches("prep")[0]?.files } });
-  expect((await view()).steps.find(({ name }) => name === "checks-fix-1")).toMatchObject({ state: "skipped", reason: "No fix needed" });
+  expect(launches("after")[0]?.spec).toMatchObject({
+    env: { STATUS: "succeeded", RESULT: "rules" },
+    files: { from: launches("prep")[0]?.files },
+  });
+  expect((await view()).steps.find(({ name }) => name === "checks-fix-1")).toMatchObject({
+    state: "skipped",
+    reason: "No fix needed",
+  });
 });
 
 test("a repair gets the group input, passes its files to the rechecks, and later steps see the repaired check", async () => {
@@ -75,15 +96,27 @@ test("a repair gets the group input, passes its files to the rechecks, and later
   );
   const { until, launches, view, press } = await setup(world, group(false, "rules"));
   await until("succeeded");
-  expect(launches("checks-fix-1")[0]?.spec.files).toMatchObject({ from: launches("prep")[0]?.files, siblings: { rules: launches("rules")[0]?.files, types: launches("types")[0]?.files } });
+  expect(launches("checks-fix-1")[0]?.spec.files).toMatchObject({
+    from: launches("prep")[0]?.files,
+    siblings: { rules: launches("rules")[0]?.files, types: launches("types")[0]?.files },
+  });
   const repairedFiles = launches("checks-fix-1")[0]?.files;
-  if (!repairedFiles || repairedFiles === "copy" || repairedFiles === "none") throw new Error("The repair did not publish files");
+  if (!repairedFiles || repairedFiles === "copy" || repairedFiles === "none")
+    throw new Error("The repair did not publish files");
   expect(launches("rules-2")[0]?.spec.files.from).toBe(repairedFiles);
-  expect(launches("after")[0]?.spec.files.siblings).toEqual({ rules: publishedFile(launches("rules-2")[0]?.files), types: publishedFile(launches("types-2")[0]?.files) });
-  expect(launches("after")[0]?.spec).toMatchObject({ env: { STATUS: "succeeded", RESULT: "rules 2" }, files: { from: launches("checks-fix-1")[0]?.files } });
+  expect(launches("after")[0]?.spec.files.siblings).toEqual({
+    rules: publishedFile(launches("rules-2")[0]?.files),
+    types: publishedFile(launches("types-2")[0]?.files),
+  });
+  expect(launches("after")[0]?.spec).toMatchObject({
+    env: { STATUS: "succeeded", RESULT: "rules 2" },
+    files: { from: launches("checks-fix-1")[0]?.files },
+  });
   expect(launches("checks-fix-2")).toHaveLength(0);
   const done = await view();
-  expect(done.steps.find(({ name }) => name === "checks-fix-1")).toMatchObject({ fix: { fixed: true, why: "Repaired the cause." } });
+  expect(done.steps.find(({ name }) => name === "checks-fix-1")).toMatchObject({
+    fix: { fixed: true, why: "Repaired the cause." },
+  });
   expect(done.progress.some(({ state }) => state === "failed")).toBe(false);
   await press("restart_step", "rules-2");
   await until("succeeded");
@@ -96,7 +129,10 @@ test("a repair gets the group input, passes its files to the rechecks, and later
   await until("succeeded");
   expect(launches("checks-fix-1")).toHaveLength(1);
   expect(launches("types")).toHaveLength(1);
-  expect(launches("after")[2]?.spec).toMatchObject({ env: { RESULT: "rules 4" }, files: { from: launches("prep")[0]?.files } });
+  expect(launches("after")[2]?.spec).toMatchObject({
+    env: { RESULT: "rules 4" },
+    files: { from: launches("prep")[0]?.files },
+  });
 });
 
 for (const tolerate of [false, true]) {
@@ -113,7 +149,11 @@ for (const tolerate of [false, true]) {
     expect(launches("checks-fix-2")).toHaveLength(1);
     expect(launches("rules-3")).toHaveLength(1);
     if (!tolerate) {
-      expect(launches("checks-result")[0]?.spec).toMatchObject({ hosts: [], secrets: [], env: { CHECK_0: "failed", CHECK_1: "succeeded" } });
+      expect(launches("checks-result")[0]?.spec).toMatchObject({
+        hosts: [],
+        secrets: [],
+        env: { CHECK_0: "failed", CHECK_1: "succeeded" },
+      });
       expect(launches("after")).toHaveLength(0);
       await press("continue_anyway", "checks-result");
       await until("succeeded");
@@ -121,9 +161,19 @@ for (const tolerate of [false, true]) {
       expect(launches("checks-result")).toHaveLength(0);
       expect((await view()).compiled.steps.some(({ fixResult }) => fixResult)).toBe(false);
     }
-    expect(launches("after")[0]?.spec.env).toMatchObject({ STATUS: "failed", RESULT: "", RUNVO_FAILED_SIBLINGS: "rules" });
-    expect(launches("after")[0]?.spec.files.siblings.rules).toBe(publishedFile(launches("rules-3")[0]?.files));
-    expect((await view()).progress.filter(({ continuedAnyway }) => continuedAnyway).map(({ name }) => name)).toEqual(tolerate ? ["rules-3"] : ["rules-3", "checks-result"]);
+    expect(launches("after")[0]?.spec.env).toMatchObject({
+      STATUS: "failed",
+      RESULT: "",
+      RUNVO_FAILED_SIBLINGS: "rules",
+    });
+    expect(launches("after")[0]?.spec.files.siblings.rules).toBe(
+      publishedFile(launches("rules-3")[0]?.files),
+    );
+    expect(
+      (await view()).progress
+        .filter(({ continuedAnyway }) => continuedAnyway)
+        .map(({ name }) => name),
+    ).toEqual(tolerate ? ["rules-3"] : ["rules-3", "checks-result"]);
   });
 }
 
@@ -140,15 +190,23 @@ test("fixed false stops further rounds and keeps the first failure", async () =>
   expect(launches("checks-fix-2")).toHaveLength(0);
   expect(launches("checks-result")[0]?.spec.env.CHECK_0).toBe("failed");
   const done = await view();
-  expect(done.steps.find(({ name }) => name === "checks-fix-1")).toMatchObject({ fix: { fixed: false, why: "Unrelated failure." } });
-  expect(done.steps.find(({ name }) => name === "checks-fix-2")).toMatchObject({ state: "skipped", reason: "The agent made no fix." });
+  expect(done.steps.find(({ name }) => name === "checks-fix-1")).toMatchObject({
+    fix: { fixed: false, why: "Unrelated failure." },
+  });
+  expect(done.steps.find(({ name }) => name === "checks-fix-2")).toMatchObject({
+    state: "skipped",
+    reason: "The agent made no fix.",
+  });
 });
 
 test("an unclear check blocks any fix", async () => {
   const world = makeWorld((name) => (name === "rules" ? "unknown" : { success: true }));
   const { until, launches, view } = await setup(world, group(false));
   await until("failed");
-  expect((await view()).steps.find(({ name }) => name === "rules")).toMatchObject({ state: "lost", continuedAnyway: false });
+  expect((await view()).steps.find(({ name }) => name === "rules")).toMatchObject({
+    state: "lost",
+    continuedAnyway: false,
+  });
   expect(launches("checks-fix-1")).toHaveLength(0);
 });
 
@@ -160,7 +218,11 @@ test("Stop during a repair never starts the rechecks", async () => {
     () => ({ holds: true }),
   );
   const { until, launches, press } = await setup(world, group(false));
-  expect(await world.pass(250, () => [...world.cli.conversations.values()].some((messages) => messages.length > 0))).toBe(true);
+  expect(
+    await world.pass(250, () =>
+      [...world.cli.conversations.values()].some((messages) => messages.length > 0),
+    ),
+  ).toBe(true);
   await press("stop_run");
   await until("stopped");
   expect(launches("rules-2")).toHaveLength(0);
@@ -186,7 +248,15 @@ test("the fixing agent only gets the masked recent log and never expands lookups
       ),
     ),
     async ({ services }) => {
-      expect((await services.connections["secret.save"](who, { name: "HIDDEN", value: standIn }, request("secret"))).ok).toBe(true);
+      expect(
+        (
+          await services.connections["secret.save"](
+            who,
+            { name: "HIDDEN", value: standIn },
+            request("secret"),
+          )
+        ).ok,
+      ).toBe(true);
     },
   );
   expect(await world.pass(250, () => launches("rules").length > 0)).toBe(true);
@@ -229,7 +299,9 @@ test("repair evidence keeps the newest 90 KB across logs, with 30 KB per check",
 ${checkNames.map((name) => `      - { id: ${name}, type: script, image: alpine:3, run: "./${name}.sh", continue_on_error: true }`).join("\n")}
 `);
   const { until, launches } = await setup(world, yaml);
-  expect(await world.pass(250, () => checkNames.every((name) => launches(name).length === 1))).toBe(true);
+  expect(await world.pass(250, () => checkNames.every((name) => launches(name).length === 1))).toBe(
+    true,
+  );
   for (const name of checkNames.toReversed()) {
     const execution = launches(name)[0]?.spec.execution;
     if (!execution) throw new Error("Missing check");
@@ -238,7 +310,11 @@ ${checkNames.map((name) => `      - { id: ${name}, type: script, image: alpine:3
   }
   await until("succeeded");
   const text = [...world.cli.conversations.values()].flat().join("\n");
-  const lengths = checkNames.map((name) => text.match(new RegExp(`"${name}+"`, "g"))?.reduce((max, entry) => Math.max(max, entry.length - 2), 0));
+  const lengths = checkNames.map((name) =>
+    text
+      .match(new RegExp(`"${name}+"`, "g"))
+      ?.reduce((max, entry) => Math.max(max, entry.length - 2), 0),
+  );
   expect(lengths).toEqual([1, 29_999, 29_999, 29_999]);
 });
 
@@ -271,17 +347,29 @@ ${groupRepair ? "" : "        fix: { agent: claude }\n"}`,
     const first = launches("rules")[0];
     const repair = launches(groupRepair ? "checks-fix-1" : "rules-fix-1")[0];
     expect(first?.spec.files.siblings).toEqual({ web: publishedFile(launches("web")[0]?.files) });
-    expect(repair?.spec.files.siblings).toEqual({ gen: published, rules: publishedFile(first?.files) });
+    expect(repair?.spec.files.siblings).toEqual({
+      gen: published,
+      rules: publishedFile(first?.files),
+    });
     expect(launches("gen")).toHaveLength(1);
     const after = launches("after")[0]?.spec;
     if (groupRepair) {
       expect(repair?.spec.files.from).toBe("empty");
-      expect(after).toMatchObject({ files: { from: published, siblings: { gen: published, rules: first?.files } }, env: { RUNVO_FAILED_SIBLINGS: "rules" } });
+      expect(after).toMatchObject({
+        files: { from: published, siblings: { gen: published, rules: first?.files } },
+        env: { RUNVO_FAILED_SIBLINGS: "rules" },
+      });
     } else {
       const recheck = launches("rules-2")[0];
       expect(repair?.spec.files.from).toBe(published);
-      expect(recheck?.spec.files).toMatchObject({ from: repair?.files, siblings: { web: launches("web")[0]?.files } });
-      expect(after?.files).toMatchObject({ from: repair?.files, siblings: { gen: published, rules: recheck?.files } });
+      expect(recheck?.spec.files).toMatchObject({
+        from: repair?.files,
+        siblings: { web: launches("web")[0]?.files },
+      });
+      expect(after?.files).toMatchObject({
+        from: repair?.files,
+        siblings: { gen: published, rules: recheck?.files },
+      });
       expect(after?.env.RUNVO_FAILED_SIBLINGS).toBeUndefined();
     }
   });
@@ -294,16 +382,26 @@ test("an approval shows the original check name with the last round's output", a
     undefined,
     () => answer(true),
   );
-  const yaml = pipeline(script("rules", "    fix: { agent: claude }\n"), "  - { id: approve, type: approval, message: Proceed?, show: [steps.rules.output] }\n");
+  const yaml = pipeline(
+    script("rules", "    fix: { agent: claude }\n"),
+    "  - { id: approve, type: approval, message: Proceed?, show: [steps.rules.output] }\n",
+  );
   const { until, view } = await setup(world, yaml);
   await until("waiting");
-  expect((await view()).steps.find(({ name }) => name === "approve")?.approval?.shown).toEqual([{ name: "steps.rules.output", value: "round 2" }]);
-  expect(world.store.read((tx) => tx.table("asks").find({ kind: "approval" })[0]?.parts?.results)).toEqual([{ name: "steps.rules.output", value: "round 2" }]);
+  expect((await view()).steps.find(({ name }) => name === "approve")?.approval?.shown).toEqual([
+    { name: "steps.rules.output", value: "round 2" },
+  ]);
+  expect(
+    world.store.read((tx) => tx.table("asks").find({ kind: "approval" })[0]?.parts?.results),
+  ).toEqual([{ name: "steps.rules.output", value: "round 2" }]);
 });
 
 test("a lost check with replay consent still waits for the owner", async () => {
   const world = makeWorld(() => "unknown");
-  const { until, launches, view } = await setup(world, pipeline(script("rules", "    replay_safe: true\n    fix: { agent: claude }\n")));
+  const { until, launches, view } = await setup(
+    world,
+    pipeline(script("rules", "    replay_safe: true\n    fix: { agent: claude }\n")),
+  );
   await until("failed");
   expect(launches("rules")).toHaveLength(1);
   expect(launches("rules-fix-1")).toHaveLength(0);
@@ -317,23 +415,55 @@ test("a replacing conversation gets the original repair instructions and evidenc
     (backend) => ({
       async launch(spec) {
         const launched = await backend.launch(spec);
-        if (spec.agent?.session === "session 1") world.runner.end(spec.execution, { success: false });
+        if (spec.agent?.session === "session 1")
+          world.runner.end(spec.execution, { success: false });
         return launched;
       },
     }),
     undefined,
-    (heard) => (heard[0]?.startsWith("Repair the cause") ? { asks: [question], holds: true } : answer(false)),
+    (heard) =>
+      heard[0]?.startsWith("Repair the cause") ? { asks: [question], holds: true } : answer(false),
   );
-  const { until, launches, services, run } = await setup(world, pipeline(script("rules", "    fix: { agent: claude, prompt: Keep the rules. }\n    continue_on_error: true\n")));
+  const { until, launches, services, run } = await setup(
+    world,
+    pipeline(
+      script(
+        "rules",
+        "    fix: { agent: claude, prompt: Keep the rules. }\n    continue_on_error: true\n",
+      ),
+    ),
+  );
   const ask = askIdOf(question);
-  expect(await world.pass(450, () => world.store.read((tx) => tx.table("asks").get(ask)?.state === "open"))).toBe(true);
+  expect(
+    await world.pass(450, () =>
+      world.store.read((tx) => tx.table("asks").get(ask)?.state === "open"),
+    ),
+  ).toBe(true);
   const execution = launches("rules-fix-1")[0]?.spec.execution;
   if (!execution) throw new Error("No fixing agent");
-  world.runner.shims.get(execution)?.emit({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 0, open: [], failed: [] }, used: { calls: 0, milliseconds: 0 } });
+  world.runner.shims.get(execution)?.emit({
+    is: "turn_ended",
+    turn: 1,
+    how: "normal",
+    calls: { total: 0, open: [], failed: [] },
+    used: { calls: 0, milliseconds: 0 },
+  });
   await until("waiting");
   await services.agents.rest();
-  expect(await world.pass(450, () => world.facts(run).attempts.some(({ step, quiet }) => step === "rules-fix-1" && quiet))).toBe(true);
-  expect((await services.inbox["inbox.answer"](who, { id: ask, text: "Only the source." }, request("fix-answer"))).ok).toBe(true);
+  expect(
+    await world.pass(450, () =>
+      world.facts(run).attempts.some(({ step, quiet }) => step === "rules-fix-1" && quiet),
+    ),
+  ).toBe(true);
+  expect(
+    (
+      await services.inbox["inbox.answer"](
+        who,
+        { id: ask, text: "Only the source." },
+        request("fix-answer"),
+      )
+    ).ok,
+  ).toBe(true);
   expect(await world.pass(3000, () => world.cli.conversations.size === 2)).toBe(true);
   await until("succeeded");
   const newPrompt = world.cli.conversations.get("session 2")?.[0];

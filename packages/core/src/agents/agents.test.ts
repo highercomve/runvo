@@ -1,14 +1,32 @@
 import { expect, test } from "bun:test";
-import { type AgentEvent, type AgentHistory, type AgentJob, type AgentSettings, type AgentSpoolEvent, id } from "../types";
+import {
+  type AgentEvent,
+  type AgentHistory,
+  type AgentJob,
+  type AgentSettings,
+  type AgentSpoolEvent,
+  id,
+} from "../types";
 import { agentLeft, agentRules, agentText, quotaDelay } from "./index";
 
 const minute = 60_000;
 const uuid = (number: number) => `01890f3d-4f4a-7000-8000-${String(number).padStart(12, "0")}`;
 const ask = (number: number) => id<"ask">().parse(uuid(number));
-type Spool = AgentSpoolEvent extends infer Event ? (Event extends AgentSpoolEvent ? Omit<Event, "at" | "number"> : never) : never;
+
+type Spool = AgentSpoolEvent extends infer Event
+  ? Event extends AgentSpoolEvent
+    ? Omit<Event, "at" | "number">
+    : never
+  : never;
 
 function agent(options: Partial<AgentSettings> = {}) {
-  const settings: AgentSettings = { interactive: false, waitMs: 5_000, onTimeout: "fail", callLimit: 3, ...options };
+  const settings: AgentSettings = {
+    interactive: false,
+    waitMs: 5_000,
+    onTimeout: "fail",
+    callLimit: 3,
+    ...options,
+  };
   let generated = 1_000;
   let sequence = 0;
   let now = 0;
@@ -19,15 +37,34 @@ function agent(options: Partial<AgentSettings> = {}) {
     facts = result.facts;
     return result.jobs;
   }
-  const spool = (event: Spool, at = now) => next({ is: "spool", event: { ...event, number: ++sequence, at } });
+
+  const spool = (event: Spool, at = now) =>
+    next({ is: "spool", event: { ...event, number: ++sequence, at } });
+
   const launch = () => {
     sequence = 0;
     next({ is: "launch" });
     return spool({ is: "ready", session: "session-1" });
   };
-  const begin = (turn: number) => spool({ is: "turn_began", turn, message: facts.command?.wire.id });
-  const ended = (turn: number, how: "normal" | "error" | "work_limit" | "quota" | "sign_in", total: number, open: string[] = [], failed: string[] = [], until?: number) =>
-    spool({ is: "turn_ended", turn, how, calls: { total, open, failed }, ...(until !== undefined && { until }) });
+
+  const begin = (turn: number) =>
+    spool({ is: "turn_began", turn, message: facts.command?.wire.id });
+
+  const ended = (
+    turn: number,
+    how: "normal" | "error" | "work_limit" | "quota" | "sign_in",
+    total: number,
+    open: string[] = [],
+    failed: string[] = [],
+    until?: number,
+  ) =>
+    spool({
+      is: "turn_ended",
+      turn,
+      how,
+      calls: { total, open, failed },
+      ...(until !== undefined && { until }),
+    });
   return {
     get facts() {
       return facts;
@@ -60,13 +97,24 @@ test("a full lifetime request budget refuses questions and denies permissions wi
   a.launch();
   a.begin(1);
   const memories = { open: 0, all: 200 };
-  expect(a.spool({ is: "asks", ask: ask(1), kind: "question", text: "One more?", memories })).toEqual([]);
+  expect(
+    a.spool({ is: "asks", ask: ask(1), kind: "question", text: "One more?", memories }),
+  ).toEqual([]);
   expect(a.facts.waits).toEqual([]);
-  const jobs = a.spool({ is: "asks", ask: ask(2), kind: "permission", text: "Run one more command?", memories });
+  const jobs = a.spool({
+    is: "asks",
+    ask: ask(2),
+    kind: "permission",
+    text: "Run one more command?",
+    memories,
+  });
   expect(jobs.some(({ do: action }) => action === "agent_open")).toBe(false);
   expect(command(jobs)).toMatchObject({ do: "decide", ask: ask(2), allow: false });
   a.spool({ is: "settled", ask: ask(2) });
-  expect(command(a.ended(1, "normal", 0))).toMatchObject({ do: "message", text: expect.stringContaining("this attempt has reached its request limit") });
+  expect(command(a.ended(1, "normal", 0))).toMatchObject({
+    do: "message",
+    text: expect.stringContaining("this attempt has reached its request limit"),
+  });
   expect(a.facts.ending).toBeUndefined();
 });
 
@@ -124,7 +172,9 @@ test("an unreadable spool puts the sent answer in doubt", () => {
   a.next({ is: "answer", ask: ask(1), text: "The red one." });
   a.gone(false);
   expect(a.state).toBe("lost");
-  expect(a.facts.messages).toContainEqual(expect.objectContaining({ text: "The red one.", state: "in_doubt" }));
+  expect(a.facts.messages).toContainEqual(
+    expect.objectContaining({ text: "The red one.", state: "in_doubt" }),
+  );
 });
 
 test("a late answer expires in its transaction, and a permission decision times out after two minutes", () => {
@@ -136,7 +186,10 @@ test("a late answer expires in its transaction, and a permission decision times 
   a.advance(5_000);
   const late = a.next({ is: "answer", ask: ask(1), text: "Too late" });
   expect(late).toContainEqual({ do: "agent_close", ask: ask(1), outcome: "expired" });
-  expect(command(late)).toMatchObject({ do: "message", text: "You asked: Which one?\nAnswer: No answer in time. Decide yourself." });
+  expect(command(late)).toMatchObject({
+    do: "message",
+    text: "You asked: Which one?\nAnswer: No answer in time. Decide yourself.",
+  });
   a.begin(2);
   a.spool({ is: "asks", ask: ask(2), kind: "permission", text: "Save the report?" });
   expect(command(a.time(10_000))).toMatchObject({ do: "decide", ask: ask(2), allow: false });
@@ -150,9 +203,14 @@ test("interactive finish waits for questions, and finish names the last known tu
   const a = agent({ interactive: true });
   a.launch();
   a.begin(1);
-  expect(a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which one?" })).toContainEqual({ do: "agent_time", at: 10 * minute });
+  expect(a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which one?" })).toContainEqual(
+    { do: "agent_time", at: 10 * minute },
+  );
   a.ended(1, "normal", 0);
-  expect(command(a.next({ is: "answer", ask: ask(1), text: "Red" }))).toMatchObject({ do: "message", text: "You asked: Which one?\nAnswer: Red" });
+  expect(command(a.next({ is: "answer", ask: ask(1), text: "Red" }))).toMatchObject({
+    do: "message",
+    text: "You asked: Which one?\nAnswer: Red",
+  });
   a.begin(2);
   const wait = a.ended(2, "normal", 0).find((job) => job.do === "agent_open")?.wait;
   expect(wait?.for).toBe("finish");
@@ -180,13 +238,17 @@ test("the 21st open or 201st total question or permission stops the attempt", ()
     a.begin(1);
     for (let i = 1; i <= limit; i++) {
       const kind = i % 2 ? "question" : "permission";
-      expect(a.spool({ is: "asks", ask: ask(i), kind, text: "Request" })).toContainEqual(expect.objectContaining({ do: "agent_open" }));
+      expect(a.spool({ is: "asks", ask: ask(i), kind, text: "Request" })).toContainEqual(
+        expect.objectContaining({ do: "agent_open" }),
+      );
       expect(a.spool({ is: "asks", ask: ask(i), kind, text: "Request" })).toEqual([]);
       if (!settle) continue;
       if (kind === "question") a.next({ is: "answer", ask: ask(i), text: "Answer" });
       else a.spool({ is: "settled", ask: ask(i) });
     }
-    expect(a.spool({ is: "asks", ask: ask(limit + 1), kind: "permission", text: "Request" })).toEqual([{ do: "agent_stop" }]);
+    expect(
+      a.spool({ is: "asks", ask: ask(limit + 1), kind: "permission", text: "Request" }),
+    ).toEqual([{ do: "agent_stop" }]);
     a.gone();
     expect(a.state).toBe("failed");
   }
@@ -200,10 +262,19 @@ test("checking output can ask for one correction and cannot finish a newer turn"
   a.spool({ is: "turn_began", turn: 2 });
   expect(a.next({ is: "output_checked", turn: 1, valid: true })).toEqual([]);
   expect(a.ended(2, "normal", 0)).toEqual([{ do: "agent_check_output", turn: 2, text: "" }]);
-  expect(command(a.next({ is: "output_checked", turn: 2, valid: false }))).toMatchObject({ do: "message", text: agentText("correct_output") });
+  expect(command(a.next({ is: "output_checked", turn: 2, valid: false }))).toMatchObject({
+    do: "message",
+    text: agentText("correct_output"),
+  });
   expect(a.next({ is: "output_checked", turn: 2, valid: false })).toEqual([]);
   a.begin(3);
-  a.spool({ is: "turn_ended", turn: 3, how: "normal", text: "Still invalid", calls: { total: 0, open: [], failed: [] } });
+  a.spool({
+    is: "turn_ended",
+    turn: 3,
+    how: "normal",
+    text: "Still invalid",
+    calls: { total: 0, open: [], failed: [] },
+  });
   expect(a.next({ is: "output_checked", turn: 3, valid: false })).toEqual([{ do: "agent_stop" }]);
   a.gone();
   expect(a.state).toBe("failed");
@@ -222,7 +293,9 @@ test("answers on both sides of a checkpoint name their questions in answer order
   a.gone();
   expect(a.state).toBe("waiting_input");
   expect(command(a.next({ is: "answer", ask: ask(1), text: "teal" }))).toBeUndefined();
-  expect(command(a.launch())).toMatchObject({ text: "You asked: Which animal?\nAnswer: otter\n\nYou asked: Which colour?\nAnswer: teal" });
+  expect(command(a.launch())).toMatchObject({
+    text: "You asked: Which animal?\nAnswer: otter\n\nYou asked: Which colour?\nAnswer: teal",
+  });
 });
 
 function waiting(onTimeout: AgentSettings["onTimeout"] = "fail", deliveredAt = minute) {
@@ -231,7 +304,12 @@ function waiting(onTimeout: AgentSettings["onTimeout"] = "fail", deliveredAt = m
   a.begin(1);
   a.spool({ is: "asks", ask: ask(1), kind: "question", text: "Which way?" });
   a.advance(deliveredAt);
-  expect(a.spool({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 1, open: [], failed: [] } }, minute)).toContainEqual({ do: "agent_time", at: 11 * minute });
+  expect(
+    a.spool(
+      { is: "turn_ended", turn: 1, how: "normal", calls: { total: 1, open: [], failed: [] } },
+      minute,
+    ),
+  ).toContainEqual({ do: "agent_time", at: 11 * minute });
   return a;
 }
 
@@ -249,7 +327,9 @@ test("a turn begun during a checkpoint gets a new grace period after the refusal
   a.spool({ is: "asks", ask: ask(2), kind: "question", text: "Which colour?" });
   a.advance(12 * minute);
   a.ended(2, "normal", 0);
-  expect(command(a.next({ is: "command_refused", id: checkpoint.id, why: "newer_turn" }))).toBeUndefined();
+  expect(
+    command(a.next({ is: "command_refused", id: checkpoint.id, why: "newer_turn" })),
+  ).toBeUndefined();
   expect(a.time(22 * minute - 1)).toEqual([]);
   expect(command(a.time(22 * minute))).toMatchObject({ do: "checkpoint", turn: 2 });
 });
@@ -257,50 +337,62 @@ test("a turn begun during a checkpoint gets a new grace period after the refusal
 test("an idle container's grace period moves with the newest wait", () => {
   const a = waiting();
   a.advance(3 * minute);
-  expect(a.spool({ is: "asks", ask: ask(2), kind: "question", text: "Which colour?" }, 2 * minute)).toContainEqual({ do: "agent_time", at: 12 * minute });
+  expect(
+    a.spool({ is: "asks", ask: ask(2), kind: "question", text: "Which colour?" }, 2 * minute),
+  ).toContainEqual({ do: "agent_time", at: 12 * minute });
   expect(a.time(11 * minute)).toEqual([]);
   expect(command(a.time(12 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
 });
 
-test.each(["before", "saving", "saved", "gone"] as const)("an answer arrives once when the checkpoint is %s", (when) => {
-  const a = waiting();
-  const answer = { is: "answer", ask: ask(1), text: "Left" } as const;
-  const expected = { do: "message", text: "You asked: Which way?\nAnswer: Left" };
-  a.advance(11 * minute - 1);
-  if (when === "before") {
-    expect(command(a.next(answer))).toMatchObject(expected);
-    expect(a.time(11 * minute)).toEqual([]);
-  } else {
-    expect(command(a.time(11 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
-    if (when === "saved" || when === "gone") a.spool({ is: "checkpointed" });
-    if (when === "gone") {
-      a.gone();
-      expect(a.state).toBe("waiting_input");
+test.each(["before", "saving", "saved", "gone"] as const)(
+  "an answer arrives once when the checkpoint is %s",
+  (when) => {
+    const a = waiting();
+    const answer = { is: "answer", ask: ask(1), text: "Left" } as const;
+    const expected = { do: "message", text: "You asked: Which way?\nAnswer: Left" };
+    a.advance(11 * minute - 1);
+    if (when === "before") {
+      expect(command(a.next(answer))).toMatchObject(expected);
+      expect(a.time(11 * minute)).toEqual([]);
+    } else {
+      expect(command(a.time(11 * minute))).toMatchObject({ do: "checkpoint", turn: 1 });
+      if (when === "saved" || when === "gone") a.spool({ is: "checkpointed" });
+      if (when === "gone") {
+        a.gone();
+        expect(a.state).toBe("waiting_input");
+      }
+      expect(command(a.next(answer))).toBeUndefined();
+      if (when === "saving") a.spool({ is: "checkpointed" });
+      if (when !== "gone") a.gone();
+      expect(a.state).toBe("pending");
+      expect(a.facts.session).toBe("session-1");
+      expect(command(a.launch())).toMatchObject(expected);
     }
-    expect(command(a.next(answer))).toBeUndefined();
-    if (when === "saving") a.spool({ is: "checkpointed" });
-    if (when !== "gone") a.gone();
-    expect(a.state).toBe("pending");
-    expect(a.facts.session).toBe("session-1");
-    expect(command(a.launch())).toMatchObject(expected);
-  }
-  expect(a.next(answer)).toEqual([]);
-  a.begin(when === "before" ? 2 : 1);
-  expect(a.facts.messages.filter((item) => item.kind === "answer").map(({ state }) => state)).toEqual(["handed"]);
-});
+    expect(a.next(answer)).toEqual([]);
+    a.begin(when === "before" ? 2 : 1);
+    expect(
+      a.facts.messages.filter((item) => item.kind === "answer").map(({ state }) => state),
+    ).toEqual(["handed"]);
+  },
+);
 
-test.each(["fail", "continue"] as const)("a question can expire with %s after the container is gone", (onTimeout) => {
-  const a = waiting(onTimeout);
-  a.time(11 * minute);
-  a.spool({ is: "checkpointed" });
-  a.gone();
-  expect(a.time(30 * minute)).toEqual([{ do: "agent_close", ask: ask(1), outcome: "expired" }]);
-  expect(a.next({ is: "answer", ask: ask(1), text: "Late" })).toEqual([]);
-  expect(a.state).toBe(onTimeout === "fail" ? "failed" : "pending");
-  if (onTimeout === "continue") {
-    expect(command(a.launch())).toMatchObject({ text: "You asked: Which way?\nAnswer: No answer in time. Decide yourself." });
-  }
-});
+test.each(["fail", "continue"] as const)(
+  "a question can expire with %s after the container is gone",
+  (onTimeout) => {
+    const a = waiting(onTimeout);
+    a.time(11 * minute);
+    a.spool({ is: "checkpointed" });
+    a.gone();
+    expect(a.time(30 * minute)).toEqual([{ do: "agent_close", ask: ask(1), outcome: "expired" }]);
+    expect(a.next({ is: "answer", ask: ask(1), text: "Late" })).toEqual([]);
+    expect(a.state).toBe(onTimeout === "fail" ? "failed" : "pending");
+    if (onTimeout === "continue") {
+      expect(command(a.launch())).toMatchObject({
+        text: "You asked: Which way?\nAnswer: No answer in time. Decide yourself.",
+      });
+    }
+  },
+);
 
 test("a lost container during a checkpoint leaves an open question answerable", () => {
   const a = waiting();
@@ -355,7 +447,13 @@ test("an interactive step can finish in a new container with its last output", (
   const a = agent({ interactive: true, waitMs: 30 * minute });
   a.launch();
   a.begin(1);
-  a.spool({ is: "turn_ended", turn: 1, how: "normal", text: "Ready", calls: { total: 0, open: [], failed: [] } });
+  a.spool({
+    is: "turn_ended",
+    turn: 1,
+    how: "normal",
+    text: "Ready",
+    calls: { total: 0, open: [], failed: [] },
+  });
   a.spool({ is: "turn_began", turn: 2 });
   a.ended(2, "normal", 0);
   const wait = a.facts.waits[0];
@@ -370,23 +468,29 @@ test("an interactive step can finish in a new container with its last output", (
   expect(a.facts.result).toEqual({ output: "Ready" });
 });
 
-test.each([true, false])("Finish keeps the record when the save has failed (Finish first: %s)", (finishFirst) => {
-  const a = agent({ interactive: true, checkOutput: true, waitMs: 30 * minute });
-  a.launch();
-  a.begin(1);
-  a.ended(1, "normal", 0);
-  const wait = a.facts.waits[0];
-  if (!wait?.ask) throw new Error("No finish request");
-  const finish = { is: "finish", ask: wait.ask } as const;
-  a.time(10 * minute);
-  if (finishFirst) a.next(finish);
-  a.spool({ is: "checkpoint_failed" });
-  a.gone();
-  if (!finishFirst) a.next(finish);
-  expect(a.state).toBe("pending");
-  expect(a.facts.session).toBeUndefined();
-  expect(command(a.launch())).toMatchObject({ do: "message", text: expect.stringContaining("Initial prompt") });
-});
+test.each([true, false])(
+  "Finish keeps the record when the save has failed (Finish first: %s)",
+  (finishFirst) => {
+    const a = agent({ interactive: true, checkOutput: true, waitMs: 30 * minute });
+    a.launch();
+    a.begin(1);
+    a.ended(1, "normal", 0);
+    const wait = a.facts.waits[0];
+    if (!wait?.ask) throw new Error("No finish request");
+    const finish = { is: "finish", ask: wait.ask } as const;
+    a.time(10 * minute);
+    if (finishFirst) a.next(finish);
+    a.spool({ is: "checkpoint_failed" });
+    a.gone();
+    if (!finishFirst) a.next(finish);
+    expect(a.state).toBe("pending");
+    expect(a.facts.session).toBeUndefined();
+    expect(command(a.launch())).toMatchObject({
+      do: "message",
+      text: expect.stringContaining("Initial prompt"),
+    });
+  },
+);
 
 test("a checkpointed Finish backs off and eventually fails when no container can start", () => {
   const a = agent({ interactive: true, waitMs: 30 * minute });
@@ -407,7 +511,13 @@ test("a checkpointed Finish backs off and eventually fails when no container can
   a.next({ is: "launch" });
   a.gone();
   expect(a.facts.session).toBeUndefined();
-  expect(a.facts.messages).toContainEqual(expect.objectContaining({ kind: "record", state: "due", text: expect.stringContaining("Initial prompt") }));
+  expect(a.facts.messages).toContainEqual(
+    expect.objectContaining({
+      kind: "record",
+      state: "due",
+      text: expect.stringContaining("Initial prompt"),
+    }),
+  );
   for (const delay of [15, 30, 60]) {
     a.next({ is: "launch" });
     expect(a.gone()).toContainEqual({ do: "agent_time", at: now + delay * minute });
@@ -501,23 +611,29 @@ function quotaQuestion(reset?: number, onTimeout: AgentSettings["onTimeout"] = "
   return { a, ask: wait.ask, now };
 }
 
-test.each(["future", "past", "unknown"] as const)("Try again uses a %s reset exactly once and starts the count at zero", (reset) => {
-  const until = reset === "future" ? quotaTimeout + 120 * minute : reset === "past" ? minute : undefined;
-  const { a, ask, now } = quotaQuestion(until);
-  expect(a.next({ is: "try_quota_now" })).toEqual([]);
-  const work = { is: "work", ask, goOn: true } as const;
-  expect(a.next(work)).toContainEqual({ do: "agent_close", ask, outcome: "answered" });
-  expect(a.next(work)).toEqual([]);
-  if (until !== undefined && until > now) {
-    a.time(quotaTimeout);
-    expect(a.state).toBe("waiting_input");
-    a.time(until);
-  }
-  expect(a.state).toBe("pending");
-  quotaTurn(a);
-  expect(a.facts.waits).toMatchObject([{ for: "quota", until: Math.max(now, until ?? now) + 5 * minute }]);
-  expect(a.facts.grant).toBeUndefined();
-});
+test.each(["future", "past", "unknown"] as const)(
+  "Try again uses a %s reset exactly once and starts the count at zero",
+  (reset) => {
+    const until =
+      reset === "future" ? quotaTimeout + 120 * minute : reset === "past" ? minute : undefined;
+    const { a, ask, now } = quotaQuestion(until);
+    expect(a.next({ is: "try_quota_now" })).toEqual([]);
+    const work = { is: "work", ask, goOn: true } as const;
+    expect(a.next(work)).toContainEqual({ do: "agent_close", ask, outcome: "answered" });
+    expect(a.next(work)).toEqual([]);
+    if (until !== undefined && until > now) {
+      a.time(quotaTimeout);
+      expect(a.state).toBe("waiting_input");
+      a.time(until);
+    }
+    expect(a.state).toBe("pending");
+    quotaTurn(a);
+    expect(a.facts.waits).toMatchObject([
+      { for: "quota", until: Math.max(now, until ?? now) + 5 * minute },
+    ]);
+    expect(a.facts.grant).toBeUndefined();
+  },
+);
 
 test("Stop at the quota question ends the step", () => {
   const { a, ask } = quotaQuestion();
@@ -530,7 +646,11 @@ test("Stop at the quota question ends the step", () => {
 test("a late quota answer fails at the first wait's deadline even with on_timeout continue", () => {
   const { a, ask } = quotaQuestion(undefined, "continue");
   a.advance(quotaTimeout);
-  expect(a.next({ is: "work", ask, goOn: true })).toContainEqual({ do: "agent_close", ask, outcome: "expired" });
+  expect(a.next({ is: "work", ask, goOn: true })).toContainEqual({
+    do: "agent_close",
+    ask,
+    outcome: "expired",
+  });
   expect(a.state).toBe("failed");
   expect(a.facts.ending?.reason).toBe("The usage limit wait expired.");
 });
@@ -546,34 +666,47 @@ test("the interaction deadline takes precedence over the provider reset", () => 
   expect(a.state).toBe("failed");
 });
 
-test.each([20, 70])("a resumed turn ending at %i minutes succeeds when read after the quota deadline", (endedAt) => {
-  const a = agent({ waitMs: 60 * minute });
-  quotaTurn(a);
-  a.time(5 * minute);
-  a.launch();
-  const message = a.facts.command?.wire.id;
-  a.advance(70 * minute);
-  a.spool({ is: "turn_began", turn: 1, message }, 6 * minute);
-  expect(a.time(70 * minute)).toEqual([]);
-  expect(command(a.spool({ is: "turn_ended", turn: 1, how: "normal", calls: { total: 1, open: [], failed: [] } }, endedAt * minute))).toMatchObject({ do: "finish" });
-  a.spool({ is: "finished", output: "Done" });
-  a.gone();
-  expect(a.state).toBe("collecting");
-});
+test.each([20, 70])(
+  "a resumed turn ending at %i minutes succeeds when read after the quota deadline",
+  (endedAt) => {
+    const a = agent({ waitMs: 60 * minute });
+    quotaTurn(a);
+    a.time(5 * minute);
+    a.launch();
+    const message = a.facts.command?.wire.id;
+    a.advance(70 * minute);
+    a.spool({ is: "turn_began", turn: 1, message }, 6 * minute);
+    expect(a.time(70 * minute)).toEqual([]);
+    expect(
+      command(
+        a.spool(
+          { is: "turn_ended", turn: 1, how: "normal", calls: { total: 1, open: [], failed: [] } },
+          endedAt * minute,
+        ),
+      ),
+    ).toMatchObject({ do: "finish" });
+    a.spool({ is: "finished", output: "Done" });
+    a.gone();
+    expect(a.state).toBe("collecting");
+  },
+);
 
-test.each(["work_limit", "sign_in"] as const)("a %s wait keeps its own deadline after quota", (how) => {
-  const a = agent({ waitMs: 60 * minute });
-  quotaTurn(a);
-  a.time(5 * minute);
-  a.advance(50 * minute);
-  a.launch();
-  a.begin(1);
-  a.ended(1, how, 1);
-  a.gone();
-  a.time(60 * minute);
-  expect(a.state).toBe("waiting_input");
-  expect(a.facts.waits).toMatchObject([{ for: how, until: 110 * minute }]);
-});
+test.each(["work_limit", "sign_in"] as const)(
+  "a %s wait keeps its own deadline after quota",
+  (how) => {
+    const a = agent({ waitMs: 60 * minute });
+    quotaTurn(a);
+    a.time(5 * minute);
+    a.advance(50 * minute);
+    a.launch();
+    a.begin(1);
+    a.ended(1, how, 1);
+    a.gone();
+    a.time(60 * minute);
+    expect(a.state).toBe("waiting_input");
+    expect(a.facts.waits).toMatchObject([{ for: how, until: 110 * minute }]);
+  },
+);
 
 test("a question can time out and continue after a quota wait", () => {
   const a = agent({ waitMs: 60 * minute, onTimeout: "continue" });
@@ -588,7 +721,10 @@ test("a question can time out and continue after a quota wait", () => {
   a.time(60 * minute);
   expect(a.state).toBe("pending");
   a.time(61 * minute);
-  expect(command(a.launch())).toMatchObject({ do: "message", text: expect.stringContaining("Decide yourself.") });
+  expect(command(a.launch())).toMatchObject({
+    do: "message",
+    text: expect.stringContaining("Decide yourself."),
+  });
 });
 
 test("a quota error after the series deadline expires the wait", () => {
@@ -637,7 +773,13 @@ test("a turn that takes too long fails the step, also after a Stop, and Resume g
     a.launch();
     a.begin(1);
     if (stopped) a.next({ is: "end", ending: { state: "stopped", reason: "stopped" } });
-    a.spool({ is: "turn_ended", turn: 1, how: "timeout", text: "Half of it", calls: { total: 1, open: ["npm test"], failed: [] } });
+    a.spool({
+      is: "turn_ended",
+      turn: 1,
+      how: "timeout",
+      text: "Half of it",
+      calls: { total: 1, open: ["npm test"], failed: [] },
+    });
     a.gone();
     expect(a.state).toBe(stopped ? "stopped" : "failed");
     expect(a.facts.result).toBeUndefined();
@@ -655,7 +797,10 @@ test("a full log fails the step and says what was still going on", () => {
   const a = agent();
   a.launch();
   a.begin(1);
-  a.spool({ is: "activity", activity: { id: "1", kind: "command", status: "running", title: "npm test", begin: 0 } });
+  a.spool({
+    is: "activity",
+    activity: { id: "1", kind: "command", status: "running", title: "npm test", begin: 0 },
+  });
   a.spool({ is: "log_limit" });
   a.gone();
   expect(a.state).toBe("failed");
@@ -700,7 +845,8 @@ test("more work is allowed with the next message, also when that is an answer", 
   a.begin(2);
   a.ended(2, "work_limit", 3);
   const again = a.facts.waits.find((wait) => wait.for === "work_limit")?.ask;
-  if (again) expect(command(a.next({ is: "work", ask: again, goOn: true }))).toMatchObject({ moreCalls: 3 });
+  if (again)
+    expect(command(a.next({ is: "work", ask: again, goOn: true }))).toMatchObject({ moreCalls: 3 });
 });
 
 function recordOf(history: AgentHistory): string {
@@ -722,23 +868,53 @@ function recordOf(history: AgentHistory): string {
 }
 
 test("a new conversation hears what the old one did and said, in its order", () => {
-  const text = recordOf({ items: [{ text: "I look first." }, { call: "- ls", text: "a.ts" }, { call: "- rm a.ts (no result)" }, { text: "Gone." }], missing: false });
+  const text = recordOf({
+    items: [
+      { text: "I look first." },
+      { call: "- ls", text: "a.ts" },
+      { call: "- rm a.ts (no result)" },
+      { text: "Gone." },
+    ],
+    missing: false,
+  });
   expect(text).toContain("Initial prompt");
-  expect(text).toEndWith("What you did:\nYou said: I look first.\n- ls\n  Result: a.ts\n- rm a.ts (no result)\nYou said: Gone.");
-  expect(recordOf({ items: [], missing: true })).toEndWith("Some of what you did is no longer known.");
+  expect(text).toEndWith(
+    "What you did:\nYou said: I look first.\n- ls\n  Result: a.ts\n- rm a.ts (no result)\nYou said: Gone.",
+  );
+  expect(recordOf({ items: [], missing: true })).toEndWith(
+    "Some of what you did is no longer known.",
+  );
 });
 
 test("a record has at most 200,000 characters: every call before any result, and the newest first", () => {
-  const items = Array.from({ length: 1000 }, (_, i) => ({ call: `- call ${i}.`, text: `result ${i}. ${"x".repeat(i === 999 ? 500_000 : 1000)}` }));
+  const items = Array.from({ length: 1000 }, (_, i) => ({
+    call: `- call ${i}.`,
+    text: `result ${i}. ${"x".repeat(i === 999 ? 500_000 : 1000)}`,
+  }));
   const text = recordOf({ items, missing: false });
   expect(text.length).toBeLessThanOrEqual(200_000);
   expect(text.length).toBeGreaterThan(190_000);
-  for (const part of ["Initial prompt", "- call 0.", "- call 999.", "result 999.", "result 998.", "result 900.", "left out or shortened"]) expect(text).toContain(part);
+  for (const part of [
+    "Initial prompt",
+    "- call 0.",
+    "- call 999.",
+    "result 999.",
+    "result 998.",
+    "result 900.",
+    "left out or shortened",
+  ])
+    expect(text).toContain(part);
   expect(text).not.toContain("result 0.");
 });
 
 test("when not even the calls fit, the oldest are left out", () => {
-  const text = recordOf({ items: Array.from({ length: 5000 }, (_, i) => ({ call: `- call ${i}. ${"x".repeat(80)}`, text: "result" })), missing: false });
+  const text = recordOf({
+    items: Array.from({ length: 5000 }, (_, i) => ({
+      call: `- call ${i}. ${"x".repeat(80)}`,
+      text: "result",
+    })),
+    missing: false,
+  });
   expect(text.length).toBeLessThanOrEqual(200_000);
   expect(text).toContain("- call 4999.");
   expect(text).not.toContain("- call 0.");
@@ -779,7 +955,13 @@ test("what is left counts every container of the attempt, and starts anew with e
     const sent = command(a.launch());
     a.begin(1);
     a.spool({ is: "asks", ask: ask(number), kind: "question", text: "Which way?" });
-    a.spool({ is: "turn_ended", turn: 1, how: "normal", calls: { total: calls, open: [], failed: [] }, used: { calls, milliseconds: 20 } });
+    a.spool({
+      is: "turn_ended",
+      turn: 1,
+      how: "normal",
+      calls: { total: calls, open: [], failed: [] },
+      used: { calls, milliseconds: 20 },
+    });
     a.gone();
     a.next({ is: "answer", ask: ask(number), text: "left" });
     return sent;

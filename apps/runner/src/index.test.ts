@@ -13,10 +13,16 @@ test("a journal of another installation locks the runner, and nothing is written
   const at = (name: string) => join(folder, name);
   for (const volume of ["runner", "files", "run"] as const) {
     mkdirSync(at(volume));
-    expect(await openInstallation(installation).mark(volume, at(volume))).toMatchObject({ ok: true });
+    expect(await openInstallation(installation).mark(volume, at(volume))).toMatchObject({
+      ok: true,
+    });
   }
   createJournal(join(at("runner"), "runner.db"), Bun.randomUUIDv7(), 1);
-  const state = () => readdirSync(at("runner")).map((name) => [name, Bun.hash(readFileSync(join(at("runner"), name)))]);
+  const state = () =>
+    readdirSync(at("runner")).map((name) => [
+      name,
+      Bun.hash(readFileSync(join(at("runner"), name))),
+    ]);
   const before = state();
   const socket = join(at("run"), "runner.sock");
   const program = Bun.spawn(["bun", join(import.meta.dir, "index.ts")], {
@@ -34,9 +40,15 @@ test("a journal of another installation locks the runner, and nothing is written
     stderr: "pipe",
   });
   try {
-    const ask = () => fetch("http://runner/collect", { unix: socket, method: "POST", body: JSON.stringify([Bun.randomUUIDv7()]) }).then((answer) => answer.text());
+    const ask = () =>
+      fetch("http://runner/collect", {
+        unix: socket,
+        method: "POST",
+        body: JSON.stringify([Bun.randomUUIDv7()]),
+      }).then((answer) => answer.text());
     let answer = "";
-    for (const end = Date.now() + 10_000; !answer && Date.now() < end; await Bun.sleep(50)) answer = await ask().catch(() => "");
+    for (const end = Date.now() + 10_000; !answer && Date.now() < end; await Bun.sleep(50))
+      answer = await ask().catch(() => "");
     expect(answer).toContain("another installation");
     expect(state()).toEqual(before);
   } finally {
@@ -54,14 +66,17 @@ test("a runner with only glab checks ownership of the tool logins volume", async
   const at = (name: string) => join(root, name);
   for (const volume of ["runner", "files", "run"] as const) {
     mkdirSync(at(volume), { recursive: true });
-    expect(await openInstallation(installation).mark(volume, at(volume))).toMatchObject({ ok: true });
+    expect(await openInstallation(installation).mark(volume, at(volume))).toMatchObject({
+      ok: true,
+    });
   }
   createJournal(join(at("runner"), "runner.db"), installation, 1);
   const socket = join(at("run"), "runner.sock");
   const docker = Bun.serve({
     unix: at("docker.sock"),
     fetch(request) {
-      if (new URL(request.url).pathname === `/v1.48/volumes/${installation}-tool-logins`) return Response.json({ Labels: { "runvo.volume": "tool-logins" } });
+      if (new URL(request.url).pathname === `/v1.48/volumes/${installation}-tool-logins`)
+        return Response.json({ Labels: { "runvo.volume": "tool-logins" } });
       return Response.json([]);
     },
   });
@@ -84,9 +99,13 @@ test("a runner with only glab checks ownership of the tool logins volume", async
     stderr: "pipe",
   });
   try {
-    const ask = () => fetch("http://runner/usage", { unix: socket, method: "POST", body: "[]" }).then((answer) => answer.text());
+    const ask = () =>
+      fetch("http://runner/usage", { unix: socket, method: "POST", body: "[]" }).then((answer) =>
+        answer.text(),
+      );
     let answer = "";
-    for (const end = Date.now() + 5_000; !answer && Date.now() < end; await Bun.sleep(50)) answer = await ask().catch(() => "");
+    for (const end = Date.now() + 5_000; !answer && Date.now() < end; await Bun.sleep(50))
+      answer = await ask().catch(() => "");
     expect(answer).toContain("The tool-logins volume does not belong to this installation.");
   } finally {
     program.kill("SIGTERM");

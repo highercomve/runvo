@@ -5,13 +5,29 @@ import { fakeVault } from "@runvo/fakes";
 import type { Backend } from "@runvo/ports";
 import { knownFailure } from "./explainer";
 import { type LastLine, lastWords, noteLine } from "./words";
-import { addOwner, makeWorld, type Play, pipeline, request, savePipeline, script, who } from "./world.test";
+import {
+  addOwner,
+  makeWorld,
+  type Play,
+  pipeline,
+  request,
+  savePipeline,
+  script,
+  who,
+} from "./world.test";
 
 const SECRET = "verylonghiddenvalue";
 const COMMIT = "2d0fe80f87c3381b80ebbe6685b25ad08e8f6b8b";
-const cli: Caller = { ...who, entry: "cli", key: { id: "cli-key", projects: "all", name: "Test key", may: "read_and_run" } };
+
+const cli: Caller = {
+  ...who,
+  entry: "cli",
+  key: { id: "cli-key", projects: "all", name: "Test key", may: "read_and_run" },
+};
+
 const PULL = "inputs:\n  commit: { type: string }\n  number: { type: number }\n";
 const TITLE = 'title: "#${{ inputs.number }} ${{ steps.fetch.output.title }}"\n';
+
 const fetched =
   (title: string): Play =>
   (step) =>
@@ -23,19 +39,40 @@ const failing =
   (runner: Backend): Partial<Backend> => ({
     async inspect(id) {
       const facts = await runner.inspect(id);
-      return facts?.state === "over" && facts.ending?.known && !facts.ending.success ? { ...facts, ending: { ...facts.ending, reason }, ...more } : facts;
+      return facts?.state === "over" && facts.ending?.known && !facts.ending.success
+        ? { ...facts, ending: { ...facts.ending, reason }, ...more }
+        : facts;
     },
   });
 
-async function begin(yaml: string, { inputs = {}, play, change }: { inputs?: Record<string, string | number>; play?: Play; change?: (backend: Backend) => Partial<Backend> } = {}) {
+async function begin(
+  yaml: string,
+  {
+    inputs = {},
+    play,
+    change,
+  }: {
+    inputs?: Record<string, string | number>;
+    play?: Play;
+    change?: (backend: Backend) => Partial<Backend>;
+  } = {},
+) {
   const world = makeWorld(play, change, fakeVault());
   addOwner(world);
   const program = world.live();
   const { services } = program;
-  const saved = await services.connections["secret.save"](who, { name: "HIDDEN", value: SECRET }, request("secret"));
+  const saved = await services.connections["secret.save"](
+    who,
+    { name: "HIDDEN", value: SECRET },
+    request("secret"),
+  );
   if (!saved.ok) throw new Error("not saved");
   const pipe = await savePipeline(program, yaml);
-  const started = await services.starts["start.now"](who, { pipeline: pipe, inputs }, request("start"));
+  const started = await services.starts["start.now"](
+    who,
+    { pipeline: pipe, inputs },
+    request("start"),
+  );
   if (!started.ok || !started.value.run) throw new Error(JSON.stringify(started));
   const run: RunId = started.value.run;
   const view = async (as = who) => {
@@ -43,15 +80,18 @@ async function begin(yaml: string, { inputs = {}, play, change }: { inputs?: Rec
     if (!answer.ok) throw new Error("no view");
     return answer.value;
   };
+
   const line = async (as = who) => {
     const answer = await services.runs["run.list"](as, { pipeline: pipe }, request("list"));
     if (!answer.ok || !answer.value.items[0]) throw new Error("no line");
     return answer.value.items[0];
   };
+
   const until = async (state: string) => {
     await world.pass(400, () => world.facts(run).state === state);
     expect(world.facts(run).state as string).toBe(state);
   };
+
   const untrusted = () =>
     world.store.change((tx) => {
       const row = tx.table("runs").get(run);
@@ -62,7 +102,10 @@ async function begin(yaml: string, { inputs = {}, play, change }: { inputs?: Rec
 
 /** A run whose only step writes these lines and fails. */
 async function fail(lines: string[], change = failing()) {
-  const run = await begin(pipeline(script("verdict", "    secrets: [HIDDEN]\n")), { play: () => "never", change });
+  const run = await begin(pipeline(script("verdict", "    secrets: [HIDDEN]\n")), {
+    play: () => "never",
+    change,
+  });
   run.boot();
   expect(await run.world.pass(100, () => run.world.launched("verdict").length === 1)).toBe(true);
   // The scripts of this world say three lines of their own first.
@@ -87,21 +130,28 @@ test("a run is called what its pipeline says as soon as all of it is known, and 
   run.boot();
   await run.world.pass(200, () => run.world.facts(run.run).attempts[0]?.state === "succeeded");
   expect(run.world.facts(run.run).state).not.toBe("succeeded");
-  for (const shown of [await run.line(), await run.view()]) expect(shown.title).toBe("#56 Desktop app: a window and tray icon");
+  for (const shown of [await run.line(), await run.view()])
+    expect(shown.title).toBe("#56 Desktop app: a window and tray icon");
 });
 
 test("a name whose step failed is made as before", async () => {
-  const run = await begin(`${TITLE}inputs:\n  number: { type: number }\n  what: { type: string }\n${pipeline(script("fetch"))}`, {
-    inputs: { number: 56, what: "The input" },
-    play: () => ({ success: false }),
-  });
+  const run = await begin(
+    `${TITLE}inputs:\n  number: { type: number }\n  what: { type: string }\n${pipeline(script("fetch"))}`,
+    {
+      inputs: { number: 56, what: "The input" },
+      play: () => ({ success: false }),
+    },
+  );
   run.boot();
   await run.until("failed");
   expect((await run.line()).title).toBe("The input");
 });
 
 test("a name is masked, one line, at most 200 characters, and withheld from others for an untrusted run", async () => {
-  const run = await begin(TITLE + PULL + pipeline(script("fetch", "    secrets: [HIDDEN]\n")), { inputs: { number: 5 }, play: fetched(`Say ${SECRET}\r\n  twice ${"a".repeat(300)}`) });
+  const run = await begin(TITLE + PULL + pipeline(script("fetch", "    secrets: [HIDDEN]\n")), {
+    inputs: { number: 5 },
+    play: fetched(`Say ${SECRET}\r\n  twice ${"a".repeat(300)}`),
+  });
   run.boot();
   await run.until("succeeded");
   const title = (await run.line()).title ?? "";
@@ -114,14 +164,25 @@ test("a name is masked, one line, at most 200 characters, and withheld from othe
 });
 
 test("a secret that came with an input is masked in the name", async () => {
-  const run = await begin(`title: "Say \${{ inputs.what }}"\ninputs:\n  what: { type: string }\n${pipeline(script("one", "    secrets: [HIDDEN]\n"))}`, { inputs: { what: SECRET } });
+  const run = await begin(
+    `title: "Say \${{ inputs.what }}"\ninputs:\n  what: { type: string }\n${pipeline(script("one", "    secrets: [HIDDEN]\n"))}`,
+    { inputs: { what: SECRET } },
+  );
   run.boot();
   await run.until("succeeded");
   expect((await run.line()).title).toBe(`Say ${"*".repeat(SECRET.length)}`);
 });
 
 test("a commit id is never a name", async () => {
-  const named = async (inputs: Record<string, string>) => (await (await begin(`inputs:\n  commit: { type: string }\n  what: { type: string }\n${pipeline(script("one"))}`, { inputs })).line()).title;
+  const named = async (inputs: Record<string, string>) =>
+    (
+      await (
+        await begin(
+          `inputs:\n  commit: { type: string }\n  what: { type: string }\n${pipeline(script("one"))}`,
+          { inputs },
+        )
+      ).line()
+    ).title;
   for (const commit of [COMMIT, ` ${COMMIT.toUpperCase()}\n`, "a1".repeat(32)]) {
     expect(await named({ commit, what: "The next text" })).toBe("The next text");
     expect(await named({ commit })).toBeUndefined();
@@ -131,7 +192,10 @@ test("a commit id is never a name", async () => {
 });
 
 test("the Inbox names the run that asks", async () => {
-  const run = await begin(TITLE + PULL + pipeline(script("fetch"), "  - { id: gate, type: approval, message: Go on? }\n"), { inputs: { commit: COMMIT, number: 56 }, play: fetched("Desktop app") });
+  const run = await begin(
+    TITLE + PULL + pipeline(script("fetch"), "  - { id: gate, type: approval, message: Go on? }\n"),
+    { inputs: { commit: COMMIT, number: 56 }, play: fetched("Desktop app") },
+  );
   run.boot();
   await run.until("waiting");
   const names = async () => {
@@ -142,9 +206,24 @@ test("the Inbox names the run that asks", async () => {
 });
 
 test("a failed script says its last words, also past empty lines, and the reason stays", async () => {
-  const run = await fail(["Checking.", "main moved during the validation. Start it again.", "", "  ", "\t", "\u001b[0m", "\u200b"]);
-  expect(run.attempt).toMatchObject({ reason: "exit code 1", words: "main moved during the validation. Start it again." });
-  const words = { state: "failed", reason: "exit code 1", words: "main moved during the validation. Start it again." };
+  const run = await fail([
+    "Checking.",
+    "main moved during the validation. Start it again.",
+    "",
+    "  ",
+    "\t",
+    "\u001b[0m",
+    "\u200b",
+  ]);
+  expect(run.attempt).toMatchObject({
+    reason: "exit code 1",
+    words: "main moved during the validation. Start it again.",
+  });
+  const words = {
+    state: "failed",
+    reason: "exit code 1",
+    words: "main moved during the validation. Start it again.",
+  };
   expect((await run.line()).progress[0]).toMatchObject(words);
   expect((await run.view()).steps[0]).toMatchObject(words);
 });
@@ -177,7 +256,10 @@ test("Runvo's own reasons win over the words", async () => {
 });
 
 test("a log with a gap gives no words and the same ending", async () => {
-  const { attempt } = await fail(["main moved."], failing("exit code 1", { logGap: "The end is missing." }));
+  const { attempt } = await fail(
+    ["main moved."],
+    failing("exit code 1", { logGap: "The end is missing." }),
+  );
   expect(attempt).toMatchObject({ state: "failed", reason: "exit code 1" });
   expect(attempt.words).toBeUndefined();
 });
@@ -187,7 +269,11 @@ test("the words of an untrusted run are withheld from others", async () => {
   run.untrusted();
   expect((await run.line()).progress[0]?.words).toBe("words of a stranger");
   expect(JSON.stringify(await run.line(cli))).not.toContain("stranger");
-  const inspected = await run.services.runs["run.inspect"](cli, { id: run.run }, request("inspect"));
+  const inspected = await run.services.runs["run.inspect"](
+    cli,
+    { id: run.run },
+    request("inspect"),
+  );
   expect(JSON.stringify(inspected)).not.toContain("words of a stranger");
 });
 
@@ -210,7 +296,9 @@ test("without any output there are no words", () => {
 });
 
 test("words are whole lines of one stream, the last state of a progress bar and at most 200 characters", () => {
-  expect(words(["main ", "out", false], ["noise", "err"], ["moved", "out", true])).toBe("main moved");
+  expect(words(["main ", "out", false], ["noise", "err"], ["moved", "out", true])).toBe(
+    "main moved",
+  );
   expect(words(["10%\r50%\r100% failed"])).toBe("100% failed");
   expect(words(["broken\r"])).toBe("broken");
   expect(words(["a".repeat(900)])).toHaveLength(200);

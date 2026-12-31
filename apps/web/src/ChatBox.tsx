@@ -1,7 +1,14 @@
 import type { Client } from "@runvo/client";
 import { newId } from "@runvo/client/browser";
 import { type ConversationId, pictureOf, usageForModel, visibleName } from "@runvo/core";
-import { agentName, type ChatBoxScreen, chatPreferenceKey, openChatBox, secretInDraft, showHiddenChars } from "@runvo/screens";
+import {
+  agentName,
+  type ChatBoxScreen,
+  chatPreferenceKey,
+  openChatBox,
+  secretInDraft,
+  showHiddenChars,
+} from "@runvo/screens";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BoxFiles, Icon, MessageFiles } from "./ChatFiles";
 import { AgentMark, ChatConnections, ChatModelMenu, quotaText } from "./ChatModelMenu";
@@ -18,16 +25,35 @@ async function add(screen: ChatBoxScreen, files: File[]) {
         .slice(0, 12)
         .arrayBuffer()
         .catch(() => undefined);
-      return begin && { name: file.name || "file", size: file.size, picture: pictureOf(new Uint8Array(begin)) !== undefined, bytes: file };
+      return (
+        begin && {
+          name: file.name || "file",
+          size: file.size,
+          picture: pictureOf(new Uint8Array(begin)) !== undefined,
+          bytes: file,
+        }
+      );
     }),
   );
   screen.add(looked.filter((file) => file !== undefined));
-  const unread = files.filter((_, place) => !looked[place]).map(({ name }) => `"${visibleName(name)}"`);
-  if (unread.length) screen.refuse(`${unread.join(", ")} can't be read. A folder can't be attached.`);
+  const unread = files
+    .filter((_, place) => !looked[place])
+    .map(({ name }) => `"${visibleName(name)}"`);
+  if (unread.length)
+    screen.refuse(`${unread.join(", ")} can't be read. A folder can't be attached.`);
 }
 
 type State = ReturnType<ChatBoxScreen["now"]>;
-function Waiting({ waiting, screen, onEdit }: { waiting: State["waiting"]; screen: ChatBoxScreen; onEdit(): void }) {
+
+function Waiting({
+  waiting,
+  screen,
+  onEdit,
+}: {
+  waiting: State["waiting"];
+  screen: ChatBoxScreen;
+  onEdit(): void;
+}) {
   if (!waiting.length) return null;
   return (
     <ul className="chat-waiting" aria-label="Waiting messages">
@@ -47,13 +73,25 @@ function Waiting({ waiting, screen, onEdit }: { waiting: State["waiting"]; scree
             {message.problem ? `. ${showHiddenChars(message.problem)}` : null}
           </p>
           <div className="flex flex-wrap items-center justify-end gap-x-4">
-            <button type="button" className="chat-link" onClick={() => void screen.pending(message, "now")}>
+            <button
+              type="button"
+              className="chat-link"
+              onClick={() => void screen.pending(message, "now")}
+            >
               Send now
             </button>
-            <button type="button" className="chat-link" onClick={() => void screen.pending(message, "edit").then(onEdit)}>
+            <button
+              type="button"
+              className="chat-link"
+              onClick={() => void screen.pending(message, "edit").then(onEdit)}
+            >
               Edit
             </button>
-            <button type="button" className="chat-link" onClick={() => void screen.pending(message, "remove")}>
+            <button
+              type="button"
+              className="chat-link"
+              onClick={() => void screen.pending(message, "remove")}
+            >
               Remove
             </button>
           </div>
@@ -63,11 +101,25 @@ function Waiting({ waiting, screen, onEdit }: { waiting: State["waiting"]; scree
   );
 }
 
-function Pick({ name, camera, picked }: { name: string; camera?: boolean; picked(files: File[]): void }) {
+function Pick({
+  name,
+  camera,
+  picked,
+}: {
+  name: string;
+  camera?: boolean;
+  picked(files: File[]): void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
-      <button type="button" className={camera ? "chat-round chat-camera" : "chat-round"} aria-label={name} title={name} onClick={() => input.current?.click()}>
+      <button
+        type="button"
+        className={camera ? "chat-round chat-camera" : "chat-round"}
+        aria-label={name}
+        title={name}
+        onClick={() => input.current?.click()}
+      >
         <Icon name={camera ? "camera" : "attach"} />
       </button>
       <input
@@ -86,7 +138,11 @@ function Pick({ name, camera, picked }: { name: string; camera?: boolean; picked
 }
 
 /** Files that are dropped anywhere on the conversation. */
-function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen | undefined, adding: { current: Promise<void> }) {
+function useDrop(
+  field: { current: HTMLElement | null },
+  screen: ChatBoxScreen | undefined,
+  adding: { current: Promise<void> },
+) {
   useEffect(() => {
     const place = field.current?.closest<HTMLElement>(".chat-conversation");
     if (!place || !screen) return;
@@ -95,9 +151,12 @@ function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen |
       event.preventDefault();
       place.classList.add("is-dropping");
     };
+
     const leave = (event: DragEvent) => {
-      if (!(event.relatedTarget instanceof Node) || !place.contains(event.relatedTarget)) place.classList.remove("is-dropping");
+      if (!(event.relatedTarget instanceof Node) || !place.contains(event.relatedTarget))
+        place.classList.remove("is-dropping");
     };
+
     const drop = (event: DragEvent) => {
       place.classList.remove("is-dropping");
       if (!event.dataTransfer?.files.length) return;
@@ -118,8 +177,24 @@ function useDrop(field: { current: HTMLElement | null }, screen: ChatBoxScreen |
 const touch = () => window.matchMedia("(pointer: coarse)").matches;
 
 const examples = ["What failed today, and why?", "Start a pipeline", "Make a pipeline that "];
-export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client; id?: ConversationId; quota?: { agent: string; until?: number }; onSend(): void; onOpen(id: ConversationId): void }) {
-  const { screen, state } = useScreen(() => openChatBox(client, id, { remember: browserDevice.remember, newId, opened: onOpen }), [client, id]);
+
+export function ChatBox({
+  client,
+  id,
+  quota,
+  onSend,
+  onOpen,
+}: {
+  client: Client;
+  id?: ConversationId;
+  quota?: { agent: string; until?: number };
+  onSend(): void;
+  onOpen(id: ConversationId): void;
+}) {
+  const { screen, state } = useScreen(
+    () => openChatBox(client, id, { remember: browserDevice.remember, newId, opened: onOpen }),
+    [client, id],
+  );
   const [secret, setSecret] = useState<{ value?: string }>();
   const [terminal, setTerminal] = useState<{ id: string; agent: string }>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -130,6 +205,7 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
     void screen?.signIn(agent).then((id) => {
       if (id) setTerminal({ id, agent });
     });
+
   const close = () => {
     dialog.current?.close();
     setTerminal(undefined);
@@ -159,6 +235,7 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
     onSend();
     void adding.current.then(() => screen?.send(now));
   };
+
   const keys = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     // A key that is held down is one press, not the second one that stops.
@@ -174,29 +251,53 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
   const unsent = state?.files.some(({ state }) => state === "sending");
   const agents = state?.connections.is === "ready" ? state.connections.value : [];
   const current = agents.find(({ agent }) => agent === state?.model?.agent);
-  const windows = state?.model ? usageForModel(current?.windows ?? [], state.model.model, Date.now()) : [];
+  const windows = state?.model
+    ? usageForModel(current?.windows ?? [], state.model.model, Date.now())
+    : [];
   const limit = windows.find(({ used }) => (used ?? 0) >= 100);
-  const otherAgents = quota && agents.filter(({ agent, state, defaultModel }) => agent !== quota.agent && state === "ready" && defaultModel);
+  const otherAgents =
+    quota &&
+    agents.filter(
+      ({ agent, state, defaultModel }) =>
+        agent !== quota.agent && state === "ready" && defaultModel,
+    );
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only keeps the field in focus.
     <div
       className="chat-bottom"
       onMouseDown={(event) => {
-        // A press on a button leaves the field in focus: without it a phone's keyboard closes, the box moves, and the press misses.
-        if (document.activeElement === field.current && event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+        // A press on a button leaves the field in focus: without it a phone's keyboard closes, the
+        // box moves, and the press misses.
+        if (
+          document.activeElement === field.current &&
+          event.target instanceof Element &&
+          event.target.closest("button")
+        )
+          event.preventDefault();
       }}
     >
       {terminal ? (
-        <dialog ref={dialog} className="chat-sign-in" aria-label={`Connect ${agentName(terminal.agent)}`} onClose={close}>
+        <dialog
+          ref={dialog}
+          className="chat-sign-in"
+          aria-label={`Connect ${agentName(terminal.agent)}`}
+          onClose={close}
+        >
           <button className="btn min-h-11 mb-3" type="button" onClick={close}>
             Back to Chat
           </button>
-          <TerminalSignIn client={client} terminalId={terminal.id} agent={agentName(terminal.agent)} onBack={close} />
+          <TerminalSignIn
+            client={client}
+            terminalId={terminal.id}
+            agent={agentName(terminal.agent)}
+            onBack={close}
+          />
         </dialog>
       ) : null}
       {limit ? (
         <p className="chat-picker-message" role="status">
-          {quotaText(limit.resetsAt)} This provider may decline the next message while the limit is in effect.
+          {quotaText(limit.resetsAt)} This provider may decline the next message while the limit is
+          in effect.
         </p>
       ) : null}
       {quota ? (
@@ -211,7 +312,9 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
                     className="btn min-h-11"
                     aria-pressed={state?.model?.agent === agent}
                     onClick={() => {
-                      const effort = state?.preferences[chatPreferenceKey(defaultModel)]?.effort ?? defaultModel.effort;
+                      const effort =
+                        state?.preferences[chatPreferenceKey(defaultModel)]?.effort ??
+                        defaultModel.effort;
                       void screen?.choose({ ...defaultModel, effort });
                       field.current?.focus();
                     }}
@@ -223,8 +326,12 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
             : null}
         </div>
       ) : null}
-      {state?.model?.agent === "agy" && state.files.some(({ picture }) => picture) ? <p className="chat-picker-message">Antigravity gets pictures as files in its workspace.</p> : null}
-      {screen && state ? <Waiting waiting={state.waiting} screen={screen} onEdit={() => field.current?.focus()} /> : null}
+      {state?.model?.agent === "agy" && state.files.some(({ picture }) => picture) ? (
+        <p className="chat-picker-message">Antigravity gets pictures as files in its workspace.</p>
+      ) : null}
+      {screen && state ? (
+        <Waiting waiting={state.waiting} screen={screen} onEdit={() => field.current?.focus()} />
+      ) : null}
       {state?.problems.length ? <ProblemsList problems={state.problems} /> : null}
       {state?.problem ? (
         <p role="status" className="text-sm">
@@ -237,11 +344,24 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
         </p>
       ) : null}
       {state?.longPaste ? (
-        <button type="button" className="btn min-h-11 self-start" onClick={() => screen?.pasteAsFile()}>
+        <button
+          type="button"
+          className="btn min-h-11 self-start"
+          onClick={() => screen?.pasteAsFile()}
+        >
           Attach the pasted text as a file
         </button>
       ) : null}
-      {secret && screen ? <SecretCard client={client} draft={{ value: secret.value, conversation: screen.secretConversation, close: () => setSecret(undefined) }} /> : null}
+      {secret && screen ? (
+        <SecretCard
+          client={client}
+          draft={{
+            value: secret.value,
+            conversation: screen.secretConversation,
+            close: () => setSecret(undefined),
+          }}
+        />
+      ) : null}
       {suggestion && !secret ? (
         <button
           type="button"
@@ -262,7 +382,11 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
           else send();
         }}
       >
-        <BoxFiles files={state?.files ?? []} again={(key) => screen?.again(key)} drop={(key) => screen?.drop(key)} />
+        <BoxFiles
+          files={state?.files ?? []}
+          again={(key) => screen?.again(key)}
+          drop={(key) => screen?.drop(key)}
+        />
         <textarea
           ref={field}
           className="chat-draft"
@@ -286,15 +410,41 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
           onKeyDown={keys}
         />
         <div className="chat-tools">
-          <Pick name="Attach files" picked={(files) => void attach(files).then(() => field.current?.focus())} />
-          <button type="button" className="chat-round" title="Give a secret" aria-label="Give a secret" aria-expanded={!!secret} onClick={() => setSecret((open) => (open ? undefined : {}))}>
+          <Pick
+            name="Attach files"
+            picked={(files) => void attach(files).then(() => field.current?.focus())}
+          />
+          <button
+            type="button"
+            className="chat-round"
+            title="Give a secret"
+            aria-label="Give a secret"
+            aria-expanded={!!secret}
+            onClick={() => setSecret((open) => (open ? undefined : {}))}
+          >
             <Icon name="key" />
           </button>
           <Pick name="Take a picture" camera picked={(files) => void attach(files)} />
           <span className="mr-auto" />
-          {screen && state ? <ChatModelMenu screen={screen} menu={state.menu} model={state.model} connections={state.connections} preferences={state.preferences} connect={connect} /> : null}
+          {screen && state ? (
+            <ChatModelMenu
+              screen={screen}
+              menu={state.menu}
+              model={state.model}
+              connections={state.connections}
+              preferences={state.preferences}
+              connect={connect}
+            />
+          ) : null}
           {state?.alsoStop ? (
-            <button type="button" className="chat-round chat-stop" aria-label="Stop" title="Stop" disabled={state.stopping} onClick={() => void screen?.stop()}>
+            <button
+              type="button"
+              className="chat-round chat-stop"
+              aria-label="Stop"
+              title="Stop"
+              disabled={state.stopping}
+              onClick={() => void screen?.stop()}
+            >
               <Icon name="stop" />
             </button>
           ) : null}
@@ -330,7 +480,9 @@ export function ChatBox({ client, id, quota, onSend, onOpen }: { client: Client;
       {screen && !id && agents.length ? (
         <div className="chat-connection-footer">
           <ChatConnections agents={agents} screen={screen} connect={connect} />
-          <p className="chat-picker-message">Chat has sign-ins of its own, so it and pipeline steps never wait for each other.</p>
+          <p className="chat-picker-message">
+            Chat has sign-ins of its own, so it and pipeline steps never wait for each other.
+          </p>
         </div>
       ) : null}
     </div>

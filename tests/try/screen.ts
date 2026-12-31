@@ -7,8 +7,10 @@ export async function screen(page: Page, inspect: boolean) {
     const height = viewport?.height ?? innerHeight;
     const left = viewport?.offsetLeft ?? 0;
     const top = viewport?.offsetTop ?? 0;
-    const buttons = "button, [role=button], input:is([type=button], [type=submit], [type=reset], [type=image])";
-    const popups = "dialog, [role=dialog], [role=alertdialog], menu, [role=menu], [role=listbox], [popover]";
+    const buttons =
+      "button, [role=button], input:is([type=button], [type=submit], [type=reset], [type=image])";
+    const popups =
+      "dialog, [role=dialog], [role=alertdialog], menu, [role=menu], [role=listbox], [popover]";
     const controls = `${buttons}, ${popups}, a[href], input:not([type=hidden]), textarea, select, summary, [contenteditable=true], [role=menuitem], [role=option], [role=combobox], [role=tab], [role=checkbox], [role=switch]`;
     const notices = "[role=alert], [role=status], [aria-live]:not([aria-live=off])";
     const name = (el: HTMLElement) => {
@@ -18,7 +20,10 @@ export async function screen(page: Page, inspect: boolean) {
         .map((id) => document.getElementById(id)?.textContent)
         .join(" ")
         .trim();
-      const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+      const field =
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement;
       const label =
         el.getAttribute("aria-label") ||
         labels ||
@@ -32,24 +37,38 @@ export async function screen(page: Page, inspect: boolean) {
         el.id;
       return String(label).replace(/\s+/g, " ").trim().slice(0, 120);
     };
-    const elements = Array.from(document.querySelectorAll<HTMLElement>(inspect ? controls : `${controls}, h1, h2, h3, h4, h5, h6, [role=heading], ${notices}`));
+    const elements = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        inspect ? controls : `${controls}, h1, h2, h3, h4, h5, h6, [role=heading], ${notices}`,
+      ),
+    );
     const issues = new Set<string>();
     const visible: string[] = [];
     const parentsOf = (element: HTMLElement) => {
       const parents: HTMLElement[] = [];
-      for (let parent = element.parentElement; parent; parent = parent.parentElement) parents.push(parent);
+      for (let parent = element.parentElement; parent; parent = parent.parentElement)
+        parents.push(parent);
       return parents;
     };
+
     const clipArea = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
       const area = { left, top, right: left + width, bottom };
       // What floats isn't cut off by the boxes between it and the one it is placed in.
       let floats = getComputedStyle(element).position;
       for (const parent of ancestors) {
         if (parent === document.scrollingElement) continue;
-        if (parent === document.body && getComputedStyle(document.documentElement).overflow === "visible") continue;
+        if (
+          parent === document.body &&
+          getComputedStyle(document.documentElement).overflow === "visible"
+        )
+          continue;
         const css = getComputedStyle(parent);
-        const holds = css.transform !== "none" || css.filter !== "none" || /paint|layout|strict|content/.test(css.contain);
-        if (!holds && (floats === "fixed" || (floats === "absolute" && css.position === "static"))) continue;
+        const holds =
+          css.transform !== "none" ||
+          css.filter !== "none" ||
+          /paint|layout|strict|content/.test(css.contain);
+        if (!holds && (floats === "fixed" || (floats === "absolute" && css.position === "static")))
+          continue;
         floats = css.position;
         const bounds = parent.getBoundingClientRect();
         if (css.overflowX !== "visible") {
@@ -63,14 +82,20 @@ export async function screen(page: Page, inspect: boolean) {
       }
       return area;
     };
+
     const scrollPositions = (ancestors: HTMLElement[]) =>
       ancestors
-        .filter((parent) => parent.scrollWidth > parent.clientWidth || parent.scrollHeight > parent.clientHeight)
+        .filter(
+          (parent) =>
+            parent.scrollWidth > parent.clientWidth || parent.scrollHeight > parent.clientHeight,
+        )
         .map((parent) => {
           const root = parent === document.scrollingElement;
           const css = getComputedStyle(root ? document.documentElement : parent);
           const body = root ? getComputedStyle(document.body) : css;
-          const userScroll = (overflow: string, bodyOverflow: string) => /^(auto|scroll|overlay)$/.test(overflow) || (root && overflow === "visible" && !/^(hidden|clip)$/.test(bodyOverflow));
+          const userScroll = (overflow: string, bodyOverflow: string) =>
+            /^(auto|scroll|overlay)$/.test(overflow) ||
+            (root && overflow === "visible" && !/^(hidden|clip)$/.test(bodyOverflow));
           return {
             parent,
             x: parent.scrollLeft,
@@ -79,11 +104,18 @@ export async function screen(page: Page, inspect: boolean) {
             canY: userScroll(css.overflowY, body.overflowY),
           };
         });
+
     const restore = (positions: ReturnType<typeof scrollPositions>, onlyBlocked = false) => {
       for (const { parent, x, y, canX, canY } of positions) {
-        if (!onlyBlocked || !canX || !canY) parent.scrollTo({ left: onlyBlocked && canX ? parent.scrollLeft : x, top: onlyBlocked && canY ? parent.scrollTop : y, behavior: "instant" });
+        if (!onlyBlocked || !canX || !canY)
+          parent.scrollTo({
+            left: onlyBlocked && canX ? parent.scrollLeft : x,
+            top: onlyBlocked && canY ? parent.scrollTop : y,
+            behavior: "instant",
+          });
       }
     };
+
     const clipped = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
       const rect = element.getBoundingClientRect();
       const area = clipArea(element, ancestors, bottom);
@@ -92,15 +124,36 @@ export async function screen(page: Page, inspect: boolean) {
       const r = Math.min(rect.right, area.right);
       const b = Math.min(rect.bottom, area.bottom);
       const inside = r > x && b > y;
-      const outside = rect.left < area.left - 1 || rect.right > area.right + 1 || rect.top < area.top - 1 || rect.bottom > area.bottom + 1;
+      const outside =
+        rect.left < area.left - 1 ||
+        rect.right > area.right + 1 ||
+        rect.top < area.top - 1 ||
+        rect.bottom > area.bottom + 1;
       // A link over two lines doesn't fill the box around both.
       const lines = Array.from(element.getClientRects());
       const points = [0.1, 0.5, 0.9]
-        .flatMap((col) => [0.1, 0.5, 0.9].map((row) => ({ x: x + (r - x) * col, y: y + (b - y) * row })))
-        .filter((point) => inside && lines.some((box) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom));
+        .flatMap((col) =>
+          [0.1, 0.5, 0.9].map((row) => ({ x: x + (r - x) * col, y: y + (b - y) * row })),
+        )
+        .filter(
+          (point) =>
+            inside &&
+            lines.some(
+              (box) =>
+                point.x >= box.left &&
+                point.x <= box.right &&
+                point.y >= box.top &&
+                point.y <= box.bottom,
+            ),
+        );
       const over = points.flatMap((point) => {
         const hit = document.elementFromPoint(point.x, point.y);
-        return hit && !element.contains(hit) && !hit.contains(element) && !(hit instanceof HTMLLabelElement && hit.control === element) ? [hit] : [];
+        return hit &&
+          !element.contains(hit) &&
+          !hit.contains(element) &&
+          !(hit instanceof HTMLLabelElement && hit.control === element)
+          ? [hit]
+          : [];
       });
       // What a person opened lies over the page on purpose.
       const blocking = over.filter((hit) => {
@@ -116,7 +169,12 @@ export async function screen(page: Page, inspect: boolean) {
         Math.abs(around.width - rect.width) <= 4 &&
         Math.abs(around.height - rect.height) <= 4 &&
         blocking.every((hit) => card?.contains(hit));
-      return { inside, outside, covered: blocking.length > 0 && !(fills && over.length < points.length), behind: over.length > blocking.length };
+      return {
+        inside,
+        outside,
+        covered: blocking.length > 0 && !(fills && over.length < points.length),
+        behind: over.length > blocking.length,
+      };
     };
     const root = document.scrollingElement;
     const pageWidth = Math.max(document.documentElement.scrollWidth, root?.scrollWidth ?? 0);
@@ -133,7 +191,8 @@ export async function screen(page: Page, inspect: boolean) {
           restore(positions);
         }
       }
-      if (range < extra - 1) issues.add(`Page wider than screen (${pageWidth}px / ${Math.round(width)}px)`);
+      if (range < extra - 1)
+        issues.add(`Page wider than screen (${pageWidth}px / ${Math.round(width)}px)`);
     }
     if (inspect) {
       // Name the wide box without listing every row of a table or every line of a code block.
@@ -144,7 +203,11 @@ export async function screen(page: Page, inspect: boolean) {
           continue;
         }
         const rect = element.getBoundingClientRect();
-        if (rect.width > width + 1 && rect.height > 1 && element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+        if (
+          rect.width > width + 1 &&
+          rect.height > 1 &&
+          element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+        ) {
           const ancestors = parentsOf(element);
           const positions = scrollPositions(ancestors);
           let leftReachable = false;
@@ -161,17 +224,25 @@ export async function screen(page: Page, inspect: boolean) {
           if (leftReachable && rightReachable) continue;
           wide.add(element);
           const kind = element.getAttribute("role") || element.localName;
-          issues.add(`Wider than screen: ${`${kind} ${name(element)}`.trim()} (${Math.round(rect.width)}px / ${Math.round(width)}px)`);
+          issues.add(
+            `Wider than screen: ${`${kind} ${name(element)}`.trim()} (${Math.round(rect.width)}px / ${Math.round(width)}px)`,
+          );
         }
       }
     }
     for (const element of elements) {
-      if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || element.closest("[inert], [aria-hidden=true], [aria-busy=true]")) continue;
+      if (
+        !element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+        element.closest("[inert], [aria-hidden=true], [aria-busy=true]")
+      )
+        continue;
       const rect = element.getBoundingClientRect();
       if (rect.width <= 1 || rect.height <= 1) continue;
       const ancestors = parentsOf(element);
       const control = element.matches(controls);
-      const kind = element.matches(notices) ? "notice" : element.getAttribute("role") || element.localName;
+      const kind = element.matches(notices)
+        ? "notice"
+        : element.getAttribute("role") || element.localName;
       const label = `${kind} ${name(element)}`.trim();
       const initial = clipped(element, ancestors);
       if (!inspect && initial.inside && visible.length < 80)
@@ -181,15 +252,25 @@ export async function screen(page: Page, inspect: boolean) {
       // Without a word, what is wholly cut off would be missing from the answer.
       if (!control || (!inspect && initial.inside)) continue;
       // The size is for fingers; a mouse needs less.
-      if (inspect && navigator.maxTouchPoints > 1 && element.matches(buttons) && (rect.width < 43.9 || rect.height < 43.9))
+      if (
+        inspect &&
+        navigator.maxTouchPoints > 1 &&
+        element.matches(buttons) &&
+        (rect.width < 43.9 || rect.height < 43.9)
+      )
         issues.add(`Under 44 px: ${label} (${Math.round(rect.width)}×${Math.round(rect.height)})`);
       if (!initial.outside && !initial.covered) continue;
 
       // Try real scroll positions, then put every scroller back where the person left it.
       const positions = scrollPositions(ancestors);
       // The end of a page that scrolls can be pulled above a phone's keyboard; what stays in place can't.
-      const root = positions.find(({ parent, canY }) => parent === document.scrollingElement && canY && parent.scrollHeight > parent.clientHeight);
-      const stays = [element, ...ancestors].some((item) => /^(fixed|sticky)$/.test(getComputedStyle(item).position));
+      const root = positions.find(
+        ({ parent, canY }) =>
+          parent === document.scrollingElement && canY && parent.scrollHeight > parent.clientHeight,
+      );
+      const stays = [element, ...ancestors].some((item) =>
+        /^(fixed|sticky)$/.test(getComputedStyle(item).position),
+      );
       const lowest = root && !stays ? Math.max(innerHeight, top + height) : top + height;
       let fits = !initial.outside && !initial.covered;
       let covered = initial.covered;
@@ -204,7 +285,10 @@ export async function screen(page: Page, inspect: boolean) {
         fits = !trial.outside && !trial.covered;
       }
       restore(positions);
-      if (!fits) issues.add(`${canFit && covered ? "Covered" : "Outside visible area and unreachable"}: ${label}`);
+      if (!fits)
+        issues.add(
+          `${canFit && covered ? "Covered" : "Outside visible area and unreachable"}: ${label}`,
+        );
     }
     return { visible, issues: [...issues] };
   }, inspect);
@@ -221,8 +305,13 @@ export function freePoint(element: Element) {
         const x = rect.left + rect.width * col;
         const y = rect.top + rect.height * row;
         const hit = document.elementFromPoint(x, y);
-        if (!hit || !(element.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === element))) continue;
-        if (y < bottom) return { x: x - rect.left - element.clientLeft, y: y - rect.top - element.clientTop };
+        if (
+          !hit ||
+          !(element.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === element))
+        )
+          continue;
+        if (y < bottom)
+          return { x: x - rect.left - element.clientLeft, y: y - rect.top - element.clientTop };
         under = true;
       }
     }
@@ -239,7 +328,11 @@ export function keyboardKeys(height: number) {
   const viewport = window.visualViewport;
   const full = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "height")?.get;
   if (!viewport || !full) return;
-  if (height) Object.defineProperty(viewport, "height", { configurable: true, get: () => full.call(viewport) - height });
+  if (height)
+    Object.defineProperty(viewport, "height", {
+      configurable: true,
+      get: () => full.call(viewport) - height,
+    });
   else Reflect.deleteProperty(viewport, "height");
   const draw = () => {
     document.getElementById("try-keyboard")?.remove();
@@ -253,7 +346,8 @@ export function keyboardKeys(height: number) {
     document.documentElement.append(keys);
     keys.showPopover();
   };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", draw, { once: true });
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", draw, { once: true });
   else draw();
   viewport.dispatchEvent(new Event("resize"));
 }

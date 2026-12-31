@@ -23,14 +23,22 @@ function serve() {
   const first = unclear(1, "Build the desktop app", "build");
   const second = unclear(2, "Publish the website", "codex");
   const startedAgain = unclear(3, "Check the release", "build");
-  const question = { ...unclear(4, "Review files", "Review files"), kind: "question" as const, canIgnore: undefined, text: "Which files?" };
+  const question = {
+    ...unclear(4, "Review files", "Review files"),
+    kind: "question" as const,
+    canIgnore: undefined,
+    text: "Which files?",
+  };
   const all = [first, second, question, startedAgain];
-  const ignored = new Map<Ask["id"], NonNullable<Ask["ignored"]>>([[startedAgain.id, { token: "restart", startedAgain: newRun }]]);
+  const ignored = new Map<Ask["id"], NonNullable<Ask["ignored"]>>([
+    [startedAgain.id, { token: "restart", startedAgain: newRun }],
+  ]);
   const listeners = new Set<ReadableStreamDefaultController<string>>();
   let event = 0;
   const changed = () => {
     const message = { number: ++event, is: "asks", open: all.length - ignored.size };
-    for (const stream of listeners) stream.enqueue(`id: ${event}\ndata: ${JSON.stringify(message)}\n\n`);
+    for (const stream of listeners)
+      stream.enqueue(`id: ${event}\ndata: ${JSON.stringify(message)}\n\n`);
   };
   const ok = (value: unknown) => Response.json({ ok: true, value });
   return Bun.serve({
@@ -57,7 +65,13 @@ function serve() {
       }
       switch (url.pathname) {
         case "/api/system.status":
-          return ok({ version: "1", api: 1, signedIn: true, problems: [], recoveryConfirmed: true });
+          return ok({
+            version: "1",
+            api: 1,
+            signedIn: true,
+            problems: [],
+            recoveryConfirmed: true,
+          });
         case "/api/person.me":
           return ok({ id: sampleId<"user">(1), name: "Owner", entry: "app", csrf: "test" });
         case "/api/pipeline.proposals":
@@ -92,14 +106,20 @@ function serve() {
         }
         case "/api/inbox.move_back": {
           const { input }: { input: Operations["inbox.move_back"]["in"] } = await req.json();
-          const moved = input.entries.flatMap(({ id, token }) => (ignored.get(id)?.token === token && ignored.delete(id) ? [id] : []));
+          const moved = input.entries.flatMap(({ id, token }) =>
+            ignored.get(id)?.token === token && ignored.delete(id) ? [id] : [],
+          );
           changed();
           return ok(moved);
         }
         default: {
           if (url.pathname.startsWith("/api/")) return ok([]);
           const path = url.pathname.startsWith("/assets/") ? url.pathname : "/index.html";
-          const mime = path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html";
+          const mime = path.endsWith(".js")
+            ? "text/javascript"
+            : path.endsWith(".css")
+              ? "text/css"
+              : "text/html";
           return new Response(Bun.file(join(dist, path)), { headers: { "content-type": mime } });
         }
       }
@@ -117,7 +137,10 @@ for (const [width, colorScheme] of [
     try {
       const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme });
       const secondDevice = await browser.newPage();
-      await Promise.all([page.goto(new URL("/inbox", server.url).href), secondDevice.goto(new URL("/inbox", server.url).href)]);
+      await Promise.all([
+        page.goto(new URL("/inbox", server.url).href),
+        secondDevice.goto(new URL("/inbox", server.url).href),
+      ]);
       const first = page.getByRole("region", { name: "Unclear: Build the desktop app" });
       const second = page.getByRole("region", { name: "Unclear: Publish the website" });
       const status = page.getByRole("status").filter({ hasText: "Ignored one unclear entry." });
@@ -133,8 +156,15 @@ for (const [width, colorScheme] of [
           expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
         }
       }
-      await pageExpect(page.getByRole("region", { name: "Question: Review files" }).getByRole("button", { name: "Ignore" })).toHaveCount(0);
-      const announcement = await page.getByRole("status").filter({ hasText: /^$/ }).elementHandle({ timeout: 5000 });
+      await pageExpect(
+        page
+          .getByRole("region", { name: "Question: Review files" })
+          .getByRole("button", { name: "Ignore" }),
+      ).toHaveCount(0);
+      const announcement = await page
+        .getByRole("status")
+        .filter({ hasText: /^$/ })
+        .elementHandle({ timeout: 5000 });
       await ignore.focus();
       await page.keyboard.press("Enter");
       await pageExpect(first).toHaveCount(0);
@@ -149,19 +179,26 @@ for (const [width, colorScheme] of [
       await pageExpect(page.getByText("3 open", { exact: true })).toBeVisible();
       await bulk.click();
       await pageExpect(page.getByText("1 open", { exact: true })).toBeVisible();
-      await pageExpect(page.getByRole("status").filter({ hasText: "Ignored 2 unclear entries." })).toHaveCount(1);
+      await pageExpect(
+        page.getByRole("status").filter({ hasText: "Ignored 2 unclear entries." }),
+      ).toHaveCount(1);
       await undo.click();
       await pageExpect(page.getByText("3 open", { exact: true })).toBeVisible();
       await ignore.click();
       await page.getByRole("link", { name: "Ignored", exact: true }).click();
       const restarted = page.getByRole("region", { name: "Unclear: Check the release" });
       await pageExpect(restarted.getByText("Started again.", { exact: false })).toBeVisible();
-      await pageExpect(restarted.getByRole("link", { name: "Open new run" })).toHaveAttribute("href", `/runs/${newRun}`);
+      await pageExpect(restarted.getByRole("link", { name: "Open new run" })).toHaveAttribute(
+        "href",
+        `/runs/${newRun}`,
+      );
       const move = first.getByRole("button", { name: "Move back" });
       if (width === 390) expect((await move.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       await move.click();
       await pageExpect(first.getByRole("button", { name: "Ignore" })).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
       await secondDevice.goto(new URL(`/inbox?ask=${sampleId<"ask">(3)}#ignored`, server.url).href);
       const ignoredEntry = secondDevice.getByRole("region", { name: "Unclear: Check the release" });
       await pageExpect(ignoredEntry).toBeFocused();

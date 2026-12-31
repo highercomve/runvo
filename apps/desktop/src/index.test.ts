@@ -8,7 +8,18 @@ import { isFirst } from "./runvo";
 
 test("a running Runvo stays visible after launch, tray reopen and second launch", async () => {
   const folder = mkdtempSync(join(tmpdir(), "runvo-window-"));
-  const fetch = () => Response.json({ ok: true, value: { version: "0.1.0", api: 1, needsSetUp: true, signedIn: false, problems: [], recoveryConfirmed: false } });
+  const fetch = () =>
+    Response.json({
+      ok: true,
+      value: {
+        version: "0.1.0",
+        api: 1,
+        needsSetUp: true,
+        signedIn: false,
+        problems: [],
+        recoveryConfirmed: false,
+      },
+    });
   using server = Bun.serve({ port: 0, fetch });
   using moved = Bun.serve({ port: 0, fetch });
   let address = `http://localhost:${server.port}`;
@@ -43,7 +54,11 @@ test("a running Runvo stays visible after launch, tray reopen and second launch"
       },
     };
 
-    constructor({ html, url, preload }: { html?: string | null; url?: string | null; preload?: string }) {
+    constructor({
+      html,
+      url,
+      preload,
+    }: { html?: string | null; url?: string | null; preload?: string }) {
       this.html = html;
       this.page = url;
       this.preload = preload;
@@ -105,49 +120,65 @@ test("a running Runvo stays visible after launch, tray reopen and second launch"
   }
 });
 
-test.skipIf(process.platform !== "linux")("notify-send gets literal backslashes and reports delivery failure", async () => {
-  mock.module("electrobun/main", () => ({ Utils: {} }));
-  const { nativeNotifications } = await import(join(import.meta.dir, "native-notifications.ts"));
-  const folder = mkdtempSync(join(tmpdir(), "runvo-notify-send-"));
-  const path = process.env.PATH;
-  const command = join(folder, "notify-send");
-  const received = join(folder, "received.json");
-  writeFileSync(
-    command,
-    `#!${process.execPath}
+test.skipIf(process.platform !== "linux")(
+  "notify-send gets literal backslashes and reports delivery failure",
+  async () => {
+    mock.module("electrobun/main", () => ({ Utils: {} }));
+    const { nativeNotifications } = await import(join(import.meta.dir, "native-notifications.ts"));
+    const folder = mkdtempSync(join(tmpdir(), "runvo-notify-send-"));
+    const path = process.env.PATH;
+    const command = join(folder, "notify-send");
+    const received = join(folder, "received.json");
+    writeFileSync(
+      command,
+      `#!${process.execPath}
 const args = process.argv.slice(2);
 if (args[0] === "--help") process.exit(0);
 await Bun.write(${JSON.stringify(received)}, JSON.stringify(args));
 process.exit(args.includes("failed") ? 1 : 0);
 `,
-  );
-  chmodSync(command, 0o755);
-  const gdbus = join(folder, "gdbus");
-  const capabilities = join(folder, "capabilities");
-  writeFileSync(
-    gdbus,
-    `#!${process.execPath}
+    );
+    chmodSync(command, 0o755);
+    const gdbus = join(folder, "gdbus");
+    const capabilities = join(folder, "capabilities");
+    writeFileSync(
+      gdbus,
+      `#!${process.execPath}
 const args = process.argv.slice(2);
 if (!args.includes("org.freedesktop.Notifications.GetCapabilities")) process.exit(1);
 console.log(await Bun.file(${JSON.stringify(capabilities)}).text());
 `,
-  );
-  chmodSync(gdbus, 0o755);
-  writeFileSync(capabilities, "(['body', 'actions'],)");
-  process.env.PATH = folder;
-  try {
-    const native = nativeNotifications(() => {});
-    const notice = { title: "Runvo", body: String.raw`C:\new \d+ \377 <&>`, path: "/inbox", tag: "0000000000000001" };
-    if (!native.show) throw new Error("The test notification sender was not found.");
-    await native.show(notice);
-    expect((await Bun.file(received).json()).slice(-3)).toEqual(["--", "Runvo", String.raw`C:\\new \\d+ \\377 <&>`]);
-    writeFileSync(capabilities, "(['body', 'body-markup'],)");
-    await native.show(notice);
-    expect((await Bun.file(received).json()).slice(-3)).toEqual(["--", "Runvo", String.raw`C:\\new \\d+ \\377 &lt;&amp;&gt;`]);
-    await expect(native.show({ ...notice, title: "failed" })).rejects.toThrow("did not accept");
-  } finally {
-    if (path === undefined) delete process.env.PATH;
-    else process.env.PATH = path;
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
+    );
+    chmodSync(gdbus, 0o755);
+    writeFileSync(capabilities, "(['body', 'actions'],)");
+    process.env.PATH = folder;
+    try {
+      const native = nativeNotifications(() => {});
+      const notice = {
+        title: "Runvo",
+        body: String.raw`C:\new \d+ \377 <&>`,
+        path: "/inbox",
+        tag: "0000000000000001",
+      };
+      if (!native.show) throw new Error("The test notification sender was not found.");
+      await native.show(notice);
+      expect((await Bun.file(received).json()).slice(-3)).toEqual([
+        "--",
+        "Runvo",
+        String.raw`C:\\new \\d+ \\377 <&>`,
+      ]);
+      writeFileSync(capabilities, "(['body', 'body-markup'],)");
+      await native.show(notice);
+      expect((await Bun.file(received).json()).slice(-3)).toEqual([
+        "--",
+        "Runvo",
+        String.raw`C:\\new \\d+ \\377 &lt;&amp;&gt;`,
+      ]);
+      await expect(native.show({ ...notice, title: "failed" })).rejects.toThrow("did not accept");
+    } finally {
+      if (path === undefined) delete process.env.PATH;
+      else process.env.PATH = path;
+      rmSync(folder, { recursive: true, force: true });
+    }
+  },
+);

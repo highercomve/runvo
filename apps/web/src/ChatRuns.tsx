@@ -6,8 +6,20 @@ import { useEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard";
 import { browserDevice } from "./device";
 
-export function ChatRunAsk({ ask, client, onRun }: { ask: Ask; client: Client; onRun?: (id: RunId) => void }) {
-  return ask.closed ? <p className="px-3 text-sm text-[var(--muted)]">{showHiddenChars(ask.title)} · Closed</p> : <AskCard client={client} device={browserDevice} ask={ask} onOpenRun={onRun} />;
+export function ChatRunAsk({
+  ask,
+  client,
+  onRun,
+}: {
+  ask: Ask;
+  client: Client;
+  onRun?: (id: RunId) => void;
+}) {
+  return ask.closed ? (
+    <p className="px-3 text-sm text-[var(--muted)]">{showHiddenChars(ask.title)} · Closed</p>
+  ) : (
+    <AskCard client={client} device={browserDevice} ask={ask} onOpenRun={onRun} />
+  );
 }
 
 function Summary({ run, needsAnswer }: { run: ChatRun; needsAnswer: boolean }) {
@@ -15,23 +27,44 @@ function Summary({ run, needsAnswer }: { run: ChatRun; needsAnswer: boolean }) {
   return (
     <>
       <span className="chat-run-name">{showHiddenChars(run.name)}</span>
-      <span className={needsAnswer && run.state === "waiting" ? "chat-run-answer" : "chat-run-status"}>
+      <span
+        className={needsAnswer && run.state === "waiting" ? "chat-run-answer" : "chat-run-status"}
+      >
         {state}
         {progress ? ` · ${progress}` : ""}
       </span>
-      {needsAnswer && run.state !== "waiting" ? <span className="chat-run-answer">Waiting for you</span> : null}
+      {needsAnswer && run.state !== "waiting" ? (
+        <span className="chat-run-answer">Waiting for you</span>
+      ) : null}
     </>
   );
 }
 
-export function ChatRunLine({ run, asks, client, onRun }: { run: ChatRun; asks: Ask[]; client: Client; onRun: (id: RunId) => void }) {
+export function ChatRunLine({
+  run,
+  asks,
+  client,
+  onRun,
+}: {
+  run: ChatRun;
+  asks: Ask[];
+  client: Client;
+  onRun: (id: RunId) => void;
+}) {
   const [open, setOpen] = useState(false);
   const needsAnswer = asks.some(({ closed }) => !closed);
   const { state, progress } = chatRunStatus(run, needsAnswer);
   return (
     <section className="chat-run" aria-label="Live run">
       <div className="chat-run-line">
-        <button id={`chat-run-${run.id}`} type="button" className="chat-run-button" aria-expanded={open} aria-controls={`chat-steps-${run.id}`} onClick={() => setOpen(!open)}>
+        <button
+          id={`chat-run-${run.id}`}
+          type="button"
+          className="chat-run-button"
+          aria-expanded={open}
+          aria-controls={`chat-steps-${run.id}`}
+          onClick={() => setOpen(!open)}
+        >
           <span className="chat-run-chevron" aria-hidden="true" />
           <Summary run={run} needsAnswer={needsAnswer} />
         </button>
@@ -51,7 +84,12 @@ export function ChatRunLine({ run, asks, client, onRun }: { run: ChatRun; asks: 
         ))}
       </ul>
       {asks.map((ask) => (
-        <ChatRunAsk key={ask.id} ask={ask} client={client} onRun={ask.kind === "sign_in" || ask.kind === "model_pick" ? onRun : undefined} />
+        <ChatRunAsk
+          key={ask.id}
+          ask={ask}
+          client={client}
+          onRun={ask.kind === "sign_in" || ask.kind === "model_pick" ? onRun : undefined}
+        />
       ))}
     </section>
   );
@@ -85,7 +123,10 @@ export function ChatRunBar({ active, makeRoom }: { active: Active; makeRoom(): v
     target.focus({ preventScroll: true });
     const log = target.closest(".chat-log");
     if (!log) return;
-    const fitsWithLine = ask && line && target.getBoundingClientRect().bottom - line.getBoundingClientRect().top <= log.clientHeight;
+    const fitsWithLine =
+      ask &&
+      line &&
+      target.getBoundingClientRect().bottom - line.getBoundingClientRect().top <= log.clientHeight;
     // Only the messages move. `scrollIntoView` would also push the page's heading out of a low window.
     const { top, bottom } = (fitsWithLine ? line : target).getBoundingClientRect();
     const view = log.getBoundingClientRect();
@@ -110,7 +151,13 @@ export function ChatRunBar({ active, makeRoom }: { active: Active; makeRoom(): v
         type="button"
         className="chat-run-button"
         aria-expanded={multiple ? open : undefined}
-        aria-controls={multiple ? "chat-active-runs" : first.ask ? `ask-${first.ask.id}` : `chat-run-${first.run.id}`}
+        aria-controls={
+          multiple
+            ? "chat-active-runs"
+            : first.ask
+              ? `ask-${first.ask.id}`
+              : `chat-run-${first.run.id}`
+        }
         onClick={() => {
           makeRoom();
           if (multiple) setOpen(!open);

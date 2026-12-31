@@ -54,7 +54,10 @@ function makeWatch<T>(initial: Loaded<T>) {
   return watched;
 }
 
-function makeFakeClient(handlers: { call?: (action: string, input: unknown) => Promise<c.Result<unknown>>; watches?: Record<string, ReturnType<typeof makeWatch<unknown>>> }) {
+function makeFakeClient(handlers: {
+  call?: (action: string, input: unknown) => Promise<c.Result<unknown>>;
+  watches?: Record<string, ReturnType<typeof makeWatch<unknown>>>;
+}) {
   const liveListeners = new Set<(event: api.LiveEvent) => void>();
   const calls: { action: string; input: unknown }[] = [];
   const client = {
@@ -68,7 +71,11 @@ function makeFakeClient(handlers: { call?: (action: string, input: unknown) => P
       return w;
     },
     live: {
-      state: makeWatch<"connected">({ is: "ready", value: "connected", old: false }) as unknown as Watched<"connected" | "connecting" | "offline">,
+      state: makeWatch<"connected">({
+        is: "ready",
+        value: "connected",
+        old: false,
+      }) as unknown as Watched<"connected" | "connecting" | "offline">,
       follow(_topics: api.Topic[], cb: (event: api.LiveEvent) => void) {
         liveListeners.add(cb);
         return () => liveListeners.delete(cb);
@@ -86,7 +93,11 @@ function makeFakeClient(handlers: { call?: (action: string, input: unknown) => P
       },
     },
     session: {
-      state: makeWatch<"signed_in">({ is: "ready", value: "signed_in", old: false }) as unknown as Watched<"unknown" | "signed_out" | "signed_in" | "update_needed">,
+      state: makeWatch<"signed_in">({
+        is: "ready",
+        value: "signed_in",
+        old: false,
+      }) as unknown as Watched<"unknown" | "signed_out" | "signed_in" | "update_needed">,
       signIn: async () => ok(null),
       signOut: async () => ok(null),
     },
@@ -110,7 +121,9 @@ describe("safe markdown, diff, and terminal links", () => {
   });
 
   test("parseSafeMarkdown strips remote images, blocks javascript links, keeps raw HTML as text", () => {
-    const blocks = parseSafeMarkdown("Hello <script>x()</script>\n\n![cat](https://evil.example/c.png) [click](javascript:alert(1)) [docs](https://runvo.dev/docs)");
+    const blocks = parseSafeMarkdown(
+      "Hello <script>x()</script>\n\n![cat](https://evil.example/c.png) [click](javascript:alert(1)) [docs](https://runvo.dev/docs)",
+    );
     expect(blocks.length).toBe(2);
     const first = blocks[0];
     expect(first?.kind).toBe("paragraph");
@@ -120,9 +133,15 @@ describe("safe markdown, diff, and terminal links", () => {
     const second = blocks[1];
     expect(second?.kind).toBe("paragraph");
     if (second?.kind === "paragraph") {
-      expect(second.parts.some((p) => p.kind === "link" && p.href === "https://runvo.dev/docs")).toBe(true);
-      expect(second.parts.some((p) => p.kind === "link" && p.href.includes("javascript"))).toBe(false);
-      expect(second.parts.some((p) => p.kind === "text" && p.text.includes("[image: cat]"))).toBe(true);
+      expect(
+        second.parts.some((p) => p.kind === "link" && p.href === "https://runvo.dev/docs"),
+      ).toBe(true);
+      expect(second.parts.some((p) => p.kind === "link" && p.href.includes("javascript"))).toBe(
+        false,
+      );
+      expect(second.parts.some((p) => p.kind === "text" && p.text.includes("[image: cat]"))).toBe(
+        true,
+      );
     }
   });
 
@@ -140,7 +159,9 @@ describe("safe markdown, diff, and terminal links", () => {
   });
 
   test("extractTerminalLinks strips ANSI codes and deduplicates URLs", () => {
-    const urls = extractTerminalLinks("Open \x1b[34mhttps://auth.example.com/login?x=1\x1b[0m and again https://auth.example.com/login?x=1.");
+    const urls = extractTerminalLinks(
+      "Open \x1b[34mhttps://auth.example.com/login?x=1\x1b[0m and again https://auth.example.com/login?x=1.",
+    );
     expect(urls).toEqual(["https://auth.example.com/login?x=1"]);
   });
 
@@ -162,7 +183,9 @@ describe("safe markdown, diff, and terminal links", () => {
     const first = blocks[0];
     expect(first?.kind).toBe("paragraph");
     if (first?.kind === "paragraph") {
-      expect(first.parts).toEqual([{ kind: "link", label: "https://bank.example", href: "https://evil.example/login" }]);
+      expect(first.parts).toEqual([
+        { kind: "link", label: "https://bank.example", href: "https://evil.example/login" },
+      ]);
     }
   });
 
@@ -171,7 +194,10 @@ describe("safe markdown, diff, and terminal links", () => {
     links = mergeTerminalLinks(links, ["https://auth.example.com/lo"]);
     links = mergeTerminalLinks(links, ["https://auth.example.com/login?state=abc"]);
     expect(links).toEqual(["https://auth.example.com/login?state=abc"]);
-    links = mergeTerminalLinks(links, ["https://second.example.com/a", "https://third.example.com/b"]);
+    links = mergeTerminalLinks(links, [
+      "https://second.example.com/a",
+      "https://third.example.com/b",
+    ]);
     expect(links).toEqual(["https://second.example.com/a", "https://third.example.com/b"]);
   });
 
@@ -212,13 +238,37 @@ describe("openActivity", () => {
       start: {
         items: [
           { id: "p1", kind: "subagent", status: "running", title: "Review PR", begin: 1000 },
-          { id: "c1", parent: "p1", kind: "command", status: "done", title: "Run tests", begin: 1010, end: 1050, input: { command: "bun test" } },
-          { id: "e1", kind: "error", status: "failed", title: "Boom", begin: 1060, result: "failed" },
+          {
+            id: "c1",
+            parent: "p1",
+            kind: "command",
+            status: "done",
+            title: "Run tests",
+            begin: 1010,
+            end: 1050,
+            input: { command: "bun test" },
+          },
+          {
+            id: "e1",
+            kind: "error",
+            status: "failed",
+            title: "Boom",
+            begin: 1060,
+            result: "failed",
+          },
         ],
         next: "p2",
       },
       p2: {
-        items: [{ id: "u1", kind: "future_kind" as c.ActivityKind, status: "done", title: "Weird", begin: 1070 }],
+        items: [
+          {
+            id: "u1",
+            kind: "future_kind" as c.ActivityKind,
+            status: "done",
+            title: "Weird",
+            begin: 1070,
+          },
+        ],
       },
     };
     const fake = makeFakeClient({
@@ -242,7 +292,19 @@ describe("openActivity", () => {
     expect(screen.now().items.find((i) => i.activity.id === "u1")?.activity.kind).toBe("unknown");
 
     // Live update modifies existing item instead of duplicating.
-    fake.emit({ number: 1, is: "activity", attempt, activity: { id: "p1", kind: "subagent", status: "done", title: "Review PR", begin: 1000, end: 2000 } });
+    fake.emit({
+      number: 1,
+      is: "activity",
+      attempt,
+      activity: {
+        id: "p1",
+        kind: "subagent",
+        status: "done",
+        title: "Review PR",
+        begin: 1000,
+        end: 2000,
+      },
+    });
     expect(screen.now().total).toBe(4);
     expect(screen.now().items.find((i) => i.activity.id === "p1")?.activity.status).toBe("done");
 
@@ -263,14 +325,25 @@ describe("openActivity", () => {
   });
 
   test("what is too large to be here is found by the server and loaded when it is opened", async () => {
-    const large = { id: "big", kind: "command", status: "done", title: "cat big", begin: 1000 } as const;
+    const large = {
+      id: "big",
+      kind: "command",
+      status: "done",
+      title: "cat big",
+      begin: 1000,
+    } as const;
     const fake = makeFakeClient({
       call: async (action, input) => {
         if (action !== "run.activity") return ok(null);
         const { words, one, next } = input as { words?: string; one?: string; next?: string };
         if (one) return ok({ items: one === "big" ? [{ ...large, result: "the needle" }] : [] });
         // A page can be empty and still have one after it.
-        if (words) return ok(next ? { items: words === "needle" ? [{ ...large, held: 30_000 }] : [] } : { items: [], next: "p2" });
+        if (words)
+          return ok(
+            next
+              ? { items: words === "needle" ? [{ ...large, held: 30_000 }] : [] }
+              : { items: [], next: "p2" },
+          );
         return ok({
           items: [
             { ...large, held: 30_000 },
@@ -281,10 +354,16 @@ describe("openActivity", () => {
     });
     const screen = openActivity(fake.client, memoryDevice(), attempt);
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.now()).toMatchObject({ filtering: false, items: [{ held: 30_000 }, { activity: { id: "small" } }] });
+    expect(screen.now()).toMatchObject({
+      filtering: false,
+      items: [{ held: 30_000 }, { activity: { id: "small" } }],
+    });
     screen.search("needle");
     await new Promise((r) => setTimeout(r, 400));
-    expect(screen.now()).toMatchObject({ filtering: true, items: [{ activity: { id: "big" }, held: 30_000 }] });
+    expect(screen.now()).toMatchObject({
+      filtering: true,
+      items: [{ activity: { id: "big" }, held: 30_000 }],
+    });
     screen.search("nothing");
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.now().items).toEqual([]);
@@ -332,7 +411,11 @@ describe("openInbox", () => {
 
   test("persists draft across reload and handles stale answer error", async () => {
     const device = memoryDevice();
-    const watch = makeWatch<api.Page<api.Ask>>({ is: "ready", value: { items: [ask] }, old: false });
+    const watch = makeWatch<api.Page<api.Ask>>({
+      is: "ready",
+      value: { items: [ask] },
+      old: false,
+    });
     const fake = makeFakeClient({
       watches: { "inbox.list": watch as ReturnType<typeof makeWatch<unknown>> },
       call: async (action) => {
@@ -362,14 +445,28 @@ describe("openAgents", () => {
   test("loads models for ready agent, supports askAgain, accept, and signOut", async () => {
     const watch = makeWatch<api.AgentView[]>({
       is: "ready",
-      value: [{ login, agent: "claude", name: "Claude", account: "a@b.test", state: "ready", slots: 4, working: 1 }],
+      value: [
+        {
+          login,
+          agent: "claude",
+          name: "Claude",
+          account: "a@b.test",
+          state: "ready",
+          slots: 4,
+          working: 1,
+        },
+      ],
       old: false,
     });
     const accepted: unknown[] = [];
     const fake = makeFakeClient({
       watches: { "agent.list": watch as ReturnType<typeof makeWatch<unknown>> },
       call: async (action, input) => {
-        if (action === "agent.choices") return ok({ models: [{ id: "m1", name: "Model One", efforts: ["low", "high"] }], at: 1000 });
+        if (action === "agent.choices")
+          return ok({
+            models: [{ id: "m1", name: "Model One", efforts: ["low", "high"] }],
+            at: 1000,
+          });
         if (action === "agent.sign_in") return ok({ terminal: "t1" });
         if (action === "agent.accept") accepted.push(input);
         return ok(null);
@@ -378,20 +475,37 @@ describe("openAgents", () => {
     const screen = openAgents(fake.client);
     watch.set({
       is: "ready",
-      value: [{ login, agent: "claude", name: "Claude", account: "a@b.test", state: "ready", slots: 4, working: 1 }],
+      value: [
+        {
+          login,
+          agent: "claude",
+          name: "Claude",
+          account: "a@b.test",
+          state: "ready",
+          slots: 4,
+          working: 1,
+        },
+      ],
       old: false,
     });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.now().models[login]?.is).toBe("ready");
 
     await screen.askUsage(login);
-    expect(fake.calls.filter(({ action }) => action === "agent.refresh_usage").map(({ input }) => input)).toEqual([
+    expect(
+      fake.calls.filter(({ action }) => action === "agent.refresh_usage").map(({ input }) => input),
+    ).toEqual([
       { login, refresh: "stale" },
       { login, refresh: "now" },
     ]);
 
     await screen.loadModels(login, true);
-    expect(fake.calls.some((c) => c.action === "agent.choices" && (c.input as { askAgain?: boolean }).askAgain === true)).toBe(true);
+    expect(
+      fake.calls.some(
+        (c) =>
+          c.action === "agent.choices" && (c.input as { askAgain?: boolean }).askAgain === true,
+      ),
+    ).toBe(true);
 
     const signInRes = await screen.signIn("claude", login);
     expect(signInRes.ok && signInRes.value.terminal).toBe("t1");
@@ -458,7 +572,16 @@ describe("openEditor AgentView", () => {
     const fake = makeFakeClient({
       call: async (action) => {
         if (action === "agent.list") {
-          return ok([{ login, agent: "claude", name: "Claude Code", state: "signed_out", slots: 4, working: 0 }]);
+          return ok([
+            {
+              login,
+              agent: "claude",
+              name: "Claude Code",
+              state: "signed_out",
+              slots: 4,
+              working: 0,
+            },
+          ]);
         }
         return ok(null);
       },

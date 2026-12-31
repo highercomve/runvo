@@ -50,7 +50,9 @@ export interface SchedulesScreen extends Screen<SchedulesState> {
 
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-export function buildCronFromDraft(draft: Pick<ScheduleDraft, "mode" | "minute" | "hour" | "daysOfWeek" | "dayOfMonth" | "cron">): string {
+export function buildCronFromDraft(
+  draft: Pick<ScheduleDraft, "mode" | "minute" | "hour" | "daysOfWeek" | "dayOfMonth" | "cron">,
+): string {
   const min = Math.max(0, Math.min(59, Math.trunc(draft.minute || 0)));
   const hr = Math.max(0, Math.min(23, Math.trunc(draft.hour || 0)));
   const dom = Math.max(1, Math.min(31, Math.trunc(draft.dayOfMonth || 1)));
@@ -60,7 +62,9 @@ export function buildCronFromDraft(draft: Pick<ScheduleDraft, "mode" | "minute" 
     case "every_day":
       return `${min} ${hr} * * *`;
     case "every_week": {
-      const days = [...new Set(draft.daysOfWeek.filter((d) => d >= 0 && d <= 6))].sort((a, b) => a - b);
+      const days = [...new Set(draft.daysOfWeek.filter((d) => d >= 0 && d <= 6))].sort(
+        (a, b) => a - b,
+      );
       if (days.length === 0) return "";
       return `${min} ${hr} * * ${days.join(",")}`;
     }
@@ -71,22 +75,59 @@ export function buildCronFromDraft(draft: Pick<ScheduleDraft, "mode" | "minute" 
   }
 }
 
-export function parseCronToDraft(cron: string): Pick<ScheduleDraft, "mode" | "minute" | "hour" | "daysOfWeek" | "dayOfMonth" | "cron"> {
+export function parseCronToDraft(
+  cron: string,
+): Pick<ScheduleDraft, "mode" | "minute" | "hour" | "daysOfWeek" | "dayOfMonth" | "cron"> {
   const parts = cron.trim().split(/\s+/);
   if (parts.length === 5) {
     const [min, hr, dom, mon, dow] = parts;
     const isNum = (s: string | undefined) => s !== undefined && /^\d+$/.test(s);
     if (isNum(min) && hr === "*" && dom === "*" && mon === "*" && dow === "*") {
-      return { mode: "every_hour", minute: Number(min), hour: 9, daysOfWeek: [1], dayOfMonth: 1, cron };
+      return {
+        mode: "every_hour",
+        minute: Number(min),
+        hour: 9,
+        daysOfWeek: [1],
+        dayOfMonth: 1,
+        cron,
+      };
     }
     if (isNum(min) && isNum(hr) && dom === "*" && mon === "*" && dow === "*") {
-      return { mode: "every_day", minute: Number(min), hour: Number(hr), daysOfWeek: [1], dayOfMonth: 1, cron };
+      return {
+        mode: "every_day",
+        minute: Number(min),
+        hour: Number(hr),
+        daysOfWeek: [1],
+        dayOfMonth: 1,
+        cron,
+      };
     }
-    if (isNum(min) && isNum(hr) && dom === "*" && mon === "*" && dow && /^[0-6](,[0-6])*$/.test(dow)) {
-      return { mode: "every_week", minute: Number(min), hour: Number(hr), daysOfWeek: dow.split(",").map(Number), dayOfMonth: 1, cron };
+    if (
+      isNum(min) &&
+      isNum(hr) &&
+      dom === "*" &&
+      mon === "*" &&
+      dow &&
+      /^[0-6](,[0-6])*$/.test(dow)
+    ) {
+      return {
+        mode: "every_week",
+        minute: Number(min),
+        hour: Number(hr),
+        daysOfWeek: dow.split(",").map(Number),
+        dayOfMonth: 1,
+        cron,
+      };
     }
     if (isNum(min) && isNum(hr) && isNum(dom) && mon === "*" && dow === "*") {
-      return { mode: "every_month", minute: Number(min), hour: Number(hr), daysOfWeek: [1], dayOfMonth: Number(dom), cron };
+      return {
+        mode: "every_month",
+        minute: Number(min),
+        hour: Number(hr),
+        daysOfWeek: [1],
+        dayOfMonth: Number(dom),
+        cron,
+      };
     }
   }
   return { mode: "advanced", minute: 0, hour: 9, daysOfWeek: [1], dayOfMonth: 1, cron };
@@ -137,7 +178,11 @@ function toDraftInputs(raw: unknown): Record<string, string | boolean> {
   return out;
 }
 
-function collectDraftInputs(rules: Record<string, c.InputRule>, draftInputs: Record<string, string | boolean>, savedPreset?: Record<string, c.Value>): c.Result<Record<string, c.Value>> {
+function collectDraftInputs(
+  rules: Record<string, c.InputRule>,
+  draftInputs: Record<string, string | boolean>,
+  savedPreset?: Record<string, c.Value>,
+): c.Result<Record<string, c.Value>> {
   const out: Record<string, c.Value> = {};
   const problems: c.Problem[] = [];
   for (const [key, rule] of Object.entries(rules)) {
@@ -146,14 +191,20 @@ function collectDraftInputs(rules: Record<string, c.InputRule>, draftInputs: Rec
     if (!hasOwn) {
       if (savedPreset && savedPreset[key] !== undefined) continue;
       if (rule.default !== undefined) continue;
-      if (rule.required) problems.push({ code: "invalid", text: `Input "${key}" is required.`, at: { field: key } });
+      if (rule.required)
+        problems.push({ code: "invalid", text: `Input "${key}" is required.`, at: { field: key } });
       continue;
     }
     if (rule.type === "boolean") {
       out[key] = Boolean(raw);
     } else if (rule.type === "number") {
       const num = Number(String(raw).trim());
-      if (Number.isNaN(num)) problems.push({ code: "invalid", text: `Input "${key}" must be a number.`, at: { field: key } });
+      if (Number.isNaN(num))
+        problems.push({
+          code: "invalid",
+          text: `Input "${key}" must be a number.`,
+          at: { field: key },
+        });
       else out[key] = num;
     } else {
       out[key] = String(raw);
@@ -174,7 +225,11 @@ export type SchedulesTarget = {
   savedInputs?: { name: string; values: Record<string, c.Value>; complete: boolean }[];
 };
 
-export function openSchedules(client: Client, target: SchedulesTarget, now: () => number = Date.now): SchedulesScreen {
+export function openSchedules(
+  client: Client,
+  target: SchedulesTarget,
+  now: () => number = Date.now,
+): SchedulesScreen {
   const triggersWatch = client.watch("trigger.list", { project: target.project });
   const projectsWatch = client.watch("project.list", {});
   let extraItems: api.TriggerView[] = [];
@@ -194,7 +249,10 @@ export function openSchedules(client: Client, target: SchedulesTarget, now: () =
     const seen = new Set<string>();
     while (next && !seen.has(next) && !closed) {
       seen.add(next);
-      const page: c.Result<api.Page<api.TriggerView>> = await client.call("trigger.list", { project: target.project, next });
+      const page: c.Result<api.Page<api.TriggerView>> = await client.call("trigger.list", {
+        project: target.project,
+        next,
+      });
       if (!page.ok) break;
       collected.push(...page.value.items);
       next = page.value.next;
@@ -224,9 +282,12 @@ export function openSchedules(client: Client, target: SchedulesTarget, now: () =
     if (raw.is === "ready" && raw.value.next && !loadedAllPages) {
       void loadRemainingPages(raw.value.next);
     }
-    const items: Loaded<api.TriggerView[]> = raw.is === "ready" ? { is: "ready", value: currentItems(), old: raw.old } : raw;
+    const items: Loaded<api.TriggerView[]> =
+      raw.is === "ready" ? { is: "ready", value: currentItems(), old: raw.old } : raw;
     const projects = projectsWatch.now();
-    const projectPaused = projects.is === "ready" && Boolean(projects.value.find((p) => p.id === target.project)?.paused);
+    const projectPaused =
+      projects.is === "ready" &&
+      Boolean(projects.value.find((p) => p.id === target.project)?.paused);
     let previewTimes: c.Time[] = [];
     let previewProblem: string | undefined;
     if (editing) {
@@ -318,11 +379,17 @@ export function openSchedules(client: Client, target: SchedulesTarget, now: () =
         next.cron = patch.cron ?? (editing.lastAdvancedCron || buildCronFromDraft(editing));
         if (next.cron.trim()) next.lastAdvancedCron = next.cron.trim();
       } else if (patch.mode && patch.mode !== "advanced") {
-        if (editing.mode === "advanced" && editing.cron.trim()) next.lastAdvancedCron = editing.cron.trim();
+        if (editing.mode === "advanced" && editing.cron.trim())
+          next.lastAdvancedCron = editing.cron.trim();
         next.cron = buildCronFromDraft(next);
       } else if (next.mode === "advanced" && patch.cron !== undefined) {
         next.lastAdvancedCron = patch.cron;
-      } else if (patch.minute !== undefined || patch.hour !== undefined || patch.daysOfWeek !== undefined || patch.dayOfMonth !== undefined) {
+      } else if (
+        patch.minute !== undefined ||
+        patch.hour !== undefined ||
+        patch.daysOfWeek !== undefined ||
+        patch.dayOfMonth !== undefined
+      ) {
         if (next.mode !== "advanced") next.cron = buildCronFromDraft(next);
       }
       editing = next;
@@ -339,20 +406,28 @@ export function openSchedules(client: Client, target: SchedulesTarget, now: () =
       }
       const cron = buildCronFromDraft(editing);
       const savedName = editing.saved.trim();
-      const preset = savedName ? target.savedInputs?.find((entry) => entry.name === savedName) : undefined;
+      const preset = savedName
+        ? target.savedInputs?.find((entry) => entry.name === savedName)
+        : undefined;
       if (savedName && target.savedInputs && !preset) {
         const res = refuse("invalid", `Saved inputs "${savedName}" are missing.`);
         problems = res.problems;
         update();
         return res;
       }
-      const checkedInputs = collectDraftInputs(target.inputRules ?? {}, editing.inputs, preset?.values);
+      const checkedInputs = collectDraftInputs(
+        target.inputRules ?? {},
+        editing.inputs,
+        preset?.values,
+      );
       if (!checkedInputs.ok) {
         problems = checkedInputs.problems;
         update();
         return checkedInputs;
       }
-      const currentOn = editing.id ? (currentItems().find((item) => item.id === editing?.id)?.on ?? editing.on) : editing.on;
+      const currentOn = editing.id
+        ? (currentItems().find((item) => item.id === editing?.id)?.on ?? editing.on)
+        : editing.on;
       const settings: Record<string, unknown> = {
         cron,
         timeZone: editing.timeZone.trim(),

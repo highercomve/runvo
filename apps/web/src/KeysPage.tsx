@@ -11,19 +11,41 @@ function formatLastUsed(time?: c.Time): string {
   return `Last used ${new Date(time).toLocaleString()}`;
 }
 
-export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; onHome: () => void; prepare?: Partial<Operations["person.make_key"]["in"]>; revoke?: string }) {
-  const [keys, setKeys] = useState<{ is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: KeyView[] }>({ is: "loading" });
+export function KeysPage({
+  client,
+  onHome,
+  prepare,
+  revoke,
+}: {
+  client: Client;
+  onHome: () => void;
+  prepare?: Partial<Operations["person.make_key"]["in"]>;
+  revoke?: string;
+}) {
+  const [keys, setKeys] = useState<
+    { is: "loading" } | { is: "failed"; problems: c.Problem[] } | { is: "ready"; value: KeyView[] }
+  >({ is: "loading" });
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
   const [name, setName] = useState(prepare?.name ?? "");
-  const [may, setMay] = useState<Operations["person.make_key"]["in"]["may"]>(prepare?.may ?? "read");
+  const [may, setMay] = useState<Operations["person.make_key"]["in"]["may"]>(
+    prepare?.may ?? "read",
+  );
   const [propose, setPropose] = useState(prepare?.propose ?? false);
-  const [limitPipelines, setLimitPipelines] = useState(!!prepare?.pipelines?.length && prepare.may !== "use_everything");
+  const [limitPipelines, setLimitPipelines] = useState(
+    !!prepare?.pipelines?.length && prepare.may !== "use_everything",
+  );
   const [pipelines, setPipelines] = useState<PipelineView[]>([]);
   const [pipelineIds, setPipelineIds] = useState<c.PipelineId[]>(prepare?.pipelines ?? []);
-  const [scope, setScope] = useState<"all" | "chosen">(Array.isArray(prepare?.projects) ? "chosen" : "all");
-  const [chosen, setChosen] = useState<c.ProjectId[]>(Array.isArray(prepare?.projects) ? prepare.projects : []);
+  const [scope, setScope] = useState<"all" | "chosen">(
+    Array.isArray(prepare?.projects) ? "chosen" : "all",
+  );
+  const [chosen, setChosen] = useState<c.ProjectId[]>(
+    Array.isArray(prepare?.projects) ? prepare.projects : [],
+  );
   const [creating, setCreating] = useState(false);
-  const [createdKey, setCreatedKey] = useState<{ key: string; name: string } | undefined>(undefined);
+  const [createdKey, setCreatedKey] = useState<{ key: string; name: string } | undefined>(
+    undefined,
+  );
   const [copied, setCopied] = useState(false);
   const [revokingId, setRevokingId] = useState(revoke);
   const revoking = keys.is === "ready" ? keys.value.find(({ id }) => id === revokingId) : undefined;
@@ -74,8 +96,12 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
     setChosen((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
-  const available = pipelines.filter((pipeline) => scope === "all" || chosen.includes(pipeline.project));
-  const selected = available.filter((pipeline) => pipelineIds.includes(pipeline.id)).map(({ id }) => id);
+  const available = pipelines.filter(
+    (pipeline) => scope === "all" || chosen.includes(pipeline.project),
+  );
+  const selected = available
+    .filter((pipeline) => pipelineIds.includes(pipeline.id))
+    .map(({ id }) => id);
 
   const makeKey = async (event: FormEvent) => {
     event.preventDefault();
@@ -124,7 +150,9 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
       await navigator.clipboard.writeText(createdKey.key);
       setCopied(true);
     } catch {
-      setProblems([{ code: "unavailable", text: "Could not copy automatically. Select the key and copy it." }]);
+      setProblems([
+        { code: "unavailable", text: "Could not copy automatically. Select the key and copy it." },
+      ]);
     }
   };
 
@@ -164,25 +192,50 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Keys</h1>
           <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-            Use everything lets an agent save changes, start or stop work, and answer ordinary questions in the projects you choose. With all projects it can also change shared settings. You still
-            decide approvals, permissions and work limits, manage credentials and keys, approve checked tool images, finish sign-ins and go live.
+            Use everything lets an agent save changes, start or stop work, and answer ordinary
+            questions in the projects you choose. With all projects it can also change shared
+            settings. You still decide approvals, permissions and work limits, manage credentials
+            and keys, approve checked tool images, finish sign-ins and go live.
           </p>
         </div>
 
         <ProblemsList problems={problems} />
 
         {createdKey ? (
-          <section aria-label="New key" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <section
+            aria-label="New key"
+            className="rounded-lg border p-4 space-y-3"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             <div>
               <p className="text-sm font-semibold">Copy this key now. It is shown only once.</p>
               <p className="text-xs mt-0.5">{showHiddenChars(createdKey.name)}</p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
-              <input type="text" readOnly aria-label="Generated API key" value={createdKey.key} className="input font-mono text-sm flex-1 min-h-[44px]" onFocus={(e) => e.currentTarget.select()} />
-              <button type="button" className="btn btn-primary min-h-[44px] shrink-0" onClick={() => void copyKey()}>
+              <input
+                type="text"
+                readOnly
+                aria-label="Generated API key"
+                value={createdKey.key}
+                className="input font-mono text-sm flex-1 min-h-[44px]"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <button
+                type="button"
+                className="btn btn-primary min-h-[44px] shrink-0"
+                onClick={() => void copyKey()}
+              >
                 {copied ? "Copied" : "Copy key"}
               </button>
-              <button type="button" className="btn min-h-[44px] shrink-0" onClick={() => setCreatedKey(undefined)}>
+              <button
+                type="button"
+                className="btn min-h-[44px] shrink-0"
+                onClick={() => setCreatedKey(undefined)}
+              >
                 Done
               </button>
             </div>
@@ -190,15 +243,31 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
         ) : null}
 
         {revoking ? (
-          <div role="alertdialog" aria-label="Confirm revoke key" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
+          <div
+            role="alertdialog"
+            aria-label="Confirm revoke key"
+            className="rounded-lg border p-4 space-y-3"
+            style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}
+          >
             <p className="text-sm font-semibold" style={{ color: "var(--bad)" }}>
-              Revoke &ldquo;{showHiddenChars(revoking.name)}&rdquo;? It stops working immediately, including any open live watch.
+              Revoke &ldquo;{showHiddenChars(revoking.name)}&rdquo;? It stops working immediately,
+              including any open live watch.
             </p>
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn btn-danger min-h-[44px]" onClick={() => void confirmRevoke()} disabled={busyRevoke}>
+              <button
+                type="button"
+                className="btn btn-danger min-h-[44px]"
+                onClick={() => void confirmRevoke()}
+                disabled={busyRevoke}
+              >
                 {busyRevoke ? "Revoking..." : "Yes, revoke key"}
               </button>
-              <button type="button" className="btn min-h-[44px]" onClick={() => setRevokingId(undefined)} disabled={busyRevoke}>
+              <button
+                type="button"
+                className="btn min-h-[44px]"
+                onClick={() => setRevokingId(undefined)}
+                disabled={busyRevoke}
+              >
                 Cancel
               </button>
             </div>
@@ -212,7 +281,15 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
               <label htmlFor="key-name" className="text-sm font-medium">
                 Name
               </label>
-              <input id="key-name" type="text" className="input w-full min-h-[44px]" placeholder="For example: Laptop" value={name} onChange={(e) => setName(e.target.value)} disabled={creating} />
+              <input
+                id="key-name"
+                type="text"
+                className="input w-full min-h-[44px]"
+                placeholder="For example: Laptop"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={creating}
+              />
             </div>
             <div className="space-y-1">
               <label htmlFor="key-may" className="text-sm font-medium">
@@ -240,11 +317,23 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
             <legend className="text-sm font-medium mb-1">Projects</legend>
             <div className="flex flex-wrap gap-4">
               <label className="inline-flex items-center gap-2 text-sm min-h-[44px] cursor-pointer">
-                <input type="radio" name="key-scope" checked={scope === "all"} onChange={() => setScope("all")} disabled={creating} />
+                <input
+                  type="radio"
+                  name="key-scope"
+                  checked={scope === "all"}
+                  onChange={() => setScope("all")}
+                  disabled={creating}
+                />
                 All projects
               </label>
               <label className="inline-flex items-center gap-2 text-sm min-h-[44px] cursor-pointer">
-                <input type="radio" name="key-scope" checked={scope === "chosen"} onChange={() => setScope("chosen")} disabled={creating} />
+                <input
+                  type="radio"
+                  name="key-scope"
+                  checked={scope === "chosen"}
+                  onChange={() => setScope("chosen")}
+                  disabled={creating}
+                />
                 Chosen projects
               </label>
             </div>
@@ -256,8 +345,17 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
               ) : (
                 <div className="flex flex-wrap gap-2 pt-1">
                   {projectList.map((project) => (
-                    <label key={project.id} className="inline-flex items-center gap-2 text-sm border rounded-lg px-3 min-h-[44px] cursor-pointer" style={{ borderColor: "var(--line)" }}>
-                      <input type="checkbox" checked={chosen.includes(project.id)} onChange={() => toggleProject(project.id)} disabled={creating} />
+                    <label
+                      key={project.id}
+                      className="inline-flex items-center gap-2 text-sm border rounded-lg px-3 min-h-[44px] cursor-pointer"
+                      style={{ borderColor: "var(--line)" }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(project.id)}
+                        onChange={() => toggleProject(project.id)}
+                        disabled={creating}
+                      />
                       <span>{showHiddenChars(project.name)}</span>
                     </label>
                   ))}
@@ -269,17 +367,29 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
           <fieldset className="space-y-2 border-0 p-0">
             <legend className="text-sm font-medium">Pipelines</legend>
             <label className="flex items-center gap-2 text-sm min-h-[44px]">
-              <input type="checkbox" checked={limitPipelines} onChange={(event) => setLimitPipelines(event.target.checked)} disabled={creating || may === "use_everything"} />
+              <input
+                type="checkbox"
+                checked={limitPipelines}
+                onChange={(event) => setLimitPipelines(event.target.checked)}
+                disabled={creating || may === "use_everything"}
+              />
               Limit to chosen pipelines
             </label>
             {limitPipelines ? (
               <div className="flex flex-wrap gap-2">
                 {available.map(({ id, project, name }) => (
-                  <label key={id} className="inline-flex items-center gap-2 text-sm border rounded-lg px-3 min-h-[44px]">
+                  <label
+                    key={id}
+                    className="inline-flex items-center gap-2 text-sm border rounded-lg px-3 min-h-[44px]"
+                  >
                     <input
                       type="checkbox"
                       checked={pipelineIds.includes(id)}
-                      onChange={() => setPipelineIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))}
+                      onChange={() =>
+                        setPipelineIds((prev) =>
+                          prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+                        )
+                      }
                       disabled={creating}
                     />
                     {projectName(project)} / {showHiddenChars(name)}
@@ -290,11 +400,20 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
             ) : null}
           </fieldset>
           <label className="flex items-center gap-2 text-sm min-h-[44px]">
-            <input type="checkbox" checked={propose} onChange={(event) => setPropose(event.target.checked)} disabled={creating} />
+            <input
+              type="checkbox"
+              checked={propose}
+              onChange={(event) => setPropose(event.target.checked)}
+              disabled={creating}
+            />
             Propose pipelines
           </label>
           <div>
-            <button type="submit" className="btn btn-primary min-h-[44px]" disabled={creating || !name.trim()}>
+            <button
+              type="submit"
+              className="btn btn-primary min-h-[44px]"
+              disabled={creating || !name.trim()}
+            >
               {creating ? "Making key..." : "Make key"}
             </button>
           </div>
@@ -318,10 +437,18 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
           ) : (
             <ul className="space-y-2 list-none p-0">
               {keys.value.map((key) => (
-                <li key={key.id} className="card p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <li
+                  key={key.id}
+                  className="card p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                >
                   <div className="min-w-0 space-y-1">
-                    <div className="font-semibold text-base break-words">{showHiddenChars(key.name)}</div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: "var(--muted)" }}>
+                    <div className="font-semibold text-base break-words">
+                      {showHiddenChars(key.name)}
+                    </div>
+                    <div
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+                      style={{ color: "var(--muted)" }}
+                    >
                       <span>
                         {key.may === "desktop_notifications"
                           ? "Desktop notifications only"
@@ -331,17 +458,27 @@ export function KeysPage({ client, onHome, prepare, revoke }: { client: Client; 
                               ? "Read and run"
                               : "Read only"}
                       </span>
-                      <span>{key.projects === "all" ? "All projects" : key.projects.map(projectName).join(", ")}</span>
+                      <span>
+                        {key.projects === "all"
+                          ? "All projects"
+                          : key.projects.map(projectName).join(", ")}
+                      </span>
                       {key.pipelines ? (
                         <span>
-                          {key.pipelines.length} chosen {key.pipelines.length === 1 ? "pipeline" : "pipelines"}
+                          {key.pipelines.length} chosen{" "}
+                          {key.pipelines.length === 1 ? "pipeline" : "pipelines"}
                         </span>
                       ) : null}
                       {key.propose ? <span>Can propose pipelines</span> : null}
                       <span>{formatLastUsed(key.lastUsed)}</span>
                     </div>
                   </div>
-                  <button type="button" className="btn btn-danger min-h-[44px] shrink-0" aria-label={`Revoke ${showHiddenChars(key.name)}`} onClick={() => setRevokingId(key.id)}>
+                  <button
+                    type="button"
+                    className="btn btn-danger min-h-[44px] shrink-0"
+                    aria-label={`Revoke ${showHiddenChars(key.name)}`}
+                    onClick={() => setRevokingId(key.id)}
+                  >
                     Revoke
                   </button>
                 </li>

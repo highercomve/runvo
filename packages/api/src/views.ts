@@ -47,7 +47,11 @@ export type PipelineCatalog = {
   agents: { login: c.LoginId; agent: c.AgentName; models: Choice[] }[];
   modelLists: c.ModelList[];
   savedAgents: Pick<SavedAgentView, "name" | "archived" | "versions">[];
-  tools: { tool: c.ToolName /** Of the login. A tool without a login has none. */; name?: string; ready: boolean }[];
+  tools: {
+    tool: c.ToolName /** Of the login. A tool without a login has none. */;
+    name?: string;
+    ready: boolean;
+  }[];
   secrets: string[];
   connections: string[];
 };
@@ -102,7 +106,14 @@ export type StepView = {
   /** Only for an agent. `model` is the one that really works, as the CLI says. */
   model?: string;
   modelPick?: Pick<c.ModelPick, "choice" | "reasons">;
-  quotaChanges?: { attempt: c.AttemptId; execution?: c.ExecutionId; from: string; to: string; started: boolean; files?: true }[];
+  quotaChanges?: {
+    attempt: c.AttemptId;
+    execution?: c.ExecutionId;
+    from: string;
+    to: string;
+    started: boolean;
+    files?: true;
+  }[];
   calls?: number;
   callLimit?: number;
   quotaUntil?: c.Time;
@@ -131,7 +142,9 @@ export type StepView = {
 };
 type DrawingStep = { id: c.StepName; type: c.Step["type"]; continue_on_error?: boolean };
 export type RunDrawing = {
-  pipeline: { steps: (DrawingStep | { id: c.StepName; parallel: DrawingStep[]; fail_fast?: boolean })[] };
+  pipeline: {
+    steps: (DrawingStep | { id: c.StepName; parallel: DrawingStep[]; fail_fast?: boolean })[];
+  };
   steps: {
     step: DrawingStep;
     group?: c.StepName;
@@ -178,7 +191,11 @@ export type StepGiven =
       callLimit: number;
       text:
         | { state: "template" | "skipped"; prompt: string }
-        | { state: "recorded"; prompt: string; messages: (Pick<c.AgentMessage, "id" | "kind" | "text"> & { inDoubt?: true })[] }
+        | {
+            state: "recorded";
+            prompt: string;
+            messages: (Pick<c.AgentMessage, "id" | "kind" | "text"> & { inDoubt?: true })[];
+          }
         | { state: "removed" };
     };
 export type Ask = {
@@ -201,8 +218,20 @@ export type Ask = {
   basis: string;
 };
 export type IgnoredAsk = { id: c.AskId; token: string };
-export type AgentUsage = { windows: (Omit<c.UsageWindow, "used"> & { used?: number })[]; at?: c.Time; checking: boolean; failed: boolean };
-export type Choice = { id: string; name: string; description?: string; efforts?: string[]; default?: true; defaultEffort?: string };
+export type AgentUsage = {
+  windows: (Omit<c.UsageWindow, "used"> & { used?: number })[];
+  at?: c.Time;
+  checking: boolean;
+  failed: boolean;
+};
+export type Choice = {
+  id: string;
+  name: string;
+  description?: string;
+  efforts?: string[];
+  default?: true;
+  defaultEffort?: string;
+};
 export type ToolLoginView = Omit<c.ToolLoginRef, "accountId"> & {
   projects: c.ProjectId[];
   defaults: c.ProjectId[];
@@ -217,7 +246,13 @@ export type SavedAgentView = {
   name: string;
   archived: boolean;
   versions: c.SavedAgentVersion[];
-  pipelines: { id: c.PipelineId; project: c.ProjectId; name: string; version: number; uses: number[] }[];
+  pipelines: {
+    id: c.PipelineId;
+    project: c.ProjectId;
+    name: string;
+    version: number;
+    uses: number[];
+  }[];
 };
 export type AgentView = {
   login: c.LoginId;
@@ -249,7 +284,15 @@ export type WebCall = {
   canStart?: boolean;
   textReview?: true;
 };
-export type TextReviewSummary = { id: string; event: string; pipeline: string; reason?: string; checking?: true; checkRound?: number; outside?: true };
+export type TextReviewSummary = {
+  id: string;
+  event: string;
+  pipeline: string;
+  reason?: string;
+  checking?: true;
+  checkRound?: number;
+  outside?: true;
+};
 export type TextReview = TextReviewSummary & {
   repository: string;
   original?: string;
@@ -264,7 +307,11 @@ export type TextReview = TextReviewSummary & {
   basis?: string;
 };
 export type RunStart = Omit<WebCall, "inputs"> & { follows: c.RunId };
-export type ExampleNeed = { kind: "agent" | "connection" | "secret" | "tool" | "repository"; name: string; missing: boolean };
+export type ExampleNeed = {
+  kind: "agent" | "connection" | "secret" | "tool" | "repository";
+  name: string;
+  missing: boolean;
+};
 export type PipelineExample = {
   name: string;
   about: string;
@@ -295,7 +342,13 @@ export type TriggerView = {
   runStarts?: RunStart[];
   credential?: string;
   nextAt?: c.Time;
-  lastResult?: { at: c.Time; plannedAt?: c.Time; outcome: "started" | "skipped" | "failed"; reason: string; run?: c.RunId };
+  lastResult?: {
+    at: c.Time;
+    plannedAt?: c.Time;
+    outcome: "started" | "skipped" | "failed";
+    reason: string;
+    run?: c.RunId;
+  };
   problem?: string;
 };
 export type ConnectionView = {
@@ -328,13 +381,31 @@ export type MessagePart =
   | ({ is: "activity" } & SentActivity)
   | { is: "run"; run: c.RunId }
   | { is: "ask"; ask: c.AskId }
-  | { is: "proposal"; id: c.ProposalId; action: c.Action; shown: string; needs: c.Verdict; basis: string };
-export type ChatMessageState = "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
+  | {
+      is: "proposal";
+      id: c.ProposalId;
+      action: c.Action;
+      shown: string;
+      needs: c.Verdict;
+      basis: string;
+    };
+export type ChatMessageState =
+  "waiting" | "not_sent" | "running" | "answered" | "failed" | "interrupted" | "stopped";
 /** A file that the owner attached. `picture` was decided by its first bytes. */
-export type ChatFile = { id: c.FileId; name: string; size: number; picture?: c.PictureType /** A restored backup did not have it. */; missing?: true };
+export type ChatFile = {
+  id: c.FileId;
+  name: string;
+  size: number;
+  picture?: c.PictureType /** A restored backup did not have it. */;
+  missing?: true;
+};
 /** `name` is what the CLI calls the model. */
 export type ChatModel = c.ModelChoice & { name: string };
-export type MainAgentLogin = Omit<AgentView, "login"> & { login?: c.LoginId; windows?: AgentUsage["windows"]; defaultModel?: ChatModel };
+export type MainAgentLogin = Omit<AgentView, "login"> & {
+  login?: c.LoginId;
+  windows?: AgentUsage["windows"];
+  defaultModel?: ChatModel;
+};
 export type ChatPreference = { favorite?: boolean; effort?: string };
 export type MainAgent = {
   agents: MainAgentLogin[];
@@ -422,12 +493,26 @@ export type Message = {
   /** The agent began a new session here, with the record of the conversation. */
   fresh?: true;
 };
-export type Conversation = { id: c.ConversationId; title: string; at?: c.Time; agent?: string; openCards?: number; kind: "normal" | "closed"; about?: { run?: c.RunId; pipeline?: c.PipelineId } };
+export type Conversation = {
+  id: c.ConversationId;
+  title: string;
+  at?: c.Time;
+  agent?: string;
+  openCards?: number;
+  kind: "normal" | "closed";
+  about?: { run?: c.RunId; pipeline?: c.PipelineId };
+};
 /** A key for the CLI. It can never approve, permit, or read a secret, since a program on the computer could use it. */
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
-export type StartCheck = { state: "checking" | "refused" | "started"; problem?: string; reason?: string; run?: c.RunId; target?: { project: c.ProjectId; pipeline: c.PipelineId } };
+export type StartCheck = {
+  state: "checking" | "refused" | "started";
+  problem?: string;
+  reason?: string;
+  run?: c.RunId;
+  target?: { project: c.ProjectId; pipeline: c.PipelineId };
+};
 
 export type StandbyView = {
   standby: boolean;
@@ -466,14 +551,27 @@ export interface Outputs {
   "pipeline.save_inputs": PipelineView;
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
   "start.get": StartCheck;
-  "start.held": Page<{ id: string; trigger: c.TriggerId; about: string; at: c.Time; event?: string; canStart?: boolean; recoveredAt?: c.Time }>;
+  "start.held": Page<{
+    id: string;
+    trigger: c.TriggerId;
+    about: string;
+    at: c.Time;
+    event?: string;
+    canStart?: boolean;
+    recoveredAt?: c.Time;
+  }>;
   "start.release": null;
   "run.list": Page<RunLine>;
   "run.get": RunView;
   "run.press": RunView & { checking?: string };
   "run.log": { lines: c.LogLine[]; next: number; over: boolean; missing?: string };
   "run.inspect": {
-    run: RunView | (Omit<RunLine, "title" | "progress" | "startedBy"> & { basis: string; steps: Pick<StepView, "name" | "state">[] });
+    run:
+      | RunView
+      | (Omit<RunLine, "title" | "progress" | "startedBy"> & {
+          basis: string;
+          steps: Pick<StepView, "name" | "state">[];
+        });
     questions: Pick<Ask, "id" | "step" | "kind" | "title" | "text" | "choices" | "until">[];
     needsOwner: boolean;
     hidden?: true;
@@ -481,8 +579,19 @@ export interface Outputs {
   "run.page": { text?: string; next?: string; hidden?: true; missing?: string };
   "run.activity": Page<c.Activity & { held?: number }>;
   "run.given": StepGiven;
-  "run.files": { id: c.FileId; step: c.StepName; name: string; size: number; preview: "text" | "image" | "none" }[];
-  "inbox.list": Page<Ask> & { openCount?: number; textReviews?: TextReviewSummary[]; outsideOverflow?: number; openSecretRequests?: number };
+  "run.files": {
+    id: c.FileId;
+    step: c.StepName;
+    name: string;
+    size: number;
+    preview: "text" | "image" | "none";
+  }[];
+  "inbox.list": Page<Ask> & {
+    openCount?: number;
+    textReviews?: TextReviewSummary[];
+    outsideOverflow?: number;
+    openSecretRequests?: number;
+  };
   /** An approval with its whole texts, exactly as they were asked. */
   "inbox.ignore": IgnoredAsk[];
   "inbox.move_back": c.AskId[];
@@ -553,7 +662,12 @@ export interface Outputs {
   "knowledge.idea_link": null;
   "knowledge.idea_done": null;
   "knowledge.idea_answer": null;
-  "knowledge.idea_compare": { before: c.IdeaNumbers; after: c.IdeaNumbers; enough: boolean; comparedMs: number };
+  "knowledge.idea_compare": {
+    before: c.IdeaNumbers;
+    after: c.IdeaNumbers;
+    enough: boolean;
+    comparedMs: number;
+  };
   "knowledge.save": c.Memory;
   "knowledge.decide": null;
   "knowledge.export": Uint8Array<ArrayBuffer>[];
@@ -582,7 +696,11 @@ export interface Outputs {
   "chat.without_asking": null;
   "chat.answer_owner": null;
   "chat.decide_proposal": null;
-  "notification.webhook_list": { addresses: c.WebhookView[]; pipelines: { id: c.PipelineId; name: string }[]; standby: boolean };
+  "notification.webhook_list": {
+    addresses: c.WebhookView[];
+    pipelines: { id: c.PipelineId; name: string }[];
+    standby: boolean;
+  };
   "notification.webhook_save": { signingSecret?: string };
   "notification.webhook_switch": null;
   "notification.webhook_delete": null;
@@ -592,7 +710,10 @@ export interface Outputs {
   "notification.telegram_switch": null;
   "notification.telegram_remove": null;
   "notification.telegram_unlink": null;
-  "notification.telegram_test": { name: string /** A message went to the linked account. */; sent: boolean };
+  "notification.telegram_test": {
+    name: string /** A message went to the linked account. */;
+    sent: boolean;
+  };
   "notification.status": { enabled: boolean; standby: boolean };
   "notification.prepare": { publicKey: string };
   "notification.enable": null;
@@ -661,12 +782,36 @@ export type LiveEvent = { number: number } & (
   | { is: "asks"; open: number }
   | { is: "message"; conversation: c.ConversationId; message: Message }
   /** Part `index` of the reply to a message is new or has changed. */
-  | { is: "reply"; conversation: c.ConversationId; message: string; index: number; part: MessagePart }
-  | { is: "changed"; what: "projects" | "pipelines" | "agents" | "tools" | "skills" | "triggers" | "connections" | "knowledge" | "system" | "chat" }
+  | {
+      is: "reply";
+      conversation: c.ConversationId;
+      message: string;
+      index: number;
+      part: MessagePart;
+    }
+  | {
+      is: "changed";
+      what:
+        | "projects"
+        | "pipelines"
+        | "agents"
+        | "tools"
+        | "skills"
+        | "triggers"
+        | "connections"
+        | "knowledge"
+        | "system"
+        | "chat";
+    }
   | { is: "start_over" }
 );
 
-export type BackupSettings = { frequency: "off" | "daily" | "weekly"; hour: number; timeZone: string; limitBytes: number };
+export type BackupSettings = {
+  frequency: "off" | "daily" | "weekly";
+  hour: number;
+  timeZone: string;
+  limitBytes: number;
+};
 export type BackupFile = {
   name: string;
   at: number;

@@ -25,7 +25,10 @@ export interface AgentsScreen
     problems: c.Problem[];
   }> {
   editList(list?: c.ModelList): void;
-  changeList(key: string | undefined, changes: Partial<Pick<ListEdit, "name" | "levels" | "onLimit">>): void;
+  changeList(
+    key: string | undefined,
+    changes: Partial<Pick<ListEdit, "name" | "levels" | "onLimit">>,
+  ): void;
   confirmListDelete(name: string): void;
   closeList(key: string | undefined): void;
   saveList(key?: string): Promise<void>;
@@ -95,9 +98,14 @@ export function openAgents(client: Client): AgentsScreen {
   const loadModels = async (login: c.LoginId, askAgain = false) => {
     models[login] = { is: "loading" };
     update();
-    const result = await client.call("agent.choices", { login, ...(askAgain && { askAgain: true }) });
+    const result = await client.call("agent.choices", {
+      login,
+      ...(askAgain && { askAgain: true }),
+    });
     if (closed) return;
-    models[login] = result.ok ? { is: "ready", value: result.value, old: false } : { is: "failed", problems: result.problems };
+    models[login] = result.ok
+      ? { is: "ready", value: result.value, old: false }
+      : { is: "failed", problems: result.problems };
     update();
   };
 
@@ -106,6 +114,7 @@ export function openAgents(client: Client): AgentsScreen {
     else listCards.delete(key);
     update();
   };
+
   const writeList = async (key: string | undefined, send: () => Promise<c.Result<unknown>>) => {
     const card = listCards.get(key);
     if (!card || card.busy) return false;
@@ -131,7 +140,14 @@ export function openAgents(client: Client): AgentsScreen {
     changed: state.changed,
     loadModels,
     editList(list) {
-      setCard(list?.name, { edit: { name: list?.name ?? "", levels: list?.levels.filter((level) => level.length) ?? [], basedOn: list?.version, ...(list?.onLimit && { onLimit: list.onLimit }) } });
+      setCard(list?.name, {
+        edit: {
+          name: list?.name ?? "",
+          levels: list?.levels.filter((level) => level.length) ?? [],
+          basedOn: list?.version,
+          ...(list?.onLimit && { onLimit: list.onLimit }),
+        },
+      });
     },
     changeList(key, changes) {
       const card = listCards.get(key);
@@ -144,7 +160,9 @@ export function openAgents(client: Client): AgentsScreen {
     async saveList(key) {
       const edit = listCards.get(key)?.edit;
       if (!edit || !edit.levels.length || !edit.name.trim()) return;
-      await writeList(key, () => client.call("agent.save_model_list", { ...edit, name: edit.name.trim() }));
+      await writeList(key, () =>
+        client.call("agent.save_model_list", { ...edit, name: edit.name.trim() }),
+      );
     },
     deleteList: (name) => writeList(name, () => client.call("agent.delete_model_list", { name })),
     async askUsage(login) {

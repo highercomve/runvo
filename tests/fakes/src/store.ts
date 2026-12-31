@@ -15,20 +15,37 @@ const learningReads: Pick<ReadTx, "learningRuns" | "learningReviews"> & ThisType
         .filter(({ at }) => recent(at)),
       explanations: this.table("executions")
         .find()
-        .filter(({ explanation, run }) => recent(explanation?.acceptedAt) && this.table("runs").get(run)?.project === project),
+        .filter(
+          ({ explanation, run }) =>
+            recent(explanation?.acceptedAt) && this.table("runs").get(run)?.project === project,
+        ),
       decisions: this.table("knowledge_decisions")
         .find()
         .filter(
-          ({ item_id, at, decision }) => recent(at) && this.table("knowledge_items").get(item_id)?.project_id === project && (decision === "approve" || decision === "reject" || decision === "edit"),
+          ({ item_id, at, decision }) =>
+            recent(at) &&
+            this.table("knowledge_items").get(item_id)?.project_id === project &&
+            (decision === "approve" || decision === "reject" || decision === "edit"),
         ),
     };
   },
 };
 
-type Data = { tables: Record<string, Record<string, { id: string }>>; events: SavedEvent[]; jobs: (Taken & { until: number })[]; claims: Record<string, RunId>; count: number };
-const same = (a: unknown, b: unknown): boolean => (typeof b === "object" && b !== null ? Bun.deepEquals(a, b) : Object.is(a, b));
+type Data = {
+  tables: Record<string, Record<string, { id: string }>>;
+  events: SavedEvent[];
+  jobs: (Taken & { until: number })[];
+  claims: Record<string, RunId>;
+  count: number;
+};
 
-/** A database in memory. `failNext` makes the next transaction fail after its work, like a crash just before saving. */
+const same = (a: unknown, b: unknown): boolean =>
+  typeof b === "object" && b !== null ? Bun.deepEquals(a, b) : Object.is(a, b);
+
+/**
+ * A database in memory. `failNext` makes the next transaction fail after its work, like a crash
+ * just before saving.
+ */
 export function fakeStore(): Store & { failNext(): void; everything(): Data } {
   let data: Data = { tables: {}, events: [], jobs: [], claims: {}, count: 0 };
   let fail = false;
@@ -52,7 +69,9 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
           check();
           // Tests with thousands of rows search on every step.
           const wanted = Object.entries(where).filter(([, value]) => value !== undefined);
-          let found = Object.values(rows).filter((row) => wanted.every(([field, value]) => same(row[field as keyof R], value)));
+          let found = Object.values(rows).filter((row) =>
+            wanted.every(([field, value]) => same(row[field as keyof R], value)),
+          );
           found.sort((a, b) => (a.id < b.id ? 1 : -1));
           const next = page?.next;
           if (next) found = found.filter((row) => row.id < next);
@@ -95,13 +114,24 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
     jobs: {
       add(job) {
         check();
-        if (!d.jobs.some((j) => j.key === job.key && !j.lease)) d.jobs.push({ ...structuredClone(job), id: String(++d.count), lease: "", tries: 0, until: 0 });
+        if (!d.jobs.some((j) => j.key === job.key && !j.lease))
+          d.jobs.push({
+            ...structuredClone(job),
+            id: String(++d.count),
+            lease: "",
+            tries: 0,
+            until: 0,
+          });
       },
       take(now, seconds) {
         check();
         const job = d.jobs.find((j) => j.until <= now && (j.notBefore ?? 0) <= now);
         if (!job) return undefined;
-        Object.assign(job, { lease: String(++d.count), tries: job.tries + 1, until: now + seconds * 1000 });
+        Object.assign(job, {
+          lease: String(++d.count),
+          tries: job.tries + 1,
+          until: now + seconds * 1000,
+        });
         const { until: _, ...taken } = job;
         return structuredClone(taken);
       },
@@ -137,7 +167,12 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
           if (!active) throw new Error("The transaction has ended.");
         }),
       );
-      if (answer && (typeof answer === "object" || typeof answer === "function") && "then" in answer && typeof answer.then === "function") {
+      if (
+        answer &&
+        (typeof answer === "object" || typeof answer === "function") &&
+        "then" in answer &&
+        typeof answer.then === "function"
+      ) {
         void Promise.resolve(answer).catch(() => {});
         throw new Error("A transaction cannot wait.");
       }
@@ -158,7 +193,10 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
       }
       const before = data.events.length;
       data = copy;
-      if (copy.events.length > before) queueMicrotask(() => listeners.forEach((tell) => void tell(copy.events.at(-1)?.number ?? 0)));
+      if (copy.events.length > before)
+        queueMicrotask(() =>
+          listeners.forEach((tell) => void tell(copy.events.at(-1)?.number ?? 0)),
+        );
       return answer;
     },
     read: (work) =>

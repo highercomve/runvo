@@ -4,16 +4,31 @@ import { type About, aboutText, differingParts } from "./about";
 
 const commit = "abcdef0123".padEnd(40, "0");
 const build = { version: "0.1.0", commit, date: "2027-01-04T23:30:00-03:00", after: 12 };
+
 const about: About = {
   updatedAt: Date.UTC(2027, 0, 6),
-  parts: { server: { ...build, updatedAt: Date.UTC(2027, 0, 6) }, runner: build, proxy: { ...build, updatedAt: Date.UTC(2027, 0, 7) } },
+  parts: {
+    server: { ...build, updatedAt: Date.UTC(2027, 0, 6) },
+    runner: build,
+    proxy: { ...build, updatedAt: Date.UTC(2027, 0, 7) },
+  },
   schema: 38,
   agents: [{ name: "Codex", version: { version: "0.180.0" } }],
   tools: [{ name: "gh", version: { unknown: "Docker didn't answer" } }],
-  added: [{ name: "acme-tool", image: "registry.acme.example/tools/acme:1", version: { unknown: "this image has no verified version" } }],
+  added: [
+    {
+      name: "acme-tool",
+      image: "registry.acme.example/tools/acme:1",
+      version: { unknown: "this image has no verified version" },
+    },
+  ],
   underneath: [{ name: "Bun", version: { version: "1.5.0" } }],
 };
-const withParts = (parts: Partial<About["parts"]>) => ({ ...about, parts: { ...about.parts, ...parts } });
+
+const withParts = (parts: Partial<About["parts"]>) => ({
+  ...about,
+  parts: { ...about.parts, ...parts },
+});
 
 test("only the tagged commit is called by the bare version", () => {
   expect(versionText({ ...build, after: 0 })).toBe("0.1.0");
@@ -30,8 +45,15 @@ test("the part that runs another version than the rest is named", () => {
   expect(differingParts(about)).toEqual([]);
   expect(differingParts(withParts({ proxy: old }))).toEqual(["proxy"]);
   expect(differingParts(withParts({ server: { ...build, modified: true } }))).toEqual(["server"]);
-  expect(differingParts(withParts({ runner: other, proxy: gone })).sort()).toEqual(["runner", "server"]);
-  expect(differingParts(withParts({ runner: other, proxy: old })).sort()).toEqual(["proxy", "runner", "server"]);
+  expect(differingParts(withParts({ runner: other, proxy: gone })).sort()).toEqual([
+    "runner",
+    "server",
+  ]);
+  expect(differingParts(withParts({ runner: other, proxy: old })).sort()).toEqual([
+    "proxy",
+    "runner",
+    "server",
+  ]);
   expect(differingParts(withParts({ runner: gone, proxy: gone }))).toEqual([]);
 });
 
@@ -49,5 +71,7 @@ test("the text for a bug report has all versions, and nothing about the owner", 
     "Added tools: 1",
     "Bun: 1.5.0",
   ]);
-  expect(aboutText(about)).toContain("acme-tool: unknown: this image has no verified version (image registry.acme.example/tools/acme:1)");
+  expect(aboutText(about)).toContain(
+    "acme-tool: unknown: this image has no verified version (image registry.acme.example/tools/acme:1)",
+  );
 });

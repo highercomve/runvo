@@ -1,5 +1,6 @@
 type Wire = { update_id: number; message?: object; callback_query?: object };
 type Keyboard = { inline_keyboard: { text: string; callback_data: string }[][] };
+
 export type TelegramSend = {
   text: string;
   chat_id: string;
@@ -30,9 +31,23 @@ export function fakeTelegram() {
   const methods: string[] = [];
   /** Which bot each call was for. */
   const tokens: string[] = [];
-  const user = (account: number, username: string, firstName: string) => ({ id: account, username, first_name: firstName, is_bot: false });
+  const user = (account: number, username: string, firstName: string) => ({
+    id: account,
+    username,
+    first_name: firstName,
+    is_bot: false,
+  });
   const ok = (result: unknown) => Response.json({ ok: true, result });
-  const no = (status: number) => Response.json({ ok: false, error_code: status, ...(retryAfter > 0 && { parameters: { retry_after: retryAfter } }) }, { status });
+  const no = (status: number) =>
+    Response.json(
+      {
+        ok: false,
+        error_code: status,
+        ...(retryAfter > 0 && { parameters: { retry_after: retryAfter } }),
+      },
+      { status },
+    );
+
   const add = (wire: Omit<Wire, "update_id">) => {
     const remote = update++;
     queued.push({ update_id: remote, ...wire });
@@ -65,15 +80,49 @@ export function fakeTelegram() {
       emptyPoll = true;
       deliver();
     },
-    text(text: string, { account = 41, name = "Sam", username = "sam", type = "private", replyTo }: { account?: number; name?: string; username?: string; type?: string; replyTo?: number } = {}) {
+    text(
+      text: string,
+      {
+        account = 41,
+        name = "Sam",
+        username = "sam",
+        type = "private",
+        replyTo,
+      }: {
+        account?: number;
+        name?: string;
+        username?: string;
+        type?: string;
+        replyTo?: number;
+      } = {},
+    ) {
       const original = sent.find(({ id }) => id === replyTo);
-      const quoted = replyTo === undefined ? undefined : { message_id: replyTo, ...(original && { text: original.text, from: { is_bot: true } }) };
+      const quoted =
+        replyTo === undefined
+          ? undefined
+          : {
+              message_id: replyTo,
+              ...(original && { text: original.text, from: { is_bot: true } }),
+            };
       return add({
-        message: { message_id: message++, from: user(account, username, name), chat: { id: account, type }, text, ...(quoted && { reply_to_message: quoted }) },
+        message: {
+          message_id: message++,
+          from: user(account, username, name),
+          chat: { id: account, type },
+          text,
+          ...(quoted && { reply_to_message: quoted }),
+        },
       });
     },
     tap(data: string, { account = 41, message: source = 11, type = "private" } = {}) {
-      return add({ callback_query: { id: String(update), data, from: user(account, "sam", "Sam"), message: { message_id: source, chat: { id: account, type } } } });
+      return add({
+        callback_query: {
+          id: String(update),
+          data,
+          from: user(account, "sam", "Sam"),
+          message: { message_id: source, chat: { id: account, type } },
+        },
+      });
     },
     async fetch(url: string, init: RequestInit, now = Date.now()): Promise<Response> {
       const [method = "", bot = ""] = new URL(url).pathname.split("/").reverse();
@@ -82,7 +131,9 @@ export function fakeTelegram() {
       const body = JSON.parse(String(init.body));
       switch (method) {
         case "getMe":
-          return testError ? no(testError) : ok({ id: 1234, is_bot: true, username: "runvo_test_bot" });
+          return testError
+            ? no(testError)
+            : ok({ id: 1234, is_bot: true, username: "runvo_test_bot" });
         case "deleteWebhook":
           return ok(true);
         case "getUpdates": {
@@ -97,6 +148,7 @@ export function fakeTelegram() {
               emptyPoll = false;
               done(pollError ? no(pollError) : ok(queued));
             }
+
             function abort() {
               deliver = () => {};
               done(no(503));
@@ -110,11 +162,15 @@ export function fakeTelegram() {
           sendTimes.push(now);
           if (holdSend) {
             holdSend = false;
-            return new Promise((done) => init.signal?.addEventListener("abort", () => done(no(503)), { once: true }));
+            return new Promise((done) =>
+              init.signal?.addEventListener("abort", () => done(no(503)), { once: true }),
+            );
           }
-          if (sendError === "offline") throw Object.assign(new Error("Offline"), { code: "ENETUNREACH" });
+          if (sendError === "offline")
+            throw Object.assign(new Error("Offline"), { code: "ENETUNREACH" });
           if (sendError === "timeout") throw new DOMException("Timed out", "TimeoutError");
-          if (sendError === "reset") throw Object.assign(new Error("Reset"), { code: "ECONNRESET" });
+          if (sendError === "reset")
+            throw Object.assign(new Error("Reset"), { code: "ECONNRESET" });
           if (sendError === "proxy") return new Response("Bad gateway", { status: 502 });
           if (typeof sendError === "number" && sendError) return no(sendError);
           sent.push({ ...body, id: ++sentCount + 1000 });

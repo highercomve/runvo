@@ -70,7 +70,11 @@ test("restart names a step that ran earlier in the epoch even if the retry never
   d.time();
   d.ended(latest(d.facts, first), "bad");
   d.tap("stop_run");
-  expect(runRules.buttons(d.facts)).toContainEqual({ name: "restart_step", step: first, runsAgain: [first] });
+  expect(runRules.buttons(d.facts)).toContainEqual({
+    name: "restart_step",
+    step: first,
+    runsAgain: [first],
+  });
 });
 
 test("an invalid condition ends the step and records what it read", () => {
@@ -91,7 +95,11 @@ test("an invalid condition ends the step and records what it read", () => {
   d.publish(first);
   d.save(first);
   d.time();
-  expect(latest(d.facts, second)).toMatchObject({ state: "failed", tries: 0, when: { run: false, saw: expect.any(Object) } });
+  expect(latest(d.facts, second)).toMatchObject({
+    state: "failed",
+    tries: 0,
+    when: { run: false, saw: expect.any(Object) },
+  });
   expect(latest(d.facts, second).toleratedBy).toBeUndefined();
   expect(d.facts.state).toBe("failed");
 });
@@ -103,7 +111,11 @@ test("transient refusal keeps the attempt and an early timer asks again", () => 
   d.time();
   const attempt = latest(d.facts, first);
   d.event({ is: "refused", attempt: attempt.id, reason: "Busy.", again: true });
-  expect(latest(d.facts, first)).toMatchObject({ id: attempt.id, state: "pending", nextTryAt: f.given.now + 60_000 });
+  expect(latest(d.facts, first)).toMatchObject({
+    id: attempt.id,
+    state: "pending",
+    nextTryAt: f.given.now + 60_000,
+  });
   d.jobs.length = 0;
   d.time();
   expect(d.jobs).toEqual([{ do: "look_again", at: f.given.now + 60_000 }]);
@@ -134,7 +146,12 @@ test("neither kind of unsuccessful launch adds history over a day", () => {
     d.event({ is: "time" }, now);
     const attempt = latest(d.facts, first);
     expect(attempt.state).toBe("starting");
-    d.event(i % 2 ? { is: "never_started", attempt: attempt.id } : { is: "refused", attempt: attempt.id, again: true, reason: "Busy." }, now);
+    d.event(
+      i % 2
+        ? { is: "never_started", attempt: attempt.id }
+        : { is: "refused", attempt: attempt.id, again: true, reason: "Busy." },
+      now,
+    );
     const pending = latest(d.facts, first);
     expect(pending.state).toBe("pending");
     expect(d.facts.attempts.length).toBe(size);
@@ -158,7 +175,11 @@ test("stopping a resumed attempt before launch gives the source an expiry", () =
   d.time();
   const pending = latest(d.facts, first);
   d.tap("stop_step", first);
-  expect(d.jobs).toContainEqual({ do: "expire_resume", attempt: pending.id, at: f.given.now + days14 });
+  expect(d.jobs).toContainEqual({
+    do: "expire_resume",
+    attempt: pending.id,
+    at: f.given.now + days14,
+  });
   d.event({ is: "resume_expired", attempt: pending.id }, f.given.now + days14);
   d.work("release_files", [source]);
 });
@@ -172,10 +193,18 @@ test("a tolerated script failure retains its files until expiry", () => {
   d.ended(attempt, "bad");
   expect(latest(d.facts, first).toleratedBy).toBeDefined();
   d.work("release_files", []);
-  expect(runRules.buttons(d.facts).some((button) => button.name === "resume_step" && button.step === first)).toBe(true);
+  expect(
+    runRules
+      .buttons(d.facts)
+      .some((button) => button.name === "resume_step" && button.step === first),
+  ).toBe(true);
   d.event({ is: "resume_expired", attempt: attempt.id }, f.given.now + days14);
   d.work("release_files", [attempt]);
-  expect(runRules.buttons(d.facts).some((button) => button.name === "resume_step" && button.step === first)).toBe(false);
+  expect(
+    runRules
+      .buttons(d.facts)
+      .some((button) => button.name === "resume_step" && button.step === first),
+  ).toBe(false);
 });
 
 test("Stop suppresses retry when an error was already recorded before the signal", () => {
@@ -197,7 +226,13 @@ test("an earlier transient refusal cannot settle a later dispatch of the same la
   const d = driver(f.begin().facts, f.given);
   d.time();
   const firstDispatch = latest(d.facts, first);
-  const refusal = { is: "refused", attempt: firstDispatch.id, reason: "Busy.", again: true, launchVersion: firstDispatch.launchVersion } as const;
+  const refusal = {
+    is: "refused",
+    attempt: firstDispatch.id,
+    reason: "Busy.",
+    again: true,
+    launchVersion: firstDispatch.launchVersion,
+  } as const;
   d.event(refusal);
   d.jobs.length = 0;
   const now = f.given.now + 60_000;

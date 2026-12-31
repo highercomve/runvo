@@ -27,7 +27,10 @@ test("explaining a failed step live and after reload at 390 px", async () => {
     begin: 1000,
     trust: "trusted",
     version: 1,
-    compiled: { pipeline: { version: 1, name: "Build", steps: [step] }, steps: [{ step, after: [] }] },
+    compiled: {
+      pipeline: { version: 1, name: "Build", steps: [step] },
+      steps: [{ step, after: [] }],
+    },
     inputs: {},
     basis: "7",
     buttons: [],
@@ -45,9 +48,14 @@ test("explaining a failed step live and after reload at 390 px", async () => {
       },
     ],
   });
+
   const signal = () => {
     const number = ++last;
-    live?.enqueue(new TextEncoder().encode(`id: ${number}\ndata: ${JSON.stringify({ number, is: "run", run: runView() })}\n\n`));
+    live?.enqueue(
+      new TextEncoder().encode(
+        `id: ${number}\ndata: ${JSON.stringify({ number, is: "run", run: runView() })}\n\n`,
+      ),
+    );
   };
   const browser = await chromium.launch();
   const server = Bun.serve({
@@ -72,14 +80,22 @@ test("explaining a failed step live and after reload at 390 px", async () => {
         case "/api/system.status":
           return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
         case "/api/person.me":
-          return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
         case "/api/run.get":
           return ok(runView());
         case "/api/run.press": {
           const { input } = await request.json();
           requested = input;
           if (input.button === "stop_explanation") retried = false;
-          state = input.button === "stop_explanation" ? { available: true, latest: { state: "failed", reason: "Stopped." } } : { available: false, latest: { state: "running", id: helper } };
+          state =
+            input.button === "stop_explanation"
+              ? { available: true, latest: { state: "failed", reason: "Stopped." } }
+              : { available: false, latest: { state: "running", id: helper } };
           signal();
           return ok(runView());
         }
@@ -87,14 +103,20 @@ test("explaining a failed step live and after reload at 390 px", async () => {
           return ok([]);
         default:
           if (url.pathname.startsWith("/api/")) return ok({ items: [] });
-          if (url.pathname.startsWith("/assets/")) return new Response(Bun.file(join(dist, url.pathname)));
+          if (url.pathname.startsWith("/assets/"))
+            return new Response(Bun.file(join(dist, url.pathname)));
           return new Response(Bun.file(join(dist, "index.html")));
       }
     },
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, permissions: ["clipboard-read", "clipboard-write"] });
-    await page.goto(`http://127.0.0.1:${server.port}/runs/${run}`, { waitUntil: "domcontentloaded" });
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+    await page.goto(`http://127.0.0.1:${server.port}/runs/${run}`, {
+      waitUntil: "domcontentloaded",
+    });
     const panel = page.getByRole("region", { name: "Failure explanation" });
     const explain = panel.getByRole("button", { name: "Explain this failure" });
     await page.getByRole("heading", { level: 1, name: "#56 Desktop app[U+202E]" }).waitFor();
@@ -103,7 +125,12 @@ test("explaining a failed step live and after reload at 390 px", async () => {
     await page.getByText("exit code 1", { exact: false }).first().waitFor();
     await explain.click();
     await panel.getByText("Explaining this failure…").waitFor();
-    expect(requested).toMatchObject({ id: run, failedAttempt: attempt, step: "build", button: "explain_failure" });
+    expect(requested).toMatchObject({
+      id: run,
+      failedAttempt: attempt,
+      step: "build",
+      button: "explain_failure",
+    });
     retried = true;
     state = { available: false, latest: { state: "running", id: helper, earlierAttempt: true } };
     signal();
@@ -117,12 +144,29 @@ test("explaining a failed step live and after reload at 390 px", async () => {
     await explain.click();
     await stop.waitFor();
     const cause = '<img src="x"> https://example.com/fiction';
-    state = { available: false, latest: { state: "done", answer: { cause, lines: ["error in build"], sure: "low", suggestion: { text: "Check the build.", diff } } } };
+    state = {
+      available: false,
+      latest: {
+        state: "done",
+        answer: {
+          cause,
+          lines: ["error in build"],
+          sure: "low",
+          suggestion: { text: "Check the build.", diff },
+        },
+      },
+    };
     signal();
     await panel.getByText(cause, { exact: true }).waitFor();
-    await panel.getByRole("list", { name: "Quoted log lines" }).getByRole("listitem").getByText("error in build", { exact: true }).waitFor();
+    await panel
+      .getByRole("list", { name: "Quoted log lines" })
+      .getByRole("listitem")
+      .getByText("error in build", { exact: true })
+      .waitFor();
     expect(await panel.locator("a, img").count()).toBe(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
     await panel.getByRole("button", { name: "Copy diff" }).click();
     await panel.getByText("Diff copied.").waitFor();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(diff);
@@ -131,7 +175,10 @@ test("explaining a failed step live and after reload at 390 px", async () => {
     expect((await downloading).suggestedFilename()).toBe("failure-suggestion.diff");
     await page.reload({ waitUntil: "domcontentloaded" });
     await panel.getByText(cause, { exact: true }).waitFor();
-    state = { available: false, latest: { state: "failed", reason: "The AI gave no useful answer." } };
+    state = {
+      available: false,
+      latest: { state: "failed", reason: "The AI gave no useful answer." },
+    };
     signal();
     await panel.getByText("The AI gave no useful answer.").waitFor();
     await page.reload({ waitUntil: "domcontentloaded" });

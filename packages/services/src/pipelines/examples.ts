@@ -9,10 +9,13 @@ type Example = Omit<PipelineExample, "needs"> & { needs: Need[] };
 
 const value = (path: string) => `\${{ ${path} }}`;
 const githubWorkspace = `repo: "${value("inputs.repo")}", ref: "${value("inputs.base")}"`;
+
 const repoInputs = `  repo: { type: string, required: true }
   base: { type: string, default: main }`;
+
 const changeInputs = `${repoInputs}
   branch: { type: string, required: true }`;
+
 const agent = (id: string, choice: Choice, prompt: string, fields = {}, indent = "  ") => {
   const settings = { type: "agent", ...choice, timeout: "20m", max_tool_calls: 80, ...fields };
   return [
@@ -25,6 +28,7 @@ const agent = (id: string, choice: Choice, prompt: string, fields = {}, indent =
 
 const githubRepo = `test "$REPO" = "$(printf '%s\\n' "$REPO" | grep -Ex '^https://github[.]com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+')" &&
         case "$REPO" in */.|*/..) false;; esac || { echo "Enter a GitHub.com repository address without a trailing slash."; exit 1; }`;
+
 const base = (change: boolean) => `  - id: base
     type: script
     image: node:24
@@ -42,12 +46,14 @@ const base = (change: boolean) => `  - id: base
           : ""
       }
       git rev-parse HEAD > "$RUNVO_OUTPUT"`;
+
 const check = `  - id: check
     type: script
     image: node:24
     timeout: 10m
     env: { COMMAND: "${value("inputs.check")}" }
     run: sh -eu -c "$COMMAND"`;
+
 const pullRequest = `  - id: patch
     type: script
     image: node:24
@@ -153,6 +159,7 @@ const readRequest = (provider: Provider) => `  - id: ${provider}_diff
       set -eu
       ${provider === "github" ? 'gh pr diff "$NUMBER" -R "$REPO"' : 'glab mr diff "$NUMBER" -R "$REPO" --color=never'} > "$RUNVO_OUTPUT"
       test "$(wc -c < "$RUNVO_OUTPUT")" -le 100000 || { echo "The diff must be at most 100 KB."; exit 1; }`;
+
 const reviewText = (gitlab: boolean) =>
   gitlab
     ? `  - id: comment_text
@@ -170,6 +177,7 @@ const reviewText = (gitlab: boolean) =>
       fi
 `
     : "";
+
 const postReview = (provider: Provider, comment: string) => `  - id: ${provider}_comment
     type: script
     image: node:24
@@ -180,7 +188,12 @@ const postReview = (provider: Provider, comment: string) => `  - id: ${provider}
     env: { REPO: "${value("steps.address.output.repo")}", NUMBER: "${value("steps.address.output.number")}", TEXT: "${comment}" }
     run: ${provider === "github" ? 'gh pr comment "$NUMBER" -R "$REPO" --body "$TEXT"' : 'glab mr note "$NUMBER" -R "$REPO" --message "$TEXT"'} > "$RUNVO_OUTPUT"`;
 
-function catalogue(choice: Choice, connection: string, providers: Provider[], gitlabHost: string): Example[] {
+function catalogue(
+  choice: Choice,
+  connection: string,
+  providers: Provider[],
+  gitlabHost: string,
+): Example[] {
   const github = providers.includes("github");
   const gitlab = providers.includes("gitlab");
   const providerName = github && gitlab ? "GitHub or GitLab" : github ? "GitHub" : "GitLab";
@@ -191,7 +204,8 @@ function catalogue(choice: Choice, connection: string, providers: Provider[], gi
     {
       name: "Build a feature",
       group: code,
-      about: "Plan and build a change, fix what two reviewers find, run a check, and open a GitHub pull request.",
+      about:
+        "Plan and build a change, fix what two reviewers find, run a check, and open a GitHub pull request.",
       needs: [readyAgent, githubTool, ...checkout, trustedRepo],
       yaml: `version: 1
 name: Build a feature
@@ -216,7 +230,8 @@ ${pullRequest}
     {
       name: "Fix a failing check",
       group: code,
-      about: "Run a command, try up to two repairs if it fails, and open a GitHub pull request after it passes.",
+      about:
+        "Run a command, try up to two repairs if it fails, and open a GitHub pull request after it passes.",
       needs: [readyAgent, githubTool, ...checkout, trustedRepo],
       yaml: `version: 1
 name: Fix a failing check
@@ -238,7 +253,9 @@ ${pullRequest}
       needs: [
         readyAgent,
         ...providers.map((provider) => (provider === "github" ? githubTool : gitlabTool)),
-        ...providers.map((provider) => (provider === "github" ? githubConnection : gitlabConnection)),
+        ...providers.map((provider) =>
+          provider === "github" ? githubConnection : gitlabConnection,
+        ),
       ],
       offer: "pull_request",
       yaml: `version: 1
@@ -276,7 +293,8 @@ ${providers.map((provider) => postReview(provider, text(comment))).join("\n")}
     {
       name: "Try to break it",
       group: review,
-      about: "Let an agent plan a browser walk, then run it in your app at phone and desktop widths.",
+      about:
+        "Let an agent plan a browser walk, then run it in your app at phone and desktop widths.",
       needs: [readyAgent, ...checkout, trustedRepo],
       yaml: `version: 1
 name: Try to break it
@@ -294,7 +312,8 @@ ${tryApp(choice.agent ? `agent: ${JSON.stringify(choice.agent)}` : choice.pick_f
     {
       name: "Release notes",
       group: review,
-      about: "Draft notes from a public GitHub repository’s commits since its last tag and approve before publishing.",
+      about:
+        "Draft notes from a public GitHub repository’s commits since its last tag and approve before publishing.",
       needs: [readyAgent, releaseSecret, trustedRepo],
       yaml: `version: 1
 name: Release notes
@@ -347,7 +366,8 @@ ${agent("notes", choice, `Write release notes for ${value("inputs.tag")} from th
     {
       name: "Research, plan, review, learn",
       group: learn,
-      about: "Find research sources, write and critique a plan, and suggest useful findings for the owner to keep.",
+      about:
+        "Find research sources, write and critique a plan, and suggest useful findings for the owner to keep.",
       needs: [readyAgent],
       yaml: `version: 1
 name: Research, plan, review, learn
@@ -360,7 +380,8 @@ ${research(choice)}
     {
       name: "Look for improvements every week",
       group: learn,
-      about: "Suggest two improvements from project knowledge and run history without changing project files.",
+      about:
+        "Suggest two improvements from project knowledge and run history without changing project files.",
       needs: [readyAgent],
       offer: "weekly",
       yaml: `version: 1
@@ -420,6 +441,15 @@ steps:
   ];
 }
 
-export function examples(choice: Choice, connection: string, missing: (need: Need) => boolean, providers: Provider[] = ["github", "gitlab"], gitlabHost = "gitlab.com"): PipelineExample[] {
-  return catalogue(choice, connection, providers, gitlabHost).map((example) => ({ ...example, needs: example.needs.map((need) => ({ ...need, missing: missing(need) })) }));
+export function examples(
+  choice: Choice,
+  connection: string,
+  missing: (need: Need) => boolean,
+  providers: Provider[] = ["github", "gitlab"],
+  gitlabHost = "gitlab.com",
+): PipelineExample[] {
+  return catalogue(choice, connection, providers, gitlabHost).map((example) => ({
+    ...example,
+    needs: example.needs.map((need) => ({ ...need, missing: missing(need) })),
+  }));
 }

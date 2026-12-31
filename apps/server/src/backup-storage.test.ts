@@ -1,6 +1,17 @@
 import { expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BackupSettings } from "@runvo/api";
@@ -11,7 +22,14 @@ import { backupWorker } from "./backups";
 
 const week = 7 * 86_400_000;
 const start = Date.UTC(2027, 0, 4, 4);
-const settings: BackupSettings = { frequency: "daily", hour: 4, timeZone: "UTC", limitBytes: 2_000_000_000 };
+
+const settings: BackupSettings = {
+  frequency: "daily",
+  hour: 4,
+  timeZone: "UTC",
+  limitBytes: 2_000_000_000,
+};
+
 // The backup worker can use half of the reported free space for the database snapshot.
 const freeWithRoomForSnapshot = 1_600_000;
 
@@ -25,7 +43,8 @@ function fixture() {
     keysDir: join(base, "keys"),
     installation: "this-installation",
   };
-  for (const path of [location.folder, location.filesDir, location.logsDir, location.keysDir]) mkdirSync(path);
+  for (const path of [location.folder, location.filesDir, location.logsDir, location.keysDir])
+    mkdirSync(path);
   createStore(location.database, location.installation, 4096);
   const store = openStore(location.database, location.installation, 4096);
   const key = newRecoveryKey();
@@ -41,6 +60,7 @@ function fixture() {
       if (old) table.replace(old, row);
       else table.add(row);
     });
+
   const close = () => {
     store.close();
     rmSync(base, { recursive: true, force: true });
@@ -48,7 +68,13 @@ function fixture() {
   return { base, location, key, store, change, close };
 }
 
-const input = (at: number, options = settings, automatic = true) => ({ kind: "make" as const, at, hooksEnabled: false, settings: options, automatic });
+const input = (at: number, options = settings, automatic = true) => ({
+  kind: "make" as const,
+  at,
+  hooksEnabled: false,
+  settings: options,
+  automatic,
+});
 
 test("the backup worker publishes a checked file, leaves hand-made files alone and clears only its own abandoned attempts", async () => {
   const w = fixture();
@@ -76,7 +102,9 @@ test("the backup worker publishes a checked file, leaves hand-made files alone a
     expect(readdirSync(folder)).toHaveLength(3);
     w.change(start + 2);
     expect(await worker.run(input(start + 2, settings, false))).toMatchObject({ sealed: true });
-    expect((await worker.run({ kind: "inspect", settings })).files[0]).toMatchObject({ source: "manual" });
+    expect((await worker.run({ kind: "inspect", settings })).files[0]).toMatchObject({
+      source: "manual",
+    });
   } finally {
     worker.stop();
     w.close();
@@ -89,13 +117,26 @@ test("the newest three and two earlier weeks survive; disk pressure leaves the n
   const disk = localBackups(w.location, w.store.snapshotForBackup, () => free);
   const { folder } = w.location;
   try {
-    const dates = [start, start + week, start + 2 * week, start + 2 * week + 1000, start + 2 * week + 2000, start + 2 * week + 3000] as const;
+    const dates = [
+      start,
+      start + week,
+      start + 2 * week,
+      start + 2 * week + 1000,
+      start + 2 * week + 2000,
+      start + 2 * week + 3000,
+    ] as const;
     for (const at of dates) {
       w.change(at);
       expect(await disk.make(input(at))).toMatchObject({ sealed: true });
     }
     const retained = disk.inspect(settings).files;
-    expect(retained.map(({ at }) => at)).toEqual([dates[5], dates[4], dates[3], dates[1], dates[0]]);
+    expect(retained.map(({ at }) => at)).toEqual([
+      dates[5],
+      dates[4],
+      dates[3],
+      dates[1],
+      dates[0],
+    ]);
     const newest = retained[0];
     if (!newest) throw new Error("No backup file");
     const keep = join(folder, "runvo-backup-20261225T040000Z.rvb");
@@ -111,7 +152,9 @@ test("the newest three and two earlier weeks survive; disk pressure leaves the n
     free = freeWithRoomForSnapshot;
     const lowLimit = { ...settings, limitBytes: newest.size - 1 };
     expect(disk.inspect(lowLimit).blocked).toContain(newest.size.toLocaleString("en-US"));
-    await expect(disk.make(input(start + 3 * week, lowLimit))).rejects.toThrow("exceeds the backup limit");
+    await expect(disk.make(input(start + 3 * week, lowLimit))).rejects.toThrow(
+      "exceeds the backup limit",
+    );
     const afterLimit = disk.inspect(lowLimit);
     expect(afterLimit.files.filter((file) => file.source === "automatic")).toEqual([newest]);
     expect(statSync(keep).size).toBe(13);
@@ -154,7 +197,9 @@ test("after a new recovery key the earlier automatic backups are still listed, c
     if (!other.ok) throw new Error("Could not make the second key");
     writeFileSync(join(w.location.keysDir, "seal"), other.value.seal);
     const before = disk.inspect(settings);
-    expect(before.files.map(({ source, sealed }) => [source, sealed])).toEqual(Array.from({ length: 3 }, () => ["automatic", true]));
+    expect(before.files.map(({ source, sealed }) => [source, sealed])).toEqual(
+      Array.from({ length: 3 }, () => ["automatic", true]),
+    );
     expect(before.automaticBytes).toBe(before.totalBytes);
     // Nothing changed, but no file has the new seal yet.
     expect(await disk.make(input(start + 3 * 86_400_000))).toMatchObject({ sealed: true });
@@ -180,7 +225,15 @@ test("keeps the first oversized backup, pauses automatic backups, and lets the o
     const artifact = join(w.location.filesDir, "example.dat");
     writeFileSync(artifact, randomBytes(262_144));
     w.store.change((tx) =>
-      tx.table("artifacts").add({ id: "example.dat" as FileId, run: "example" as RunId, step: "build", execution: "example" as ExecutionId, name: "example.dat", size: 262_144, at: start }),
+      tx.table("artifacts").add({
+        id: "example.dat" as FileId,
+        run: "example" as RunId,
+        step: "build",
+        execution: "example" as ExecutionId,
+        name: "example.dat",
+        size: 262_144,
+        at: start,
+      }),
     );
     const manual = await disk.make(input(start + 2000, small, false));
     expect(manual?.source).toBe("manual");
@@ -203,7 +256,10 @@ test("a renamed copy or a damaged automatic archive never gains retention owners
     const contents = readFileSync(join(w.location.folder, first.name));
     contents[50] = (contents[50] ?? 0) ^ 1;
     writeFileSync(join(w.location.folder, damaged), contents);
-    const view = localBackups(w.location, w.store.snapshotForBackup).inspect({ ...settings, limitBytes: 1 }, start);
+    const view = localBackups(w.location, w.store.snapshotForBackup).inspect(
+      { ...settings, limitBytes: 1 },
+      start,
+    );
     expect(view.files.filter((file) => file.source === "automatic")).toEqual([first]);
     expect(view.published).toEqual([{ slot: start, at: start }]);
     expect(view.files.map(({ name }) => name)).toEqual(expect.arrayContaining([copy, damaged]));
@@ -254,7 +310,10 @@ test("a manual backup reports missing files and an automatic backup identifies t
     );
     const disk = localBackups(w.location, w.store.snapshotForBackup);
     await expect(disk.make(input(start))).rejects.toThrow('including "missing.txt"');
-    expect(await disk.make(input(start, settings, false))).toMatchObject({ source: "manual", missing: 1 });
+    expect(await disk.make(input(start, settings, false))).toMatchObject({
+      source: "manual",
+      missing: 1,
+    });
     expect(disk.inspect(settings).lastGood).toBeUndefined();
   } finally {
     w.close();

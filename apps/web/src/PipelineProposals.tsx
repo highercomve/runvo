@@ -11,7 +11,8 @@ export function HiddenYamlChars({ yaml }: { yaml: string }) {
   const lines = useMemo(() => findHiddenChars(yaml), [yaml]);
   return lines.length ? (
     <div role="alert" className="ed-banner ed-banner-asks text-xs">
-      Hidden or direction-changing characters found on {lines.map(({ line, codes }) => `line ${line} (${codes.join(", ")})`).join("; ")}.
+      Hidden or direction-changing characters found on{" "}
+      {lines.map(({ line, codes }) => `line ${line} (${codes.join(", ")})`).join("; ")}.
     </div>
   ) : null;
 }
@@ -33,11 +34,21 @@ export function ProposalDifference({ before, after }: { before: string; after: s
     position++;
   }
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable diff needs a keyboard focus target.
-    <section tabIndex={0} aria-label="YAML difference lines" className="rounded-lg border p-3 text-sm max-h-96 overflow-auto">
+    <section
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: The scrollable diff needs a keyboard focus target.
+      tabIndex={0}
+      aria-label="YAML difference lines"
+      className="rounded-lg border p-3 text-sm max-h-96 overflow-auto"
+    >
       <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">
         {groups.map(({ mark, text, start }) => (
-          <span key={start} style={{ backgroundColor: mark === "+" ? "var(--good-soft)" : mark === "-" ? "var(--bad-soft)" : undefined }}>
+          <span
+            key={start}
+            style={{
+              backgroundColor:
+                mark === "+" ? "var(--good-soft)" : mark === "-" ? "var(--bad-soft)" : undefined,
+            }}
+          >
             {text}
           </span>
         ))}
@@ -46,7 +57,15 @@ export function ProposalDifference({ before, after }: { before: string; after: s
   );
 }
 
-function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: PipelineProposal; onDone: (text: string) => void }) {
+function ProposalCard({
+  client,
+  proposal,
+  onDone,
+}: {
+  client: Client;
+  proposal: PipelineProposal;
+  onDone: (text: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
@@ -60,7 +79,10 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
     setBusy(true);
     setProblems([]);
     try {
-      const result = await client.call("pipeline.decide_proposal", decision === "save" ? { id: proposal.id, decision } : { id: proposal.id, decision, reason });
+      const result = await client.call(
+        "pipeline.decide_proposal",
+        decision === "save" ? { id: proposal.id, decision } : { id: proposal.id, decision, reason },
+      );
       if (result.ok) onDone(decision === "save" ? "Pipeline saved." : "Proposal rejected.");
       else setProblems(result.problems);
     } finally {
@@ -69,7 +91,11 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
   }
 
   return (
-    <article className="card p-4 min-w-0 space-y-3 break-words" id={`proposal-${proposal.id}`} tabIndex={-1}>
+    <article
+      className="card p-4 min-w-0 space-y-3 break-words"
+      id={`proposal-${proposal.id}`}
+      tabIndex={-1}
+    >
       <h3 className="font-semibold">
         {proposal.pipeline ? (
           <a className="underline" href={`${base}/${proposal.pipeline}`}>
@@ -83,10 +109,13 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
       <p className="text-sm">{showHiddenChars(proposal.why)}</p>
       {stale ? (
         <p role="status" className="text-sm font-medium">
-          The pipeline changed meanwhile. Open the proposal in the editor to review it against the current version.
+          The pipeline changed meanwhile. Open the proposal in the editor to review it against the
+          current version.
         </p>
       ) : null}
-      {proposal.problems.length > 0 ? <ProblemsList problems={proposal.problems} title="YAML check" /> : null}
+      {proposal.problems.length > 0 ? (
+        <ProblemsList problems={proposal.problems} title="YAML check" />
+      ) : null}
       {proposal.warnings?.length ? (
         <ul className="list-disc pl-5 text-sm">
           {proposal.warnings.map(({ step, text }) => (
@@ -103,13 +132,24 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
         <ProposalDifference before={proposal.baseYaml} after={proposal.yaml} />
       </details>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy || stale || proposal.problems.length > 0} onClick={() => void decide("save")}>
+        <button
+          type="button"
+          className="btn btn-primary min-h-[44px]"
+          disabled={busy || stale || proposal.problems.length > 0}
+          onClick={() => void decide("save")}
+        >
           Save it
         </button>
         <a className="btn min-h-[44px]" href={`${editor}?proposal=${proposal.id}`}>
           Open in the editor
         </a>
-        <button type="button" className="btn min-h-[44px]" aria-expanded={rejecting} disabled={busy} onClick={() => setRejecting(!rejecting)}>
+        <button
+          type="button"
+          className="btn min-h-[44px]"
+          aria-expanded={rejecting}
+          disabled={busy}
+          onClick={() => setRejecting(!rejecting)}
+        >
           Reject
         </button>
       </div>
@@ -124,8 +164,19 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
           <label className="block text-sm font-medium" htmlFor={`reason-${proposal.id}`}>
             Reason for rejection
           </label>
-          <textarea id={`reason-${proposal.id}`} className="input w-full" maxLength={500} required value={reason} onChange={(event) => setReason(event.target.value)} />
-          <button type="submit" className="btn btn-danger min-h-[44px]" disabled={busy || !reason.trim()}>
+          <textarea
+            id={`reason-${proposal.id}`}
+            className="input w-full"
+            maxLength={500}
+            required
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+          <button
+            type="submit"
+            className="btn btn-danger min-h-[44px]"
+            disabled={busy || !reason.trim()}
+          >
             Reject proposal
           </button>
         </form>
@@ -134,15 +185,34 @@ function ProposalCard({ client, proposal, onDone }: { client: Client; proposal: 
   );
 }
 
-export function PipelineProposals({ client, pipeline, focus, openCount }: { client: Client; pipeline?: PipelineId; focus?: PipelineProposal["id"]; openCount?: (count: number | undefined) => void }) {
+export function PipelineProposals({
+  client,
+  pipeline,
+  focus,
+  openCount,
+}: {
+  client: Client;
+  pipeline?: PipelineId;
+  focus?: PipelineProposal["id"];
+  openCount?: (count: number | undefined) => void;
+}) {
   const [cursor, setCursor] = useState<string>();
   const [done, setDone] = useState<string>();
-  const page = useWatch(() => client.watch("pipeline.proposals", { pipeline, next: cursor }), [client, pipeline, cursor]);
-  const focused = useWatch(() => (focus ? client.watch("pipeline.proposal", { id: focus }) : undefined), [client, focus]);
+  const page = useWatch(
+    () => client.watch("pipeline.proposals", { pipeline, next: cursor }),
+    [client, pipeline, cursor],
+  );
+  const focused = useWatch(
+    () => (focus ? client.watch("pipeline.proposal", { id: focus }) : undefined),
+    [client, focus],
+  );
   const items = page.is === "ready" ? page.value.items : undefined;
   const next = page.is === "ready" ? page.value.next : undefined;
   const stalePage = page.is === "ready" && page.old;
-  const target = focused.is === "ready" && "yaml" in focused.value && focused.value.state === "open" ? focused.value : undefined;
+  const target =
+    focused.is === "ready" && "yaml" in focused.value && focused.value.state === "open"
+      ? focused.value
+      : undefined;
   const extra = target && !items?.some(({ id }) => id === target.id) ? target : undefined;
   useEffect(() => {
     openCount?.(page.is === "ready" && !stalePage ? page.value.openCount : undefined);
@@ -154,14 +224,19 @@ export function PipelineProposals({ client, pipeline, focus, openCount }: { clie
     item?.scrollIntoView({ block: "start" });
   }, [focus, items, extra]);
 
-  if (!items?.length && !extra && !done && !cursor && page.is !== "failed" && !stalePage) return null;
+  if (!items?.length && !extra && !done && !cursor && page.is !== "failed" && !stalePage)
+    return null;
   return (
     <section className="min-w-0 space-y-3" aria-label="Pipeline proposals">
       <h2 className="text-lg font-semibold">Pipeline proposals</h2>
-      {page.is === "failed" ? <ProblemsList problems={page.problems} title="Could not load pipeline proposals" /> : null}
+      {page.is === "failed" ? (
+        <ProblemsList problems={page.problems} title="Could not load pipeline proposals" />
+      ) : null}
       {stalePage ? <p role="status">Pipeline proposals may be out of date.</p> : null}
       {done ? <p role="status">{done}</p> : null}
-      {extra ? <ProposalCard key={extra.id} client={client} proposal={extra} onDone={setDone} /> : null}
+      {extra ? (
+        <ProposalCard key={extra.id} client={client} proposal={extra} onDone={setDone} />
+      ) : null}
       {items?.map((proposal) => (
         <ProposalCard key={proposal.id} client={client} proposal={proposal} onDone={setDone} />
       ))}

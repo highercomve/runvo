@@ -3,7 +3,13 @@ import type * as c from "@runvo/core";
 import { type FormEvent, useState } from "react";
 import { BrandLogo, ProblemsList } from "./components";
 
-export function SignInPage({ client, needsSetUp = false }: { client: Client; needsSetUp?: boolean }) {
+export function SignInPage({
+  client,
+  needsSetUp = false,
+}: {
+  client: Client;
+  needsSetUp?: boolean;
+}) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -33,7 +39,12 @@ export function SignInPage({ client, needsSetUp = false }: { client: Client; nee
     setBusy(true);
     setProblems([]);
     try {
-      const result = await client.call("person.set_up", { code: code.trim(), name: name.trim(), password, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      const result = await client.call("person.set_up", {
+        code: code.trim(),
+        name: name.trim(),
+        password,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
       if (!result.ok) {
         setProblems(result.problems);
         return;
@@ -51,7 +62,9 @@ export function SignInPage({ client, needsSetUp = false }: { client: Client; nee
         <div className="flex flex-col items-center gap-2 text-center">
           <BrandLogo height={34} />
           <p className="text-sm" style={{ color: "var(--muted)" }}>
-            {needsSetUp ? "Create your owner account. This can only be done once, from this machine or your private address." : "Sign in to manage your pipelines and runs."}
+            {needsSetUp
+              ? "Create your owner account. This can only be done once, from this machine or your private address."
+              : "Sign in to manage your pipelines and runs."}
           </p>
         </div>
 
@@ -74,15 +87,26 @@ export function SignInPage({ client, needsSetUp = false }: { client: Client; nee
                 required
               />
               <p id="setup-code-help" className="text-xs" style={{ color: "var(--muted)" }}>
-                Run <code>./start logs server</code> to find the code. It is valid for 15 minutes with limited attempts. If it expires, run <code>./start stop</code> and then <code>./start</code> for
-                a new one.
+                Run <code>./start logs server</code> to find the code. It is valid for 15 minutes
+                with limited attempts. If it expires, run <code>./start stop</code> and then{" "}
+                <code>./start</code> for a new one.
               </p>
             </div>
             <div className="space-y-1.5">
               <label htmlFor="setup-name" className="block text-sm font-semibold">
                 Your name
               </label>
-              <input id="setup-name" type="text" className="input min-h-[44px]" autoComplete="name" placeholder="Sam" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} required />
+              <input
+                id="setup-name"
+                type="text"
+                className="input min-h-[44px]"
+                autoComplete="name"
+                placeholder="Sam"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                disabled={busy}
+                required
+              />
             </div>
             <div className="space-y-1.5">
               <label htmlFor="setup-password" className="block text-sm font-semibold">
@@ -102,7 +126,11 @@ export function SignInPage({ client, needsSetUp = false }: { client: Client; nee
               />
             </div>
             <ProblemsList problems={problems} title="Could not finish setup" />
-            <button type="submit" className="btn btn-primary w-full min-h-[44px]" disabled={busy || !code.trim() || !name.trim() || password.length < 12}>
+            <button
+              type="submit"
+              className="btn btn-primary w-full min-h-[44px]"
+              disabled={busy || !code.trim() || !name.trim() || password.length < 12}
+            >
               {busy ? "Setting up..." : "Create owner account"}
             </button>
           </form>

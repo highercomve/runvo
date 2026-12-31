@@ -1,37 +1,73 @@
 import { dlopen, FFIType } from "bun:ffi";
 import { constants, Database, type SQLQueryBindings, type Statement } from "bun:sqlite";
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statfsSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  statfsSync,
+  statSync,
+} from "node:fs";
 import { link } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type RunId, reached, type Time } from "@runvo/core";
-import type { Job, Page, ReadTx, Row, SavedEvent, Store, Table, Tables, Taken, Tx } from "@runvo/ports";
+import type {
+  Job,
+  Page,
+  ReadTx,
+  Row,
+  SavedEvent,
+  Store,
+  Table,
+  Tables,
+  Taken,
+  Tx,
+} from "@runvo/ports";
 import { replaceFile } from "./disk";
 
 const migrationsDir = join(import.meta.dir, "migrations");
+
 const migrations = readdirSync(migrationsDir)
   .filter((name) => /^\d{3}\.sql$/.test(name))
   .sort();
+
 const appSchema = migrations.length;
-const versionOf = (db: Database) => queries(db)<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
+
+const versionOf = (db: Database) =>
+  queries(db)<{ user_version: number }>("PRAGMA user_version").get()?.user_version ?? 0;
+
 const proposalMigration = "028.sql";
-const hasTable = (db: Database, name: string) => !!queries(db)("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
+
+const hasTable = (db: Database, name: string) =>
+  !!queries(db)("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
 
 function appliedMigrations(db: Database, version: number): string[] {
   if (hasTable(db, "app_migrations"))
     return queries(db)<{ name: string }>("SELECT name FROM app_migrations")
       .all()
       .map(({ name }) => name);
-  // Older databases counted files. A build with 028 could have run before lower-numbered files arrived.
+  // Older databases counted files. A build with 028 could have run before lower-numbered files
+  // arrived.
   const proposals = hasTable(db, "pipeline_proposals");
   const chatCards = hasTable(db, "chat_cards");
-  const applied = migrations.filter((name) => name !== proposalMigration && name !== "040.sql").slice(0, version - Number(proposals) - Number(chatCards));
+  const applied = migrations
+    .filter((name) => name !== proposalMigration && name !== "040.sql")
+    .slice(0, version - Number(proposals) - Number(chatCards));
   if (proposals) applied.push(proposalMigration);
   if (chatCards) applied.push("040.sql");
   return applied;
 }
 
 const mib = 1024 * 1024;
-type Query = <R = unknown>(sql: string) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
+
+type Query = <R = unknown>(
+  sql: string,
+) => Pick<Statement<R, SQLQueryBindings[]>, "all" | "get" | "run">;
 
 function queries(db: Database, check: () => void = () => {}): Query {
   return <R>(sql: string) => {
@@ -45,7 +81,13 @@ function queries(db: Database, check: () => void = () => {}): Query {
           statement.finalize();
         }
       } catch (error) {
-        if (db.inTransaction && error instanceof Error && "code" in error && error.code === "SQLITE_FULL") db.run("ROLLBACK");
+        if (
+          db.inTransaction &&
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "SQLITE_FULL"
+        )
+          db.run("ROLLBACK");
         throw error;
       }
     }
@@ -56,6 +98,7 @@ function queries(db: Database, check: () => void = () => {}): Query {
     };
   };
 }
+
 type Body = { body: string };
 type JobRow = Body & { id: number; due: number; tries: number };
 
@@ -87,18 +130,29 @@ export function storeProblem(database: string, installation: string): string | u
   const length = readSync(file, header);
   closeSync(file);
   // SQLite keeps `application_id` at byte 68.
-  const fits = length === header.length && header.toString("latin1", 0, 15) === "SQLite format 3" && header.readInt32BE(68) === markOf(installation);
-  return fits ? undefined : "The app's database has no installation id or belongs to another installation.";
+  const fits =
+    length === header.length &&
+    header.toString("latin1", 0, 15) === "SQLite format 3" &&
+    header.readInt32BE(68) === markOf(installation);
+  return fits
+    ? undefined
+    : "The app's database has no installation id or belongs to another installation.";
 }
 
-function migrate(db: Database, setup: boolean, installation?: string, beforeCommit?: () => void): void {
+function migrate(
+  db: Database,
+  setup: boolean,
+  installation?: string,
+  beforeCommit?: () => void,
+): void {
   db.run("PRAGMA recursive_triggers = ON");
   transact(
     db,
     () => {
       const version = versionOf(db);
       checkVersion(version, true);
-      if (!version && (!setup || queries(db)("SELECT 1 FROM sqlite_schema LIMIT 1").get())) throw new Error("The database has not been set up.");
+      if (!version && (!setup || queries(db)("SELECT 1 FROM sqlite_schema LIMIT 1").get()))
+        throw new Error("The database has not been set up.");
       const applied = new Set(appliedMigrations(db, version));
       db.run("CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY)");
       const record = queries(db)("INSERT OR IGNORE INTO app_migrations VALUES (?)");
@@ -109,7 +163,8 @@ function migrate(db: Database, setup: boolean, installation?: string, beforeComm
       db.run(`PRAGMA user_version = ${appSchema}`);
       if (!setup) reached("update.app_inside");
       beforeCommit?.();
-      if (setup && installation !== undefined) db.run(`PRAGMA application_id = ${markOf(installation)}`);
+      if (setup && installation !== undefined)
+        db.run(`PRAGMA application_id = ${markOf(installation)}`);
     },
     true,
   );
@@ -117,7 +172,8 @@ function migrate(db: Database, setup: boolean, installation?: string, beforeComm
 
 function checkVersion(version: number, allowOlder: boolean): void {
   if (version > appSchema) throw new Error("This database needs a newer version of Runvo.");
-  if (version < appSchema && !allowOlder) throw new Error("Run ./update to update the app database.");
+  if (version < appSchema && !allowOlder)
+    throw new Error("Run ./update to update the app database.");
 }
 
 export function appVersion(file: string): number {
@@ -132,7 +188,9 @@ export function appVersion(file: string): number {
 export function sqliteVersion(): string {
   const db = new Database(":memory:");
   try {
-    return queries(db)<{ version: string }>("SELECT sqlite_version() AS version").get()?.version ?? "";
+    return (
+      queries(db)<{ version: string }>("SELECT sqlite_version() AS version").get()?.version ?? ""
+    );
   } finally {
     db.close(true);
   }
@@ -164,7 +222,13 @@ export function migrateApp(file: string, installation?: string, beforeCommit?: (
   }
 }
 
-function reserve(db: Database, file: string, target: number, startup: boolean, setup = false): void {
+function reserve(
+  db: Database,
+  file: string,
+  target: number,
+  startup: boolean,
+  setup = false,
+): void {
   const query = queries(db);
   const release = () => {
     if (query("SELECT 1 FROM reserve LIMIT 1").get()) {
@@ -176,10 +240,13 @@ function reserve(db: Database, file: string, target: number, startup: boolean, s
     // This may be padding left by a process killed before it could release it.
     release();
     if (!target) return;
-    const pages = query<{ freelist_count: number }>("PRAGMA freelist_count").get()?.freelist_count ?? 0;
+    const pages =
+      query<{ freelist_count: number }>("PRAGMA freelist_count").get()?.freelist_count ?? 0;
     const pageSize = query<{ page_size: number }>("PRAGMA page_size").get()?.page_size ?? 0;
     const room = pages * pageSize;
-    const walSize = startup ? (statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0) : target;
+    const walSize = startup
+      ? (statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0)
+      : target;
     if (room >= target / 4 && walSize >= target) return;
 
     const amount = Math.ceil(Math.max(target - room, walSize < target ? target : 0) / mib);
@@ -219,7 +286,8 @@ function holdDatabase(file: string) {
     }).symbols.flock;
     const exclusive = 2;
     const nonblocking = 4;
-    if (flock(fd, exclusive | nonblocking) !== 0) throw Object.assign(new Error("The app database is already open."), { code: "SQLITE_BUSY" });
+    if (flock(fd, exclusive | nonblocking) !== 0)
+      throw Object.assign(new Error("The app database is already open."), { code: "SQLITE_BUSY" });
   } catch (error) {
     closeSync(fd);
     throw error;
@@ -236,7 +304,10 @@ function holdDatabase(file: string) {
 }
 
 /** Hold ownership until the stopped archive and its files have been read. */
-export async function snapshotStoppedStore<T>(file: string, backup: (snapshot: (to: string) => Promise<void>) => Promise<T>): Promise<T> {
+export async function snapshotStoppedStore<T>(
+  file: string,
+  backup: (snapshot: (to: string) => Promise<void>) => Promise<T>,
+): Promise<T> {
   const { release } = holdDatabase(file);
   try {
     return await backup(async (to) => {
@@ -260,9 +331,12 @@ function connect(file: string, setup: boolean, target: number, installation?: st
       const version = versionOf(db);
       checkVersion(version, false);
       const applied = new Set(appliedMigrations(db, version));
-      if (migrations.some((name) => !applied.has(name))) throw new Error("Run ./update to update the app database.");
+      if (migrations.some((name) => !applied.has(name)))
+        throw new Error("Run ./update to update the app database.");
     }
-    db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1; PRAGMA recursive_triggers = ON");
+    db.run(
+      "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = -1; PRAGMA recursive_triggers = ON",
+    );
     // SQLite reads one number; newer versions of Bun refuse a buffer below 8 bytes.
     db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, new Int32Array([1, 0]));
     if (setup) migrate(db, true, installation);
@@ -302,7 +376,10 @@ function find<R>(query: Query, name: keyof Tables, where: Partial<R>, page?: Pag
   const complex: [string, unknown][] = [];
   for (const [field, value] of Object.entries(where)) {
     if (value === undefined) continue;
-    if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(field) || (value !== null && !["string", "number", "boolean"].includes(typeof value))) {
+    if (
+      !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(field) ||
+      (value !== null && !["string", "number", "boolean"].includes(typeof value))
+    ) {
       complex.push([field, value]);
       continue;
     }
@@ -310,7 +387,8 @@ function find<R>(query: Query, name: keyof Tables, where: Partial<R>, page?: Pag
     const column = field === "id" ? "id" : `json_extract(body, ${path})`;
     if (typeof value === "string" || typeof value === "number") {
       conditions.push(`${column} = ?`);
-      if (typeof value === "number" && field !== "id") conditions.push(`json_type(body, ${path}) IN ('integer', 'real')`);
+      if (typeof value === "number" && field !== "id")
+        conditions.push(`json_type(body, ${path}) IN ('integer', 'real')`);
       params.push(value);
     } else {
       conditions.push(`json_type(body, ${path}) = ?`);
@@ -335,45 +413,123 @@ const knowledgeColumns: Partial<Record<keyof Tables, readonly string[]>> = {
   idea_runs: ["id", "item_id", "run_id", "change_ref", "published_refs", "change_edits"],
   idea_answers: ["id", "item_id", "version", "verdict", "sentence", "at"],
   idea_merges: ["id", "at"],
-  knowledge_items: ["id", "project_id", "kind", "state", "version", "created_at", "confirmed_at", "done_at", "attempt_id", "topic", "from_internet", "always_given", "learning_id"],
-  knowledge_versions: ["item_id", "version", "title", "applies_when", "body", "actor", "run_id", "step_id", "created_at", "reason"],
-  knowledge_sources: ["id", "item_id", "version", "kind", "ref", "web_ref", "at_commit", "quote", "seen_at"],
+  knowledge_items: [
+    "id",
+    "project_id",
+    "kind",
+    "state",
+    "version",
+    "created_at",
+    "confirmed_at",
+    "done_at",
+    "attempt_id",
+    "topic",
+    "from_internet",
+    "always_given",
+    "learning_id",
+  ],
+  knowledge_versions: [
+    "item_id",
+    "version",
+    "title",
+    "applies_when",
+    "body",
+    "actor",
+    "run_id",
+    "step_id",
+    "created_at",
+    "reason",
+  ],
+  knowledge_sources: [
+    "id",
+    "item_id",
+    "version",
+    "kind",
+    "ref",
+    "web_ref",
+    "at_commit",
+    "quote",
+    "seen_at",
+  ],
   knowledge_links: ["id", "from_id", "to_id", "relation"],
-  knowledge_uses: ["id", "item_id", "version", "run_id", "step_id", "attempt_id", "how", "verdict", "sentence", "feedback_at", "at", "reviewed"],
-  knowledge_proposals: ["id", "target_id", "target_version", "other_id", "other_version", "action", "reason", "feedback"],
+  knowledge_uses: [
+    "id",
+    "item_id",
+    "version",
+    "run_id",
+    "step_id",
+    "attempt_id",
+    "how",
+    "verdict",
+    "sentence",
+    "feedback_at",
+    "at",
+    "reviewed",
+  ],
+  knowledge_proposals: [
+    "id",
+    "target_id",
+    "target_version",
+    "other_id",
+    "other_version",
+    "action",
+    "reason",
+    "feedback",
+  ],
   knowledge_calls: ["id", "project_id", "result"],
   knowledge_decisions: ["id", "item_id", "version", "decision", "actor", "reason", "at"],
 };
 
-function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tables, columns: readonly string[]): Table<R> {
+function knowledgeTable<R extends { id: string }>(
+  query: Query,
+  name: keyof Tables,
+  columns: readonly string[],
+): Table<R> {
   const identifier = name === "knowledge_versions" ? "(item_id || '/' || version)" : "id";
   const read = (row: R): R => {
     // Match the port's optional fields. A null project is an explicit global scope.
     for (const [key, value] of Object.entries(row)) {
-      if ((key === "actor" || key === "published_refs" || key === "change_edits" || key === "feedback") && typeof value === "string") Reflect.set(row, key, JSON.parse(value));
+      if (
+        (key === "actor" ||
+          key === "published_refs" ||
+          key === "change_edits" ||
+          key === "feedback") &&
+        typeof value === "string"
+      )
+        Reflect.set(row, key, JSON.parse(value));
       if (value === null && key !== "project_id") Reflect.deleteProperty(row, key);
     }
     return row;
   };
+
   const bind = (value: unknown): SQLQueryBindings => {
     if (value === undefined || value === null) return null;
     if (typeof value === "string" || typeof value === "number") return value;
     return JSON.stringify(value);
   };
-  const defaults: Record<string, unknown> = name === "knowledge_items" ? { topic: "", from_internet: 0, always_given: 1 } : {};
-  const values = (row: R, fields: readonly string[]) => fields.map((field) => bind(Reflect.get(row, field) ?? defaults[field]));
+  const defaults: Record<string, unknown> =
+    name === "knowledge_items" ? { topic: "", from_internet: 0, always_given: 1 } : {};
+  const values = (row: R, fields: readonly string[]) =>
+    fields.map((field) => bind(Reflect.get(row, field) ?? defaults[field]));
   const select = `SELECT ${columns.join(", ")}, ${identifier} AS id FROM ${name}`;
   const get = (id: R["id"]) => {
     const slash = id.lastIndexOf("/");
     const row =
-      name === "knowledge_versions" ? query<R>(`${select} WHERE item_id = ? AND version = ?`).get(id.slice(0, slash), Number(id.slice(slash + 1))) : query<R>(`${select} WHERE id = ?`).get(id);
+      name === "knowledge_versions"
+        ? query<R>(`${select} WHERE item_id = ? AND version = ?`).get(
+            id.slice(0, slash),
+            Number(id.slice(slash + 1)),
+          )
+        : query<R>(`${select} WHERE id = ?`).get(id);
     return row ? read(row) : undefined;
   };
   return {
     get,
     find(where = {}, page) {
       if (page && page.limit <= 0) return [];
-      const fields = Object.entries(where).filter(([field, value]) => value !== undefined && (field === "id" || columns.includes(field)));
+      const fields = Object.entries(where).filter(
+        ([field, value]) => value !== undefined && (field === "id" || columns.includes(field)),
+      );
       const clauses = fields.map(([field]) => `${field === "id" ? identifier : field} IS ?`);
       const params = fields.map(([, value]) => bind(value));
       if (page?.next !== undefined) {
@@ -386,13 +542,18 @@ function knowledgeTable<R extends { id: string }>(query: Query, name: keyof Tabl
         .all(...params)
         .map(read);
     },
-    add: (row) => void query(`INSERT INTO ${name} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...values(row, columns)),
+    add: (row) =>
+      void query(
+        `INSERT INTO ${name} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      ).run(...values(row, columns)),
     replace(was, row) {
       if (was.id !== row.id) throw new Error("A row keeps its id.");
       const found = get(was.id);
       if (!found || !Bun.deepEquals(values(found, columns), values(was, columns))) return false;
       const fields = columns.filter((field) => field !== "id");
-      query(`UPDATE ${name} SET ${fields.map((field) => `${field} = ?`).join(", ")} WHERE ${identifier} = ?`).run(...values(row, fields), row.id);
+      query(
+        `UPDATE ${name} SET ${fields.map((field) => `${field} = ?`).join(", ")} WHERE ${identifier} = ?`,
+      ).run(...values(row, fields), row.id);
       return true;
     },
     remove: (id) => void query(`DELETE FROM ${name} WHERE ${identifier} = ?`).run(id),
@@ -414,7 +575,8 @@ function table<N extends keyof Tables>(query: Query, name: N, check: () => void)
       check();
       return find<Row>(query, name, where, page);
     },
-    add: (row) => void query(`INSERT INTO ${name} (id, body) VALUES (?, ?)`).run(row.id, JSON.stringify(row)),
+    add: (row) =>
+      void query(`INSERT INTO ${name} (id, body) VALUES (?, ?)`).run(row.id, JSON.stringify(row)),
     replace(was, row) {
       if (was.id !== row.id) throw new Error("A row keeps its id.");
       if (!Bun.deepEquals(get(was.id), decode<Row>(JSON.stringify(was)))) return false;
@@ -431,7 +593,11 @@ const commonWords = new Set(
   ),
 );
 
-export const unusedKnowledgePage = (scope: boolean, words: boolean, page: boolean) => `WITH page AS MATERIALIZED (
+export const unusedKnowledgePage = (
+  scope: boolean,
+  words: boolean,
+  page: boolean,
+) => `WITH page AS MATERIALIZED (
   SELECT i.id FROM knowledge_items i INDEXED BY ${scope ? "knowledge_unused_by_scope" : "knowledge_unused_everywhere"}
   WHERE ${scope ? "i.project_id IS ? AND " : ""}i.state = 'in_use'
     ${page ? "AND i.id < ?" : ""}
@@ -448,7 +614,14 @@ FROM page JOIN knowledge_items i ON i.id = page.id ORDER BY i.id DESC`;
 
 function readTx(query: Query, check: () => void): ReadTx {
   const rows = (sql: string, ...params: SQLQueryBindings[]) =>
-    query<Row<"knowledge_items"> & { last_used?: Time | null; last_used_day?: Time; unused_since?: Time; approved_at?: Time }>(sql)
+    query<
+      Row<"knowledge_items"> & {
+        last_used?: Time | null;
+        last_used_day?: Time;
+        unused_since?: Time;
+        approved_at?: Time;
+      }
+    >(sql)
       .all(...params)
       .map((row) => {
         if (row.confirmed_at === null) delete row.confirmed_at;
@@ -469,13 +642,16 @@ function readTx(query: Query, check: () => void): ReadTx {
         AND json_extract(body, '$.state') = 'answered' AND json_extract(body, '$.at') > ? AND json_extract(body, '$.at') <= ?`)
         .all(project, after, through)
         .map(({ body }) => decode<Row<"asks">>(body));
-      const explanations = query<Body>(`SELECT e.body FROM executions e CROSS JOIN runs r ON r.id = json_extract(e.body, '$.run')
+      const explanations =
+        query<Body>(`SELECT e.body FROM executions e CROSS JOIN runs r ON r.id = json_extract(e.body, '$.run')
         WHERE json_extract(e.body, '$.explanation.acceptedAt') > ? AND json_extract(e.body, '$.explanation.acceptedAt') <= ?
         AND json_extract(r.body, '$.project') = ?`)
-        .all(after, through, project)
-        .map(({ body }) => decode<Row<"executions">>(body));
+          .all(after, through, project)
+          .map(({ body }) => decode<Row<"executions">>(body));
       const decisionTable = table(query, "knowledge_decisions", check);
-      const decisions = query<{ id: string }>(`SELECT d.id FROM knowledge_decisions d CROSS JOIN knowledge_items i ON i.id = d.item_id
+      const decisions = query<{
+        id: string;
+      }>(`SELECT d.id FROM knowledge_decisions d CROSS JOIN knowledge_items i ON i.id = d.item_id
         WHERE d.at > ? AND d.at <= ? AND i.project_id = ? AND d.decision IN ('approve', 'reject', 'edit')`)
         .all(after, through, project)
         .flatMap(({ id }) => decisionTable.get(id) ?? []);
@@ -483,7 +659,10 @@ function readTx(query: Query, check: () => void): ReadTx {
     },
     searchKnowledge({ words, project, kind, topic, rejected, limit, exclude, owner }) {
       const terms = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
-      const matches = exclude === undefined ? terms : terms.filter((term) => term.length > 2 && !commonWords.has(term));
+      const matches =
+        exclude === undefined
+          ? terms
+          : terms.filter((term) => term.length > 2 && !commonWords.has(term));
       const matchWords = matches.map((term) => JSON.stringify(term)).join(" OR ");
       if (owner) {
         if (owner.unusedBefore !== undefined) {
@@ -505,7 +684,14 @@ function readTx(query: Query, check: () => void): ReadTx {
         }
         const filters = `${owner.project === undefined ? "" : "i.project_id IS ? AND "}(? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)
           ${owner.state ? "AND i.state = ?" : ""}`;
-        const params = [...(owner.project === undefined ? [] : [owner.project]), kind ?? null, kind ?? null, topic ?? null, topic ?? null, ...(owner.state ? [owner.state] : [])];
+        const params = [
+          ...(owner.project === undefined ? [] : [owner.project]),
+          kind ?? null,
+          kind ?? null,
+          topic ?? null,
+          topic ?? null,
+          ...(owner.state ? [owner.state] : []),
+        ];
         if (!words) {
           return rows(
             `SELECT i.* FROM knowledge_items i WHERE ${filters} AND i.state <> 'suggested'
@@ -517,7 +703,12 @@ function readTx(query: Query, check: () => void): ReadTx {
           );
         }
         if (!matches.length) return [];
-        const indexes = owner.state === "in_use" ? ["knowledge_text"] : owner.state ? ["knowledge_history_text"] : ["knowledge_text", "knowledge_history_text"];
+        const indexes =
+          owner.state === "in_use"
+            ? ["knowledge_text"]
+            : owner.state
+              ? ["knowledge_history_text"]
+              : ["knowledge_text", "knowledge_history_text"];
         const ranked = indexes
           .map(
             (index) => `
@@ -537,10 +728,17 @@ function readTx(query: Query, check: () => void): ReadTx {
           limit,
         );
       }
-      const scope = "(i.project_id = ? OR i.project_id IS NULL) AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)";
+      const scope =
+        "(i.project_id = ? OR i.project_id IS NULL) AND (? IS NULL OR i.kind = ?) AND (? IS NULL OR i.topic = ? COLLATE NOCASE)";
       const params = [project, kind ?? null, kind ?? null, topic ?? null, topic ?? null];
       if (rejected) {
-        const match = terms.length ? " AND (" + terms.map(() => "instr(lower(v.title || ' ' || v.body || ' ' || i.topic), ?) > 0").join(" OR ") + ")" : "";
+        const match = terms.length
+          ? " AND (" +
+            terms
+              .map(() => "instr(lower(v.title || ' ' || v.body || ' ' || i.topic), ?) > 0")
+              .join(" OR ") +
+            ")"
+          : "";
         return rows(
           `SELECT i.* FROM knowledge_items i JOIN knowledge_versions v ON v.item_id = i.id AND v.version = i.version
           WHERE i.state = 'rejected' AND NOT EXISTS (SELECT 1 FROM knowledge_proposals p WHERE p.id = i.id)
@@ -563,12 +761,17 @@ function readTx(query: Query, check: () => void): ReadTx {
       );
     },
     knowledgeVersionRuns(item) {
-      return query<{ run_id: RunId }>("SELECT DISTINCT run_id FROM knowledge_versions WHERE item_id = ? AND run_id IS NOT NULL")
+      return query<{ run_id: RunId }>(
+        "SELECT DISTINCT run_id FROM knowledge_versions WHERE item_id = ? AND run_id IS NOT NULL",
+      )
         .all(item)
         .map(({ run_id }) => run_id);
     },
     knowledgeTopics(project) {
-      return query<{ topic: string; count: number }>(`SELECT i.topic, sum(i.state = 'in_use') AS count
+      return query<{
+        topic: string;
+        count: number;
+      }>(`SELECT i.topic, sum(i.state = 'in_use') AS count
         FROM knowledge_items i INDEXED BY knowledge_topic_counts WHERE ${project === undefined ? "" : "i.project_id IS ? AND "}i.topic <> '' AND i.state <> 'suggested'
         AND (i.state = 'in_use' OR NOT EXISTS (SELECT 1 FROM knowledge_proposals p WHERE p.id = i.id))
         GROUP BY i.topic`).all(...(project === undefined ? [] : [project]));
@@ -580,14 +783,17 @@ function readTx(query: Query, check: () => void): ReadTx {
         FROM runs WHERE json_extract(body, '$.project') = ?
         AND (? IS NULL OR pipeline_id = ? OR pipeline = ?)`;
       const params = [project, pipeline ?? null, pipeline ?? null, pipeline ?? null];
-      const stats = "COUNT(*) AS runs, SUM(failed) AS failed, COUNT(ms) AS timed, COALESCE(SUM(ms), 0) AS total_ms, ROUND(AVG(ms)) AS average_ms";
+      const stats =
+        "COUNT(*) AS runs, SUM(failed) AS failed, COUNT(ms) AS timed, COALESCE(SUM(ms), 0) AS total_ms, ROUND(AVG(ms)) AS average_ms";
       const runRows = step
         ? []
         : query<History>(`WITH relevant AS (${relevantRuns}), totals AS (
         SELECT pipeline, pipeline_id, json_extract(body, '$.state') = 'failed' AS failed,
           json_extract(body, '$.end') - json_extract(body, '$.begin') AS ms
         FROM relevant WHERE json_extract(body, '$.state') <> 'queued'
-      ) SELECT pipeline, pipeline_id, ${stats} FROM totals GROUP BY pipeline_id, pipeline ORDER BY runs DESC, pipeline, pipeline_id LIMIT 10`).all(...params);
+      ) SELECT pipeline, pipeline_id, ${stats} FROM totals GROUP BY pipeline_id, pipeline ORDER BY runs DESC, pipeline, pipeline_id LIMIT 10`).all(
+            ...params,
+          );
       const stepRows = query<History>(`WITH relevant AS (${relevantRuns}), duration AS (
         SELECT r.id, json_extract(e.body, '$.attempt') AS attempt,
           json_extract(e.body, '$.agent') AS agent,
@@ -609,7 +815,11 @@ function readTx(query: Query, check: () => void): ReadTx {
           ON json_extract(a.value, '$.id') = d.attempt
         WHERE ? IS NULL OR step = ?
       ) SELECT pipeline, pipeline_id, step, agent, model, ${stats} FROM totals
-        GROUP BY pipeline_id, pipeline, step, agent, model ORDER BY runs DESC, pipeline, pipeline_id, step, agent, model LIMIT 10`).all(...params, step ?? null, step ?? null);
+        GROUP BY pipeline_id, pipeline, step, agent, model ORDER BY runs DESC, pipeline, pipeline_id, step, agent, model LIMIT 10`).all(
+        ...params,
+        step ?? null,
+        step ?? null,
+      );
       return [...runRows, ...stepRows];
     },
     ideaNumbers(pipeline, from, until) {
@@ -650,9 +860,13 @@ function readTx(query: Query, check: () => void): ReadTx {
       return { get, find };
     },
     events: {
-      last: () => query<{ number: number }>("SELECT COALESCE(MAX(number), 0) AS number FROM events").get()?.number ?? 0,
+      last: () =>
+        query<{ number: number }>("SELECT COALESCE(MAX(number), 0) AS number FROM events").get()
+          ?.number ?? 0,
       after: (number, limit) =>
-        query<Body & { number: number }>("SELECT number, body FROM events WHERE number > ? ORDER BY number LIMIT ?")
+        query<Body & { number: number }>(
+          "SELECT number, body FROM events WHERE number > ? ORDER BY number LIMIT ?",
+        )
           .all(number, Math.max(0, limit))
           .map((row) => ({ ...decode<Omit<SavedEvent, "number">>(row.body), number: row.number })),
     },
@@ -662,19 +876,38 @@ function readTx(query: Query, check: () => void): ReadTx {
 function jobs(query: Query): Tx["jobs"] {
   return {
     add(job) {
-      query("INSERT INTO jobs (key, body, due) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE key = ? AND lease IS NULL)").run(job.key, JSON.stringify(job), job.notBefore ?? 0, job.key);
+      query(
+        "INSERT INTO jobs (key, body, due) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE key = ? AND lease IS NULL)",
+      ).run(job.key, JSON.stringify(job), job.notBefore ?? 0, job.key);
     },
     take(now, seconds): Taken | undefined {
-      const job = query<JobRow>("SELECT id, body, due, tries FROM jobs WHERE due <= ? AND until <= ? ORDER BY id LIMIT 1").get(now, now);
+      const job = query<JobRow>(
+        "SELECT id, body, due, tries FROM jobs WHERE due <= ? AND until <= ? ORDER BY id LIMIT 1",
+      ).get(now, now);
       if (!job) return;
       const tries = job.tries + 1;
       const lease = String(tries);
-      query("UPDATE jobs SET lease = ?, until = ?, tries = ? WHERE id = ?").run(lease, now + seconds * 1000, tries, job.id);
+      query("UPDATE jobs SET lease = ?, until = ?, tries = ? WHERE id = ?").run(
+        lease,
+        now + seconds * 1000,
+        tries,
+        job.id,
+      );
       const body = decode<Job>(job.body);
-      return { ...body, ...(body.notBefore !== undefined || job.due !== 0 ? { notBefore: job.due } : {}), id: String(job.id), lease, tries };
+      return {
+        ...body,
+        ...(body.notBefore !== undefined || job.due !== 0 ? { notBefore: job.due } : {}),
+        id: String(job.id),
+        lease,
+        tries,
+      };
     },
-    done: (id, lease) => query("DELETE FROM jobs WHERE id = ? AND lease = ?").run(id, lease).changes === 1,
-    again: (id, lease, at) => query("UPDATE jobs SET lease = NULL, until = 0, due = ?, body = json_set(body, '$.notBefore', ?) WHERE id = ? AND lease = ?").run(at, at, id, lease).changes === 1,
+    done: (id, lease) =>
+      query("DELETE FROM jobs WHERE id = ? AND lease = ?").run(id, lease).changes === 1,
+    again: (id, lease, at) =>
+      query(
+        "UPDATE jobs SET lease = NULL, until = 0, due = ?, body = json_set(body, '$.notBefore', ?) WHERE id = ? AND lease = ?",
+      ).run(at, at, id, lease).changes === 1,
   };
 }
 
@@ -686,7 +919,9 @@ function changeTx(query: Query, check: () => void): Tx {
     events: {
       ...read.events,
       add(event) {
-        const { lastInsertRowid } = query("INSERT INTO events (body) VALUES (?)").run(JSON.stringify(event));
+        const { lastInsertRowid } = query("INSERT INTO events (body) VALUES (?)").run(
+          JSON.stringify(event),
+        );
         return Number(lastInsertRowid);
       },
     },
@@ -700,7 +935,11 @@ function changeTx(query: Query, check: () => void): Tx {
   };
 }
 
-export function openStore(database: string, target = 256 * mib, installation?: string): Store & { snapshotForBackup(to: string, budget?: number): Promise<void> } {
+export function openStore(
+  database: string,
+  target = 256 * mib,
+  installation?: string,
+): Store & { snapshotForBackup(to: string, budget?: number): Promise<void> } {
   if (installation !== undefined) {
     const problem = storeProblem(database, installation);
     if (problem) throw new Error(problem);
@@ -782,21 +1021,31 @@ export function openStore(database: string, target = 256 * mib, installation?: s
       const bun = [process.execPath, "--smol", "-e", vacuum, "--", file, to];
       // The limit applies to SQLite’s output even if committed app data grows during backup.
       const command = 'ulimit -f "$1" && shift && exec "$@"';
-      const child = Bun.spawn(budget === undefined ? bun : ["bash", "-c", command, "snapshot", String(Math.floor(budget / 1024)), ...bun], {
-        stdin: ownerFd,
-        stdout: "ignore",
-        stderr: "pipe",
-      });
+      const child = Bun.spawn(
+        budget === undefined
+          ? bun
+          : ["bash", "-c", command, "snapshot", String(Math.floor(budget / 1024)), ...bun],
+        {
+          stdin: ownerFd,
+          stdout: "ignore",
+          stderr: "pipe",
+        },
+      );
       const [code, problem] = await Promise.all([child.exited, new Response(child.stderr).text()]);
       if (code === 0) return;
-      if (child.signalCode === "SIGXFSZ" || /disk is full|disk I[/]O error/i.test(problem)) throw new Error("The disk does not have enough free space for the database snapshot.");
+      if (child.signalCode === "SIGXFSZ" || /disk is full|disk I[/]O error/i.test(problem))
+        throw new Error("The disk does not have enough free space for the database snapshot.");
       throw new Error("Could not take a snapshot of the app database.");
     },
     async snapshot(to) {
       outside();
       const target = join(realpathSync(dirname(to)), basename(to));
       const vacant = () => {
-        if (["", "-wal", "-shm", "-journal"].some((suffix) => lstatSync(target + suffix, { throwIfNoEntry: false }))) {
+        if (
+          ["", "-wal", "-shm", "-journal"].some((suffix) =>
+            lstatSync(target + suffix, { throwIfNoEntry: false }),
+          )
+        ) {
           throw new Error("A snapshot needs an unused destination.");
         }
       };
@@ -825,7 +1074,12 @@ export function openStore(database: string, target = 256 * mib, installation?: s
 }
 
 function syncAnswer<T>(answer: T): T {
-  if (answer && (typeof answer === "object" || typeof answer === "function") && "then" in answer && typeof answer.then === "function") {
+  if (
+    answer &&
+    (typeof answer === "object" || typeof answer === "function") &&
+    "then" in answer &&
+    typeof answer.then === "function"
+  ) {
     void Promise.resolve(answer).catch(() => {});
     throw new Error("A transaction cannot wait.");
   }

@@ -3,7 +3,14 @@ import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { desktopNotifications, loadRegistration, notificationPreload, notificationUrl, notificationWake, runvoOrigin } from "./notifications";
+import {
+  desktopNotifications,
+  loadRegistration,
+  notificationPreload,
+  notificationUrl,
+  notificationWake,
+  runvoOrigin,
+} from "./notifications";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -11,7 +18,12 @@ afterEach(() => {
 });
 const origin = "https://runvo.example";
 const tag = (n: number) => String(n).padStart(16, "0");
-const notice = (n: number, path = "/inbox") => ({ tag: tag(n), title: "Runvo", body: "Notice " + n, path });
+const notice = (n: number, path = "/inbox") => ({
+  tag: tag(n),
+  title: "Runvo",
+  body: "Notice " + n,
+  path,
+});
 
 function desktop() {
   const folder = mkdtempSync(join(tmpdir(), "runvo-desktop-notifications-"));
@@ -220,21 +232,36 @@ test("only the pinned top page can wake the desktop, and only Runvo paths can op
     [origin, false, false],
   ] as const) {
     let event: unknown;
-    const window: { top: object; __electrobunSendToHost(detail: unknown): void; runvoDesktopNotifications?: { wake(): void } } = {
+    const window: {
+      top: object;
+      __electrobunSendToHost(detail: unknown): void;
+      runvoDesktopNotifications?: { wake(): void };
+    } = {
       top: {},
       __electrobunSendToHost: (detail: unknown) => {
         event = { data: { detail } };
       },
     };
     if (top) window.top = window;
-    runInNewContext(notificationPreload(origin, capability), { window, location: { origin: address } });
+    runInNewContext(notificationPreload(origin, capability), {
+      window,
+      location: { origin: address },
+    });
     window.runvoDesktopNotifications?.wake();
     expect(!!notificationWake(event, origin, capability)).toBe(allowed);
     expect(notificationWake(event, origin, "wrong challenge")).toBeUndefined();
   }
   expect(notificationUrl(origin, "/inbox?ask=1234-5678")).toBe(origin + "/inbox?ask=1234-5678");
   expect(notificationUrl(origin, "/runs/1234-5678")).toBe(origin + "/runs/1234-5678");
-  for (const path of ["https://elsewhere.example/inbox", "//foreign.example/inbox", "/\\foreign.example/inbox", "/inbox\n", "/inbox?return=//elsewhere", "/api/person.keys", "/runs/../inbox"]) {
+  for (const path of [
+    "https://elsewhere.example/inbox",
+    "//foreign.example/inbox",
+    "/\\foreign.example/inbox",
+    "/inbox\n",
+    "/inbox?return=//elsewhere",
+    "/api/person.keys",
+    "/runs/../inbox",
+  ]) {
     expect(notificationUrl(origin, path)).toBeUndefined();
   }
   expect(runvoOrigin("file:///inbox")).toBeUndefined();
@@ -251,7 +278,11 @@ test("the feed never follows an HTTP redirect with its bearer key", async () => 
       return new Response();
     },
   });
-  using runvo = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.redirect(other.url) });
+  using runvo = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.redirect(other.url),
+  });
   const folder = mkdtempSync(join(tmpdir(), "runvo-notification-redirect-"));
   folders.push(folder);
   const scheduled = Promise.withResolvers<number>();

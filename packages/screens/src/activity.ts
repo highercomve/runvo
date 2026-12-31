@@ -40,12 +40,17 @@ function matchesQuery(activity: c.Activity, needle: string): boolean {
   if (!needle) return true;
   if (activity.title.toLowerCase().includes(needle)) return true;
   if (String(activity.kind).toLowerCase().includes(needle)) return true;
-  if (activity.input !== undefined && asSearchText(activity.input).toLowerCase().includes(needle)) return true;
-  if (activity.result !== undefined && asSearchText(activity.result).toLowerCase().includes(needle)) return true;
+  if (activity.input !== undefined && asSearchText(activity.input).toLowerCase().includes(needle))
+    return true;
+  if (activity.result !== undefined && asSearchText(activity.result).toLowerCase().includes(needle))
+    return true;
   return false;
 }
 
-/** Flattens activities into tree order nested by `parent`, guarding against cycles and missing parents. */
+/**
+ * Flattens activities into tree order nested by `parent`, guarding against cycles and missing
+ * parents.
+ */
 export function buildTree(list: c.Activity[]): { activity: c.Activity; depth: number }[] {
   const byId = new Map<string, c.Activity>();
   const children = new Map<string, c.Activity[]>();
@@ -117,7 +122,10 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
       ...raw,
       kind: safeActivityKind(raw.kind),
       title: typeof raw.title === "string" ? raw.title : "",
-      status: raw.status === "running" || raw.status === "done" || raw.status === "failed" ? raw.status : "done",
+      status:
+        raw.status === "running" || raw.status === "done" || raw.status === "failed"
+          ? raw.status
+          : "done",
     };
     if (!byId.has(item.id)) order.push(item.id);
     byId.set(item.id, item);
@@ -140,7 +148,12 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
       const tree = buildTree(all);
       ordered = tree.filter(({ activity }) => {
         if (onlySet && !onlySet.has(safeActivityKind(activity.kind))) return false;
-        if (errorsOnly && activity.status !== "failed" && safeActivityKind(activity.kind) !== "error") return false;
+        if (
+          errorsOnly &&
+          activity.status !== "failed" &&
+          safeActivityKind(activity.kind) !== "error"
+        )
+          return false;
         if (needle && !found.has(activity.id) && !matchesQuery(activity, needle)) return false;
         return true;
       });
@@ -170,12 +183,19 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
   };
 
   /** Every page of it, or nothing once `stopped`. */
-  async function load(more: { words?: string }, stopped: () => boolean): Promise<c.Result<(c.Activity & { held?: number })[]> | undefined> {
+  async function load(
+    more: { words?: string },
+    stopped: () => boolean,
+  ): Promise<c.Result<(c.Activity & { held?: number })[]> | undefined> {
     const items: (c.Activity & { held?: number })[] = [];
     let next: string | undefined;
     const seen = new Set<string>();
     for (let page = 0; page < 200; page++) {
-      const result = await client.call("run.activity", { attempt, ...more, ...(next !== undefined && { next }) });
+      const result = await client.call("run.activity", {
+        attempt,
+        ...more,
+        ...(next !== undefined && { next }),
+      });
       if (stopped()) return undefined;
       if (!result.ok) return result;
       items.push(...result.value.items);
@@ -185,7 +205,11 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
     }
     return ok(items);
   }
-  /** What isn't here can only be searched by the server. It is asked once at a time, however fast somebody types. */
+
+  /**
+   * What isn't here can only be searched by the server. It is asked once at a time, however fast
+   * somebody types.
+   */
   async function searchHeld() {
     wanted++;
     if (searching) return;

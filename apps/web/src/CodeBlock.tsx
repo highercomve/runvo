@@ -6,7 +6,15 @@ import { browserDevice } from "./device";
 /** So many lines are there at first. */
 const FIRST = 30;
 
-export function CopyButton({ text, label = "Copy", name }: { text: string | (() => string); label?: string; name?: string }) {
+export function CopyButton({
+  text,
+  label = "Copy",
+  name,
+}: {
+  text: string | (() => string);
+  label?: string;
+  name?: string;
+}) {
   const [said, setSaid] = useState<string>();
   return (
     <button
@@ -26,7 +34,17 @@ export function CopyButton({ text, label = "Copy", name }: { text: string | (() 
   );
 }
 
-export function ShowAll({ all, open, toggle, what = "lines" }: { all: number; open: boolean; toggle(): void; what?: string }) {
+export function ShowAll({
+  all,
+  open,
+  toggle,
+  what = "lines",
+}: {
+  all: number;
+  open: boolean;
+  toggle(): void;
+  what?: string;
+}) {
   return (
     <button type="button" className="quiet-button show-all" aria-expanded={open} onClick={toggle}>
       {open ? "Show less" : `Show all ${all} ${what}`}
@@ -34,13 +52,35 @@ export function ShowAll({ all, open, toggle, what = "lines" }: { all: number; op
   );
 }
 
-function CodeFrame({ name, copy, long, open, toggle, children }: { name: string; copy: string; long: number; open: boolean; toggle(): void; children: ReactNode }) {
+function CodeFrame({
+  name,
+  copy,
+  long,
+  open,
+  toggle,
+  children,
+}: {
+  name: string;
+  copy: string;
+  long: number;
+  open: boolean;
+  toggle(): void;
+  children: ReactNode;
+}) {
   const [wrap, setWrap] = useState(false);
   return (
-    <figure className={wrap ? "code-block is-wrapped" : "code-block"} aria-label={name ? `Code, ${name}` : "Code"}>
+    <figure
+      className={wrap ? "code-block is-wrapped" : "code-block"}
+      aria-label={name ? `Code, ${name}` : "Code"}
+    >
       <figcaption>
         <span className="code-name">{name || "Text"}</span>
-        <button type="button" className="quiet-button" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+        <button
+          type="button"
+          className="quiet-button"
+          aria-pressed={wrap}
+          onClick={() => setWrap(!wrap)}
+        >
           Wrap lines
         </button>
         <CopyButton text={copy} name="Copy code" />
@@ -52,7 +92,17 @@ function CodeFrame({ name, copy, long, open, toggle, children }: { name: string;
 }
 
 /** `from`: the number of its first line, if lines are to be numbered. */
-export const CodeBlock = memo(function CodeBlock({ text, language, name = language ?? "", from }: { text: string; language?: string; name?: string; from?: number }) {
+export const CodeBlock = memo(function CodeBlock({
+  text,
+  language,
+  name = language ?? "",
+  from,
+}: {
+  text: string;
+  language?: string;
+  name?: string;
+  from?: number;
+}) {
   const [open, setOpen] = useState(false);
   const all = useMemo(() => text.split("\n"), [text]);
   const shown = open ? all : all.slice(0, FIRST);
@@ -83,14 +133,18 @@ export const CodeBlock = memo(function CodeBlock({ text, language, name = langua
   );
 });
 
-const LineNumber = ({ value }: { value: number | undefined }) => <span className="line-number" data-number={value ?? ""} aria-hidden="true" />;
+const LineNumber = ({ value }: { value: number | undefined }) => (
+  <span className="line-number" data-number={value ?? ""} aria-hidden="true" />
+);
 
 export function DiffBlock({ text }: { text: string }) {
   const diff = useMemo(() => readDiff(text), [text]);
   return <Diff diff={diff} copy={text} name="diff" />;
 }
+
 const SIGNS: Record<DiffRow["kind"], string> = { add: "+", remove: "−", same: " ", gap: "" };
 const SAID: Partial<Record<DiffRow["kind"], string>> = { add: "added: ", remove: "removed: " };
+
 export function Diff({ diff, name, copy }: { diff: FileDiff; name: string; copy: string }) {
   const [open, setOpen] = useState(false);
   const { rows } = diff;

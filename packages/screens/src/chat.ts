@@ -1,30 +1,67 @@
 import type { ChatModel, MainAgent, Message, OpenConversation } from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
-import { type ConversationId, type LoginId, type ModelChoice, type Problem, type Result, refuse } from "@runvo/core";
+import {
+  type ConversationId,
+  type LoginId,
+  type ModelChoice,
+  type Problem,
+  type Result,
+  refuse,
+} from "@runvo/core";
 import { box } from "./box";
 import type { ChatScreen, Screen } from "./interfaces";
 import { showHiddenChars } from "./text";
 
 const sentence = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1);
-export const modelText = ({ name, effort }: ChatModel) => showHiddenChars(effort ? `${name} ${sentence(effort)}` : name);
-const AGENTS: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Gemini (Antigravity)" };
+
+export const modelText = ({ name, effort }: ChatModel) =>
+  showHiddenChars(effort ? `${name} ${sentence(effort)}` : name);
+
+const AGENTS: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  agy: "Gemini (Antigravity)",
+};
+
 export const agentName = (agent: string) => AGENTS[agent] ?? agent;
 export const chatPreferenceKey = ({ agent, model }: ModelChoice) => JSON.stringify([agent, model]);
 
 /** What stands between two messages: another model, or a new session. */
-export function chatNotes(before: ChatModel | undefined, { model, fresh }: Pick<Message, "model" | "fresh">): string[] {
-  const changed = before && model && (before.agent !== model.agent || before.model !== model.model || before.effort !== model.effort);
-  return [...(changed ? [`Now ${modelText(model)}`] : []), ...(fresh ? [`${AGENTS[model?.agent ?? ""] ?? "The agent"} began a new session here, with the record of this conversation.`] : [])];
+export function chatNotes(
+  before: ChatModel | undefined,
+  { model, fresh }: Pick<Message, "model" | "fresh">,
+): string[] {
+  const changed =
+    before &&
+    model &&
+    (before.agent !== model.agent ||
+      before.model !== model.model ||
+      before.effort !== model.effort);
+  return [
+    ...(changed ? [`Now ${modelText(model)}`] : []),
+    ...(fresh
+      ? [
+          `${AGENTS[model?.agent ?? ""] ?? "The agent"} began a new session here, with the record of this conversation.`,
+        ]
+      : []),
+  ];
 }
 
 function active(settings?: MainAgent) {
   return settings?.agents.find(({ agent }) => settings.choice?.agent === agent);
 }
 
-export function chatStatus(message: Message, { paused, crowded }: Pick<OpenConversation, "paused" | "crowded">) {
+export function chatStatus(
+  message: Message,
+  { paused, crowded }: Pick<OpenConversation, "paused" | "crowded">,
+) {
   switch (message.state) {
     case "waiting":
-      return paused ? "Waiting for the pause to end" : crowded ? "Waiting for another conversation to finish" : "Waiting";
+      return paused
+        ? "Waiting for the pause to end"
+        : crowded
+          ? "Waiting for another conversation to finish"
+          : "Waiting";
     case "not_sent":
       return "Not sent";
     case "running":
@@ -66,7 +103,18 @@ export function openChat(client: Client, id?: ConversationId, search?: string): 
     return {
       conversations:
         conversations.is === "ready" && pageLoaded
-          ? { ...conversations, value: { items: [...conversations.value.items, ...extra.filter(({ id }) => !conversations.value.items.some((item) => item.id === id))], next } }
+          ? {
+              ...conversations,
+              value: {
+                items: [
+                  ...conversations.value.items,
+                  ...extra.filter(
+                    ({ id }) => !conversations.value.items.some((item) => item.id === id),
+                  ),
+                ],
+                next,
+              },
+            }
           : conversations,
       conversation: detail?.now(),
       setup:
@@ -109,11 +157,16 @@ export function openChat(client: Client, id?: ConversationId, search?: string): 
       detail?.close();
       settings.close();
     },
-    whole: (message, activity) => (id ? client.call("chat.activity", { id, message, activity }) : Promise.resolve(refuse("not_found", "This is no longer there."))),
+    whole: (message, activity) =>
+      id
+        ? client.call("chat.activity", { id, message, activity })
+        : Promise.resolve(refuse("not_found", "This is no longer there.")),
     more() {
       const current = state.now().conversations;
       if (current.is !== "ready" || !current.value.next) return;
-      void act(() => client.call("chat.list", { next: current.value.next, ...(search && { search }) })).then((answer) => {
+      void act(() =>
+        client.call("chat.list", { next: current.value.next, ...(search && { search }) }),
+      ).then((answer) => {
         if (!answer?.ok) return;
         pageLoaded = true;
         extra = [...extra, ...answer.value.items];
@@ -143,6 +196,7 @@ export function openChat(client: Client, id?: ConversationId, search?: string): 
 }
 
 type Choices = Loaded<{ models: import("@runvo/api").Choice[]; at: number }>;
+
 export interface MainAgentScreen
   extends Screen<{
     settings: Loaded<MainAgent>;
@@ -164,6 +218,7 @@ export interface MainAgentScreen
   save(): Promise<void>;
   refresh(): void;
 }
+
 export function openMainAgent(client: Client): MainAgentScreen {
   const settings = client.watch("chat.settings", {});
   const choices = new Map<LoginId, Choices>();
@@ -174,10 +229,22 @@ export function openMainAgent(client: Client): MainAgentScreen {
   let problems: Problem[] = [];
   const read = () => {
     const view = settings.now();
-    const agent = view.is === "ready" ? view.value.agents.find(({ agent }) => agent === selected) : undefined;
+    const agent =
+      view.is === "ready" ? view.value.agents.find(({ agent }) => agent === selected) : undefined;
     const models = agent?.login ? choices.get(agent.login) : undefined;
-    const offered = models?.is === "ready" ? models.value.models.find(({ id }) => id === model) : undefined;
-    return { settings: view, agent, models, model, effort, efforts: offered?.efforts ?? [], busy, canSave: !!offered && agent?.state === "ready", problems };
+    const offered =
+      models?.is === "ready" ? models.value.models.find(({ id }) => id === model) : undefined;
+    return {
+      settings: view,
+      agent,
+      models,
+      model,
+      effort,
+      efforts: offered?.efforts ?? [],
+      busy,
+      canSave: !!offered && agent?.state === "ready",
+      problems,
+    };
   };
   const state = box(read());
   const update = () => state.set(read());
@@ -187,9 +254,15 @@ export function openMainAgent(client: Client): MainAgentScreen {
     update();
     const result = await client.call("agent.choices", { login, askAgain });
     if (closed) return;
-    choices.set(login, result.ok ? { is: "ready", value: result.value, old: false } : { is: "failed", problems: result.problems });
+    choices.set(
+      login,
+      result.ok
+        ? { is: "ready", value: result.value, old: false }
+        : { is: "failed", problems: result.problems },
+    );
     update();
   }
+
   function readSettings() {
     const view = settings.now();
     if (view.is === "ready" && !selected && view.value.choice) {
@@ -198,7 +271,8 @@ export function openMainAgent(client: Client): MainAgentScreen {
       effort = view.value.choice.effort ?? "";
     }
     const agent = read().agent;
-    if (agent?.login && agent.state === "ready" && !choices.has(agent.login)) void load(agent.login);
+    if (agent?.login && agent.state === "ready" && !choices.has(agent.login))
+      void load(agent.login);
     if (agent?.login && agent.state !== "ready") choices.delete(agent.login);
     update();
   }
@@ -229,7 +303,8 @@ export function openMainAgent(client: Client): MainAgentScreen {
     choose(agent) {
       selected = agent;
       const view = settings.now();
-      const saved = view.is === "ready" && view.value.choice?.agent === agent ? view.value.choice : undefined;
+      const saved =
+        view.is === "ready" && view.value.choice?.agent === agent ? view.value.choice : undefined;
       model = saved?.model ?? "";
       effort = saved?.effort ?? "";
       readSettings();
@@ -246,7 +321,9 @@ export function openMainAgent(client: Client): MainAgentScreen {
     async signIn() {
       const agent = state.now().agent;
       if (!agent) return;
-      const result = await act(() => client.call("agent.sign_in", { agent: agent.agent, login: agent.login, main: true }));
+      const result = await act(() =>
+        client.call("agent.sign_in", { agent: agent.agent, login: agent.login, main: true }),
+      );
       if (result?.ok) return result.value.terminal;
     },
     async signOut() {
@@ -261,8 +338,17 @@ export function openMainAgent(client: Client): MainAgentScreen {
     },
     async save() {
       const { agent, canSave } = state.now();
-      if (!canSave || !agent || (agent.agent !== "claude" && agent.agent !== "codex" && agent.agent !== "agy")) return;
-      const choice: ModelChoice & { agent: "claude" | "codex" | "agy" } = { agent: agent.agent, model, ...(effort && { effort }) };
+      if (
+        !canSave ||
+        !agent ||
+        (agent.agent !== "claude" && agent.agent !== "codex" && agent.agent !== "agy")
+      )
+        return;
+      const choice: ModelChoice & { agent: "claude" | "codex" | "agy" } = {
+        agent: agent.agent,
+        model,
+        ...(effort && { effort }),
+      };
       await act(() => client.call("chat.configure", choice));
     },
     refresh() {

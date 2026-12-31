@@ -11,10 +11,20 @@ test("a program knows its version, and what it was built from only by the file i
     const file = join(folder, "build.json");
     const { version } = root;
     expect(ownBuild(file)).toEqual({ version });
-    const stamp = { commit: "a".repeat(40), date: "2027-01-04T09:00:00Z", after: 12, modified: true } as const;
+    const stamp = {
+      commit: "a".repeat(40),
+      date: "2027-01-04T09:00:00Z",
+      after: 12,
+      modified: true,
+    } as const;
     writeFileSync(file, JSON.stringify({ version: "0.0.7", ...stamp }));
     expect(ownBuild(file)).toEqual({ version, ...stamp });
-    for (const wrong of ["", "{}", '{"version":"1","date":"sometime"}', '{"version":"1","commit":"<b>"}']) {
+    for (const wrong of [
+      "",
+      "{}",
+      '{"version":"1","date":"sometime"}',
+      '{"version":"1","commit":"<b>"}',
+    ]) {
       writeFileSync(file, wrong);
       expect(ownBuild(file)).toEqual({ version });
     }

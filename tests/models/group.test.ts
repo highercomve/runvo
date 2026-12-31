@@ -1,53 +1,144 @@
 import { expect, test } from "bun:test";
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
-import { type Attempt, type Button, type ButtonName, type Compiled, type Given, id, type RunFacts, type ScriptStep } from "../../packages/core/src";
+import {
+  type Attempt,
+  type Button,
+  type ButtonName,
+  type Compiled,
+  type Given,
+  id,
+  type RunFacts,
+  type ScriptStep,
+} from "../../packages/core/src";
 import { fakeClock } from "../fakes/src/clock";
 import { days14, driver, entry, latest, type Model, replay, runRules } from "./replay";
 
-type Phase = "ready" | "running" | "stopping" | "done" | "failed" | "unclear" | "stopped" | "continued" | "waiting";
-type ModelStep = { p: Phase; tries: number; held: boolean; ran: number; allowed: number; again: boolean };
-type Situation = { s: [ModelStep, ModelStep, ModelStep]; wantStop: boolean; run: "going" | "succeeded" | "failed" | "stopped"; taps: number; wronglyStopped: boolean };
+type Phase =
+  | "ready"
+  | "running"
+  | "stopping"
+  | "done"
+  | "failed"
+  | "unclear"
+  | "stopped"
+  | "continued"
+  | "waiting";
+
+type ModelStep = {
+  p: Phase;
+  tries: number;
+  held: boolean;
+  ran: number;
+  allowed: number;
+  again: boolean;
+};
+
+type Situation = {
+  s: [ModelStep, ModelStep, ModelStep];
+  wantStop: boolean;
+  run: "going" | "succeeded" | "failed" | "stopped";
+  taps: number;
+  wronglyStopped: boolean;
+};
+
 type Setup = { failFast: boolean; mayFail: boolean; retry: number };
 
 const groupModelPath = "../../plan/model/group.model.ts";
-const { model, SETUPS }: { model(c: Setup, maxTaps: number): Model<Situation>; SETUPS: Setup[] } = await import(groupModelPath);
+
+const { model, SETUPS }: { model(c: Setup, maxTaps: number): Model<Situation>; SETUPS: Setup[] } =
+  await import(groupModelPath);
 
 const STEP_NAMES = ["first", "second", "third"] as const;
 const busy = (p: Phase) => p === "running" || p === "stopping";
 const under = (p: Phase) => busy(p) || p === "ready";
-const passed = (c: Setup, x: ModelStep, i: number) => x.p === "done" || x.p === "continued" || (x.p === "failed" && i === 0 && c.mayFail);
-const blocks = (c: Setup, x: ModelStep, i: number) => ["failed", "unclear", "stopped"].includes(x.p) && !passed(c, x, i);
+
+const passed = (c: Setup, x: ModelStep, i: number) =>
+  x.p === "done" || x.p === "continued" || (x.p === "failed" && i === 0 && c.mayFail);
+
+const blocks = (c: Setup, x: ModelStep, i: number) =>
+  ["failed", "unclear", "stopped"].includes(x.p) && !passed(c, x, i);
 
 function groupFixture(
   c: Setup,
   extra?: {
-    groupWhen?: Record<string, string | number | boolean | (string | number | boolean)[] | { not: string | number | boolean }>;
-    stepWhen?: Partial<Record<(typeof STEP_NAMES)[number], Record<string, string | number | boolean | (string | number | boolean)[] | { not: string | number | boolean }>>>;
+    groupWhen?: Record<
+      string,
+      string | number | boolean | (string | number | boolean)[] | { not: string | number | boolean }
+    >;
+    stepWhen?: Partial<
+      Record<
+        (typeof STEP_NAMES)[number],
+        Record<
+          string,
+          | string
+          | number
+          | boolean
+          | (string | number | boolean)[]
+          | { not: string | number | boolean }
+        >
+      >
+    >;
     extraSteps?: ScriptStep[];
   },
 ) {
   const clock = fakeClock();
   const given: Given = { now: clock.now(), newId: clock.newId };
-  const s1: ScriptStep = { id: "first", type: "script", image: "test", run: "true", retry: c.retry, continue_on_error: c.mayFail, ...(extra?.stepWhen?.first && { when: extra.stepWhen.first }) };
-  const s2: ScriptStep = { id: "second", type: "script", image: "test", run: "true", retry: 0, ...(extra?.stepWhen?.second && { when: extra.stepWhen.second }) };
-  const s3: ScriptStep = { id: "third", type: "script", image: "test", run: "true", retry: 0, ...(extra?.stepWhen?.third && { when: extra.stepWhen.third }) };
+  const s1: ScriptStep = {
+    id: "first",
+    type: "script",
+    image: "test",
+    run: "true",
+    retry: c.retry,
+    continue_on_error: c.mayFail,
+    ...(extra?.stepWhen?.first && { when: extra.stepWhen.first }),
+  };
+  const s2: ScriptStep = {
+    id: "second",
+    type: "script",
+    image: "test",
+    run: "true",
+    retry: 0,
+    ...(extra?.stepWhen?.second && { when: extra.stepWhen.second }),
+  };
+  const s3: ScriptStep = {
+    id: "third",
+    type: "script",
+    image: "test",
+    run: "true",
+    retry: 0,
+    ...(extra?.stepWhen?.third && { when: extra.stepWhen.third }),
+  };
   const trailing = extra?.extraSteps ?? [];
   const compiled: Compiled = {
     pipeline: {
       name: "Group",
       version: 1,
-      steps: [{ id: "pair", parallel: [s1, s2], fail_fast: c.failFast, ...(extra?.groupWhen && { when: extra.groupWhen }) }, s3, ...trailing],
+      steps: [
+        {
+          id: "pair",
+          parallel: [s1, s2],
+          fail_fast: c.failFast,
+          ...(extra?.groupWhen && { when: extra.groupWhen }),
+        },
+        s3,
+        ...trailing,
+      ],
     },
     steps: [
       { step: s1, after: [], group: "pair" },
       { step: s2, after: [], group: "pair" },
       { step: s3, after: ["first", "second"] },
-      ...trailing.map((step, i) => ({ step, after: [i === 0 ? "third" : entry(trailing, i - 1).id] })),
+      ...trailing.map((step, i) => ({
+        step,
+        after: [i === 0 ? "third" : entry(trailing, i - 1).id],
+      })),
     ],
   };
   const runId = id<"run">().parse(given.newId());
   const names = [...STEP_NAMES, ...trailing.map((s) => s.id)];
-  const begin = (inputs: Record<string, string | number | boolean> = {}) => runRules.begin(runId, compiled, inputs, given);
+  const begin = (inputs: Record<string, string | number | boolean> = {}) =>
+    runRules.begin(runId, compiled, inputs, given);
+
   const fresh = (step: string, state: Attempt["state"], epoch = 1): Attempt => ({
     id: id<"attempt">().parse(given.newId()),
     step,
@@ -60,7 +151,13 @@ function groupFixture(
   return { given, names, compiled, begin, fresh };
 }
 
-function buildFacts(base: RunFacts, fresh: (step: string, state: Attempt["state"], epoch?: number) => Attempt, c: Setup, s: Situation, now: number): RunFacts {
+function buildFacts(
+  base: RunFacts,
+  fresh: (step: string, state: Attempt["state"], epoch?: number) => Attempt,
+  c: Setup,
+  s: Situation,
+  now: number,
+): RunFacts {
   const attempts: Attempt[] = [];
   for (const [i, name] of STEP_NAMES.entries()) {
     const ms = entry(s.s, i);
@@ -81,14 +178,16 @@ function buildFacts(base: RunFacts, fresh: (step: string, state: Attempt["state"
     } else if (ms.p === "done" || ms.p === "failed" || ms.p === "unclear" || ms.p === "continued") {
       a.quiet = true;
       a.mayHaveRun = true;
-      if (ms.p === "failed" || ms.p === "unclear" || ms.p === "continued") a.resumeUntil = now + days14;
+      if (ms.p === "failed" || ms.p === "unclear" || ms.p === "continued")
+        a.resumeUntil = now + days14;
     } else if (ms.p === "stopped") {
       a.quiet = true;
       a.mayHaveRun = ms.ran > 0;
       if (ms.ran > 0) a.resumeUntil = now + days14;
     }
     if (ms.p === "continued") a.toleratedBy = { service: "app", id: "model" };
-    else if (ms.p === "failed" && i === 0 && c.mayFail) a.toleratedBy = { service: "app", id: "continue_on_error" };
+    else if (ms.p === "failed" && i === 0 && c.mayFail)
+      a.toleratedBy = { service: "app", id: "continue_on_error" };
     attempts.push(a);
   }
   const hasActive = s.s.some((x) => busy(x.p));
@@ -107,12 +206,45 @@ function buildFacts(base: RunFacts, fresh: (step: string, state: Attempt["state"
   return { ...base, state: runState, wantStop: s.wantStop, attempts };
 }
 
-const modelButtons: [string, ButtonName, boolean, (c: Setup, s: Situation, i: number) => boolean][] = [
+const modelButtons: [
+  string,
+  ButtonName,
+  boolean,
+  (c: Setup, s: Situation, i: number) => boolean,
+][] = [
   ["Stop run", "stop_run", false, (_c, s) => !s.wantStop && s.s.some((x) => under(x.p))],
-  ["Stop step", "stop_step", true, (_c, s, i) => !entry(s.s, i).held && under(entry(s.s, i).p) && entry(s.s, i).p !== "stopping"],
-  ["Continue anyway", "continue_anyway", true, (c, s, i) => blocks(c, entry(s.s, i), i) && entry(s.s, i).p !== "stopped" && !entry(s.s, i).held && !s.wantStop],
-  ["Resume run", "resume_run", false, (c, s) => s.run !== "succeeded" && !s.s.some((x) => under(x.p)) && (s.wantStop || s.s.some((x, i) => blocks(c, x, i) || x.held))],
-  ["Restart step", "restart_step", true, (_c, s, i) => !under(entry(s.s, i).p) && entry(s.s, i).p !== "waiting" && !busy(s.s[2].p) && !s.wantStop],
+  [
+    "Stop step",
+    "stop_step",
+    true,
+    (_c, s, i) => !entry(s.s, i).held && under(entry(s.s, i).p) && entry(s.s, i).p !== "stopping",
+  ],
+  [
+    "Continue anyway",
+    "continue_anyway",
+    true,
+    (c, s, i) =>
+      blocks(c, entry(s.s, i), i) &&
+      entry(s.s, i).p !== "stopped" &&
+      !entry(s.s, i).held &&
+      !s.wantStop,
+  ],
+  [
+    "Resume run",
+    "resume_run",
+    false,
+    (c, s) =>
+      s.run !== "succeeded" &&
+      !s.s.some((x) => under(x.p)) &&
+      (s.wantStop || s.s.some((x, i) => blocks(c, x, i) || x.held)),
+  ],
+  [
+    "Restart step",
+    "restart_step",
+    true,
+    (_c, s, i) =>
+      !under(entry(s.s, i).p) && entry(s.s, i).p !== "waiting" && !busy(s.s[2].p) && !s.wantStop,
+  ],
 ];
 
 function checkPhase(c: Setup, facts: RunFacts, s: Situation) {
@@ -120,13 +252,25 @@ function checkPhase(c: Setup, facts: RunFacts, s: Situation) {
   for (const [i, name] of STEP_NAMES.entries()) {
     const expected = entry(s.s, i);
     const attempt = latest(facts, name);
-    const parentsOk = i < 2 || (passed(c, s.s[0], 0) && passed(c, s.s[1], 1) && !s.wantStop && !s.s[0].held && !s.s[1].held);
+    const parentsOk =
+      i < 2 ||
+      (passed(c, s.s[0], 0) && passed(c, s.s[1], 1) && !s.wantStop && !s.s[0].held && !s.s[1].held);
     let actual: Phase;
     if (attempt.state === "pending") actual = parentsOk ? "ready" : "waiting";
-    else if (attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting") actual = attempt.stopRequested ? "stopping" : "running";
+    else if (
+      attempt.state === "starting" ||
+      attempt.state === "running" ||
+      attempt.state === "collecting"
+    )
+      actual = attempt.stopRequested ? "stopping" : "running";
     else if (attempt.state === "succeeded") actual = "done";
     else if (attempt.toleratedBy) {
-      actual = "service" in attempt.toleratedBy && attempt.toleratedBy.service === "app" && attempt.toleratedBy.id === "continue_on_error" ? "failed" : "continued";
+      actual =
+        "service" in attempt.toleratedBy &&
+        attempt.toleratedBy.service === "app" &&
+        attempt.toleratedBy.id === "continue_on_error"
+          ? "failed"
+          : "continued";
     } else if (attempt.state === "lost") actual = "unclear";
     else if (attempt.state === "stopped") actual = "stopped";
     else if (attempt.state === "failed") actual = "failed";
@@ -140,9 +284,15 @@ function checkPhase(c: Setup, facts: RunFacts, s: Situation) {
 function saveToleratedFailure(d: ReturnType<typeof driver>) {
   const attempt = latest(d.facts, "first");
   equal(attempt.state, "collecting");
-  deepStrictEqual(d.jobs.filter((job) => job.do === "collect").at(-1), { do: "collect", attempt: attempt.id });
+  deepStrictEqual(d.jobs.filter((job) => job.do === "collect").at(-1), {
+    do: "collect",
+    attempt: attempt.id,
+  });
   d.publish("first");
-  deepStrictEqual(d.jobs.filter((job) => job.do === "publish").at(-1), { do: "publish", attempt: attempt.id });
+  deepStrictEqual(d.jobs.filter((job) => job.do === "publish").at(-1), {
+    do: "publish",
+    attempt: attempt.id,
+  });
   d.save("first");
   equal(latest(d.facts, "first").state, "failed");
 }
@@ -157,13 +307,15 @@ test("replays every group-model move across all setups", () => {
     const counts = replay(g, (s, { name, to }) => {
       const before = buildFacts(initial, f.fresh, c, s, f.given.now);
 
-      // Verify model buttons match production buttons (including resume_step and exact restart_step checks).
+      // Verify model buttons match production buttons (including resume_step and exact restart_step
+      // checks).
       const actualButtons = runRules.buttons(before);
       const beforeCurrent = STEP_NAMES.map((step) => latest(before, step));
       const beforeReady = (i: number) =>
         i < 2 ||
         ((beforeCurrent[0]?.state === "succeeded" || beforeCurrent[0]?.toleratedBy !== undefined) &&
-          (beforeCurrent[1]?.state === "succeeded" || beforeCurrent[1]?.toleratedBy !== undefined) &&
+          (beforeCurrent[1]?.state === "succeeded" ||
+            beforeCurrent[1]?.toleratedBy !== undefined) &&
           !beforeCurrent[0]?.held &&
           !beforeCurrent[1]?.held);
 
@@ -171,29 +323,45 @@ test("replays every group-model move across all setups", () => {
         if (btnName === "restart_step") {
           for (const i of [0, 1, 2]) {
             const attempt = entry(beforeCurrent, i);
-            const expectedHas = !before.restart && !before.restartsExpired && attempt.state !== "pending" && beforeReady(i);
-            const found: Button | undefined = actualButtons.find((b) => b.name === btnName && b.step === STEP_NAMES[i]);
+            const expectedHas =
+              !before.restart &&
+              !before.restartsExpired &&
+              attempt.state !== "pending" &&
+              beforeReady(i);
+            const found: Button | undefined = actualButtons.find(
+              (b) => b.name === btnName && b.step === STEP_NAMES[i],
+            );
             equal(Boolean(found), expectedHas, `${label} ${i + 1} exact (${JSON.stringify(c)})`);
             if (can(c, s, i)) {
               ok(found, `missing ${label} ${i + 1}`);
-              const expectedRunsAgain: string[] = (i < 2 ? [0, 1, 2].filter((j) => j === i || j === 2) : [2])
+              const expectedRunsAgain: string[] = (
+                i < 2 ? [0, 1, 2].filter((j) => j === i || j === 2) : [2]
+              )
                 .filter((j) => latest(before, entry([...STEP_NAMES], j)).mayHaveRun)
                 .map((j) => entry([...STEP_NAMES], j));
-              deepStrictEqual(found.runsAgain, expectedRunsAgain, `restart runsAgain for ${STEP_NAMES[i]}`);
+              deepStrictEqual(
+                found.runsAgain,
+                expectedRunsAgain,
+                `restart runsAgain for ${STEP_NAMES[i]}`,
+              );
             }
           }
           continue;
         }
         if (each) {
           for (const i of [0, 1, 2]) {
-            // run.model.ts keeps stop_step available while a step is already stopping (so the owner can also set held).
+            // run.model.ts keeps stop_step available while a step is already stopping (so the owner
+            // can also set held).
             if (btnName === "stop_step" && entry(s.s, i).p === "stopping") continue;
-            const actualHas = actualButtons.some((b) => b.name === btnName && b.step === STEP_NAMES[i]);
+            const actualHas = actualButtons.some(
+              (b) => b.name === btnName && b.step === STEP_NAMES[i],
+            );
             equal(actualHas, can(c, s, i), `${label} ${i + 1} (${JSON.stringify(c)})`);
           }
         } else {
           // run.model.ts keeps resume_run available when a step is held even if all steps finished.
-          if (btnName === "resume_run" && s.run === "succeeded" && s.s.some((x) => x.held)) continue;
+          if (btnName === "resume_run" && s.run === "succeeded" && s.s.some((x) => x.held))
+            continue;
           const actualHas = actualButtons.some((b) => b.name === btnName);
           equal(actualHas, can(c, s, 0), `${label} (${JSON.stringify(c)})`);
         }
@@ -202,15 +370,22 @@ test("replays every group-model move across all setups", () => {
       // Check resume_step explicitly (previously omitted from replay).
       for (const i of [0, 1, 2]) {
         const attempt = entry(beforeCurrent, i);
-        const reruns = attempt.state === "failed" || attempt.state === "lost" || attempt.state === "stopped";
-        const goodAttempt = attempt.state === "succeeded" || attempt.state === "skipped" || attempt.toleratedBy !== undefined;
+        const reruns =
+          attempt.state === "failed" || attempt.state === "lost" || attempt.state === "stopped";
+        const goodAttempt =
+          attempt.state === "succeeded" ||
+          attempt.state === "skipped" ||
+          attempt.toleratedBy !== undefined;
         const resumable = reruns
           ? attempt.toleratedBy
             ? attempt.resumeUntil !== undefined
             : attempt.resumeUntil !== undefined || (!attempt.mayHaveRun && !attempt.filesReleased)
           : goodAttempt && attempt.held;
-        const expectedResumeStep = !before.restart && !before.restarting && resumable && beforeReady(i);
-        const actualResumeStep = actualButtons.some((b) => b.name === "resume_step" && b.step === STEP_NAMES[i]);
+        const expectedResumeStep =
+          !before.restart && !before.restarting && resumable && beforeReady(i);
+        const actualResumeStep = actualButtons.some(
+          (b) => b.name === "resume_step" && b.step === STEP_NAMES[i],
+        );
         equal(actualResumeStep, expectedResumeStep, `resume_step ${i + 1} (${JSON.stringify(c)})`);
       }
 
@@ -229,8 +404,19 @@ test("replays every group-model move across all setups", () => {
         const launched = latest(d.facts, step);
         equal(launched.state, "starting");
         d.work("launch", [launched]);
-        // Compare the whole state (when step 1 was also launched just to reach step 2, expect step 1 running too).
-        const expectedTo = i === 1 && s.s[0].p === "ready" && !s.s[0].held ? { ...to, s: [{ ...to.s[0], p: "running" as const }, to.s[1], to.s[2]] as [ModelStep, ModelStep, ModelStep] } : to;
+        // Compare the whole state (when step 1 was also launched just to reach step 2, expect step
+        // 1 running too).
+        const expectedTo =
+          i === 1 && s.s[0].p === "ready" && !s.s[0].held
+            ? {
+                ...to,
+                s: [{ ...to.s[0], p: "running" as const }, to.s[1], to.s[2]] as [
+                  ModelStep,
+                  ModelStep,
+                  ModelStep,
+                ],
+              }
+            : to;
         checkPhase(c, d.facts, expectedTo);
         return;
       }
@@ -254,8 +440,20 @@ test("replays every group-model move across all setups", () => {
         const step = entry([...STEP_NAMES], i);
         const attempt = latest(before, step);
         d.ended(attempt, "bad");
-        const willRetry = attempt.tries < (i === 0 ? c.retry : 0) && !s.wantStop && !attempt.held && !attempt.stopRequested;
-        if (!willRetry && i === 0 && c.mayFail && !s.wantStop && !attempt.held && !attempt.stopRequested) saveToleratedFailure(d);
+        const willRetry =
+          attempt.tries < (i === 0 ? c.retry : 0) &&
+          !s.wantStop &&
+          !attempt.held &&
+          !attempt.stopRequested;
+        if (
+          !willRetry &&
+          i === 0 &&
+          c.mayFail &&
+          !s.wantStop &&
+          !attempt.held &&
+          !attempt.stopRequested
+        )
+          saveToleratedFailure(d);
         if (willRetry) {
           const retried = latest(d.facts, step);
           equal(retried.state, "pending");
@@ -309,14 +507,21 @@ test("replays every group-model move across all setups", () => {
 
       if (name === "the run ends") {
         // run.model.ts classifies a run with wantStop or a held step as "stopped".
-        const expectedState: RunFacts["state"] = s.wantStop || s.s.some((x) => x.held) ? "stopped" : to.run === "going" ? "running" : to.run;
+        const expectedState: RunFacts["state"] =
+          s.wantStop || s.s.some((x) => x.held)
+            ? "stopped"
+            : to.run === "going"
+              ? "running"
+              : to.run;
         equal(before.state, expectedState, `run end state for ${JSON.stringify(c)}`);
         return;
       }
 
       if (name === "OWNER: Stop run") {
         d.tap("stop_run");
-        const expectedStops = STEP_NAMES.flatMap((step, i) => (entry(s.s, i).p === "running" ? [latest(before, step)] : []));
+        const expectedStops = STEP_NAMES.flatMap((step, i) =>
+          entry(s.s, i).p === "running" ? [latest(before, step)] : [],
+        );
         d.work("stop", expectedStops);
         checkPhase(c, d.facts, to);
         return;
@@ -347,8 +552,11 @@ test("replays every group-model move across all setups", () => {
           const expectedBlocked = STEP_NAMES.filter((_name, i) => blocks(c, entry(s.s, i), i));
           deepStrictEqual(roots, expectedBlocked, "resume_run restarts every blocked member");
           d.time();
-          const resetNames = roots.some((r) => r !== "third") ? [...new Set([...roots, "third"])] : ["third"];
-          // Before fences are confirmed: no launch on tick, and partial confirm holds (Restart merges roots without losing fences).
+          const resetNames = roots.some((r) => r !== "third")
+            ? [...new Set([...roots, "third"])]
+            : ["third"];
+          // Before fences are confirmed: no launch on tick, and partial confirm holds (Restart
+          // merges roots without losing fences).
           ok(d.facts.restarting, "restarting must be set before fence confirm");
           const jobsBeforeConfirm = d.jobs.length;
           d.time();
@@ -375,7 +583,8 @@ test("replays every group-model move across all setups", () => {
           d.time();
           // Verify sibling that was NOT blocked was NOT restarted.
           for (const sib of STEP_NAMES) {
-            if (!resetNames.includes(sib)) equal(latest(d.facts, sib).epoch, 1, `untouched sibling ${sib}`);
+            if (!resetNames.includes(sib))
+              equal(latest(d.facts, sib).epoch, 1, `untouched sibling ${sib}`);
             else equal(latest(d.facts, sib).epoch, 2, `restarted step ${sib}`);
           }
         }
@@ -390,7 +599,8 @@ test("replays every group-model move across all setups", () => {
         ok(d.facts.restart);
         d.time();
         const resetNames = i < 2 ? [step, "third"] : ["third"];
-        // Before fences are confirmed: no launch on tick, and partial confirm holds (Restart merges roots without losing fences).
+        // Before fences are confirmed: no launch on tick, and partial confirm holds (Restart merges
+        // roots without losing fences).
         ok(d.facts.restarting, "restarting must be set before fence confirm");
         const jobsBeforeConfirm = d.jobs.length;
         d.time();
@@ -481,7 +691,10 @@ test("row 88: fail_fast stops a sibling with retry that fails by itself at the s
 });
 
 test("row 65: group when is decided once per epoch and skips all members together", () => {
-  const f = groupFixture({ failFast: false, mayFail: false, retry: 0 }, { groupWhen: { "inputs.run": true } });
+  const f = groupFixture(
+    { failFast: false, mayFail: false, retry: 0 },
+    { groupWhen: { "inputs.run": true } },
+  );
   const d = driver(f.begin({ run: false }).facts, f.given);
   d.time();
   equal(latest(d.facts, "first").state, "skipped");
@@ -514,7 +727,10 @@ test("row 71: when on skipped step, tolerated failure (including not), and missi
   equal(latest(d.facts, "third").state, "skipped");
 
   // Missing field on succeeded step fails the step with when.
-  const f2 = groupFixture({ failFast: false, mayFail: false, retry: 0 }, { stepWhen: { third: { "steps.second.output.missing": "yes" } } });
+  const f2 = groupFixture(
+    { failFast: false, mayFail: false, retry: 0 },
+    { stepWhen: { third: { "steps.second.output.missing": "yes" } } },
+  );
   const d2 = driver(f2.begin().facts, f2.given);
   d2.time();
   d2.time();
@@ -529,7 +745,10 @@ test("row 71: when on skipped step, tolerated failure (including not), and missi
 });
 
 test("row 38: resume of a tolerated group member while its sibling runs and after followers run", () => {
-  const f = groupFixture({ failFast: false, mayFail: true, retry: 0 }, { extraSteps: [{ id: "fourth", type: "script", image: "test", run: "true", retry: 0 }] });
+  const f = groupFixture(
+    { failFast: false, mayFail: true, retry: 0 },
+    { extraSteps: [{ id: "fourth", type: "script", image: "test", run: "true", retry: 0 }] },
+  );
   const d = driver(f.begin().facts, f.given);
   d.time();
   d.time();
@@ -539,7 +758,9 @@ test("row 38: resume of a tolerated group member while its sibling runs and afte
   saveToleratedFailure(d);
   ok(latest(d.facts, "first").toleratedBy);
   // While second is still running, Resume on first is offered and never names second.
-  const whileRunning = runRules.buttons(d.facts).find((b) => b.name === "resume_step" && b.step === "first");
+  const whileRunning = runRules
+    .buttons(d.facts)
+    .find((b) => b.name === "resume_step" && b.step === "first");
   ok(whileRunning);
   deepStrictEqual(whileRunning.runsAgain, ["first"]);
 
@@ -570,7 +791,9 @@ test("row 38: resume of a tolerated group member while its sibling runs and afte
   d.publish("fourth");
   d.save("fourth");
 
-  const afterFollowers = runRules.buttons(d.facts).find((b) => b.name === "resume_step" && b.step === "first");
+  const afterFollowers = runRules
+    .buttons(d.facts)
+    .find((b) => b.name === "resume_step" && b.step === "first");
   ok(afterFollowers);
   deepStrictEqual(afterFollowers.runsAgain, ["first", "third", "fourth"]);
   expect(afterFollowers.runsAgain).not.toContain("second");
@@ -660,7 +883,17 @@ test("item 2: late stop_step on a succeeded sibling holds the not-yet-started su
   equal(latest(d.facts, "third").state, "pending");
 
   // Stop of first arrives with an OLD basis before third starts.
-  const stopRes = runRules.next(d.facts, { is: "tap", button: "stop_step", step: "first", by: { user: id<"user">().parse("01890f3d-4f4a-7000-8000-000000000000") }, basis: oldBasis }, f.given);
+  const stopRes = runRules.next(
+    d.facts,
+    {
+      is: "tap",
+      button: "stop_step",
+      step: "first",
+      by: { user: id<"user">().parse("01890f3d-4f4a-7000-8000-000000000000") },
+      basis: oldBasis,
+    },
+    f.given,
+  );
   ok(stopRes.ok, "late stop_step must be accepted");
   const held = driver(stopRes.value.facts, f.given);
   equal(latest(held.facts, "first").state, "succeeded", "first keeps its result");
@@ -706,10 +939,16 @@ test("item 3: sibling restart does not suppress retry or continue_on_error on an
   equal(latest(d.facts, "second").tries, 1, "independent sibling must still retry");
   equal(latest(d.facts, "second").state, "pending");
 
-  // Fail second's last try while first's restart is still waiting -> must still be tolerated by continue_on_error!
+  // Fail second's last try while first's restart is still waiting -> must still be tolerated by
+  // continue_on_error!
   const secondRetry = latest(d.facts, "second");
-  d.event({ is: "ended", attempt: secondRetry.id, ending: { known: true, success: false, endedBeforeSignal: true } });
-  // Because secondRetry is still pending, drive it via starting first using direct state or check continue_on_error after stop_run.
+  d.event({
+    is: "ended",
+    attempt: secondRetry.id,
+    ending: { known: true, success: false, endedBeforeSignal: true },
+  });
+  // Because secondRetry is still pending, drive it via starting first using direct state or check
+  // continue_on_error after stop_run.
   const f2 = groupFixture({ failFast: false, mayFail: true, retry: 0 });
   const d2 = driver(f2.begin().facts, f2.given);
   d2.time();
@@ -721,7 +960,10 @@ test("item 3: sibling restart does not suppress retry or continue_on_error on an
   d2.tap("stop_run");
   // Known failure before signal on continue_on_error step after stop_run still counts as tolerated.
   d2.ended(a1, "bad");
-  ok(latest(d2.facts, "first").toleratedBy, "known failure before signal of continue_on_error step stays tolerated after stop_run");
+  ok(
+    latest(d2.facts, "first").toleratedBy,
+    "known failure before signal of continue_on_error step stays tolerated after stop_run",
+  );
   d2.ended(b1, "stopped");
   const resumeBtns = runRules.buttons(d2.facts).find((b) => b.name === "resume_run");
   ok(resumeBtns, "resume_run offered");
@@ -729,7 +971,10 @@ test("item 3: sibling restart does not suppress retry or continue_on_error on an
 });
 
 test("item 4: group member whose when cannot be evaluated triggers fail_fast without retry or continue_anyway", () => {
-  const f = groupFixture({ failFast: true, mayFail: false, retry: 0 }, { stepWhen: { first: { "steps.missing.output.x": "yes" } } });
+  const f = groupFixture(
+    { failFast: true, mayFail: false, retry: 0 },
+    { stepWhen: { first: { "steps.missing.output.x": "yes" } } },
+  );
   const s1 = f.compiled.steps[0]?.step;
   if (s1?.type === "script") s1.retry = 2;
   const d2 = driver(f.begin().facts, f.given);
@@ -744,7 +989,10 @@ test("item 4: group member whose when cannot be evaluated triggers fail_fast wit
   equal(latest(d2.facts, "second").state, "stopped", "fail_fast stops pending sibling");
 
   // Also check when sibling is already running (use second with bad when).
-  const f3 = groupFixture({ failFast: true, mayFail: false, retry: 0 }, { stepWhen: { second: { "steps.missing.output.x": "yes" } } });
+  const f3 = groupFixture(
+    { failFast: true, mayFail: false, retry: 0 },
+    { stepWhen: { second: { "steps.missing.output.x": "yes" } } },
+  );
   const d3 = driver(f3.begin().facts, f3.given);
   d3.time(); // launches first
   const runningFirst = latest(d3.facts, "first");
@@ -752,7 +1000,11 @@ test("item 4: group member whose when cannot be evaluated triggers fail_fast wit
   d3.time(); // evaluates second's bad when
   equal(latest(d3.facts, "second").state, "failed");
   d3.work("stop", [runningFirst]);
-  equal(latest(d3.facts, "first").stopRequested, true, "fail_fast requests stop on running sibling");
+  equal(
+    latest(d3.facts, "first").stopRequested,
+    true,
+    "fail_fast requests stop on running sibling",
+  );
 });
 
 test("item 5: expiring resume of a tolerated member keeps its files while a live successor reads them", () => {
@@ -777,7 +1029,11 @@ test("item 5: expiring resume of a tolerated member keeps its files while a live
   d.jobs.length = 0;
   d.event({ is: "resume_expired", attempt: first.id }, f.given.now + days14);
   equal(latest(d.facts, "first").resumeUntil, undefined, "Resume button expires");
-  equal(latest(d.facts, "first").filesReleased, undefined, "files must NOT be released while successor is live");
+  equal(
+    latest(d.facts, "first").filesReleased,
+    undefined,
+    "files must NOT be released while successor is live",
+  );
   d.work("release_files", []);
 
   // Once third finishes and saves, first's files may be released.
@@ -805,7 +1061,8 @@ test("item 6: group when is evaluated once per epoch even if a member is restart
   d.publish("first");
   d.save("first");
 
-  // Restart first BEFORE second starts. Change inputs to prove group.when is NOT re-evaluated for epoch 1 of second.
+  // Restart first BEFORE second starts. Change inputs to prove group.when is NOT re-evaluated for
+  // epoch 1 of second.
   d.tap("restart_step", "first");
   d.time();
   d.confirm(["first", "third"]);
@@ -940,11 +1197,17 @@ test("seeded random replay: never two not-quiet attempts of a step, never launch
       // Check invariants on every state.
       for (const name of STEP_NAMES) {
         const liveAttempts = facts.attempts.filter((a) => a.step === name && !a.quiet);
-        ok(liveAttempts.length <= 1, `seed ${seed} step ${step}: two not-quiet attempts of ${name}`);
+        ok(
+          liveAttempts.length <= 1,
+          `seed ${seed} step ${step}: two not-quiet attempts of ${name}`,
+        );
       }
       for (const a of facts.attempts) {
         if (a.state === "starting" || a.state === "running" || a.state === "collecting") {
-          ok(a.epochConfirmed !== false, `seed ${seed} step ${step}: launched ${a.step} e${a.epoch} before fence confirmed`);
+          ok(
+            a.epochConfirmed !== false,
+            `seed ${seed} step ${step}: launched ${a.step} e${a.epoch} before fence confirmed`,
+          );
           ok(
             facts.attempts.every((old) => old.step !== a.step || old.epoch >= a.epoch || old.quiet),
             `seed ${seed} step ${step}: launched ${a.step} e${a.epoch} while older epoch is still not quiet`,
@@ -955,14 +1218,23 @@ test("seeded random replay: never two not-quiet attempts of a step, never launch
         if (btn.name === "resume_step" && btn.step) {
           const cur = latest(facts, btn.step);
           if (cur.state === "failed" || cur.state === "lost" || cur.state === "stopped") {
-            ok(!cur.filesReleased, `seed ${seed} step ${step}: resume_step offered for released files of ${btn.step}`);
+            ok(
+              !cur.filesReleased,
+              `seed ${seed} step ${step}: resume_step offered for released files of ${btn.step}`,
+            );
           }
         }
         if (btn.name === "resume_run") {
           for (const s of btn.runsAgain) {
             const cur = latest(facts, s);
-            if ((cur.state === "failed" || cur.state === "lost" || cur.state === "stopped") && !cur.toleratedBy) {
-              ok(!cur.filesReleased, `seed ${seed} step ${step}: resume_run offered for released files of ${s}`);
+            if (
+              (cur.state === "failed" || cur.state === "lost" || cur.state === "stopped") &&
+              !cur.toleratedBy
+            ) {
+              ok(
+                !cur.filesReleased,
+                `seed ${seed} step ${step}: resume_run offered for released files of ${s}`,
+              );
             }
           }
         }
@@ -974,8 +1246,13 @@ test("seeded random replay: never two not-quiet attempts of a step, never launch
         if (res.ok) {
           for (const j of res.value.jobs) {
             if (j.do === "launch") {
-              const target: Attempt | undefined = res.value.facts.attempts.find((e) => e.id === j.attempt);
-              ok(target && target.epochConfirmed !== false, `seed ${seed}: launch job before fence confirmed`);
+              const target: Attempt | undefined = res.value.facts.attempts.find(
+                (e) => e.id === j.attempt,
+              );
+              ok(
+                target && target.epochConfirmed !== false,
+                `seed ${seed}: launch job before fence confirmed`,
+              );
             }
           }
           facts = res.value.facts;
@@ -984,7 +1261,11 @@ test("seeded random replay: never two not-quiet attempts of a step, never launch
 
       for (const btn of runRules.buttons(facts)) {
         candidates.push(() => {
-          const res = runRules.next(facts, { is: "tap", button: btn.name, step: btn.step, by: owner, basis: facts.basis }, given);
+          const res = runRules.next(
+            facts,
+            { is: "tap", button: btn.name, step: btn.step, by: owner, basis: facts.basis },
+            given,
+          );
           if (res.ok) facts = res.value.facts;
         });
       }
@@ -1002,14 +1283,25 @@ test("seeded random replay: never two not-quiet attempts of a step, never launch
             if (res.ok) facts = res.value.facts;
           });
         }
-        if (!a.quiet && (a.state === "starting" || a.state === "running" || a.state === "replaced")) {
+        if (
+          !a.quiet &&
+          (a.state === "starting" || a.state === "running" || a.state === "replaced")
+        ) {
           candidates.push(() => {
             const res = runRules.next(facts, { is: "quiet", attempt: a.id }, given);
             if (res.ok) facts = res.value.facts;
           });
           candidates.push(() => {
             const outcome = rand() < 0.5;
-            const res = runRules.next(facts, { is: "ended", attempt: a.id, ending: { known: true, success: outcome, endedBeforeSignal: true } }, given);
+            const res = runRules.next(
+              facts,
+              {
+                is: "ended",
+                attempt: a.id,
+                ending: { known: true, success: outcome, endedBeforeSignal: true },
+              },
+              given,
+            );
             if (res.ok) facts = res.value.facts;
           });
         }
@@ -1021,13 +1313,28 @@ test("seeded random replay: never two not-quiet attempts of a step, never launch
         }
         if (a.state === "collecting" && a.publication === "publishing") {
           candidates.push(() => {
-            const res = runRules.next(facts, { is: "saved", attempt: a.id, output: "", files: a.publicationFile }, given);
+            const res = runRules.next(
+              facts,
+              { is: "saved", attempt: a.id, output: "", files: a.publicationFile },
+              given,
+            );
             if (res.ok) facts = res.value.facts;
           });
         }
-        if ((a.state === "failed" || a.state === "lost" || a.state === "stopped") && !a.filesReleased) {
+        if (
+          (a.state === "failed" || a.state === "lost" || a.state === "stopped") &&
+          !a.filesReleased
+        ) {
           candidates.push(() => {
-            const res = runRules.next(facts, { is: "release_copy", attempt: a.id, reason: rand() < 0.5 ? "retention" : "disk_full" }, given);
+            const res = runRules.next(
+              facts,
+              {
+                is: "release_copy",
+                attempt: a.id,
+                reason: rand() < 0.5 ? "retention" : "disk_full",
+              },
+              given,
+            );
             if (res.ok) facts = res.value.facts;
           });
         }

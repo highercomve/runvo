@@ -7,26 +7,47 @@ export type RunInputMapping = { mode: "default" | "fixed" | "run"; value: string
 
 export const canOmitRunInput = (rule: InputRule) => !rule.required || rule.default !== undefined;
 
-export function runInputMappings(inputs: Record<string, Value | { from: string }> = {}): Record<string, RunInputMapping> {
-  return Object.fromEntries(Object.entries(inputs).map(([name, mapping]) => [name, typeof mapping === "object" ? { mode: "run", value: mapping.from } : { mode: "fixed", value: String(mapping) }]));
+export function runInputMappings(
+  inputs: Record<string, Value | { from: string }> = {},
+): Record<string, RunInputMapping> {
+  return Object.fromEntries(
+    Object.entries(inputs).map(([name, mapping]) => [
+      name,
+      typeof mapping === "object"
+        ? { mode: "run", value: mapping.from }
+        : { mode: "fixed", value: String(mapping) },
+    ]),
+  );
 }
 
-export function runBindings(mappings: Record<string, RunInputMapping>, rules: Record<string, InputRule>) {
+export function runBindings(
+  mappings: Record<string, RunInputMapping>,
+  rules: Record<string, InputRule>,
+) {
   const entries: [string, Value | { from: string }][] = [];
   for (const [name, rule] of Object.entries(rules)) {
     const mapping = Object.hasOwn(mappings, name) ? mappings[name] : undefined;
     if (mapping?.mode === "run") entries.push([name, { from: mapping.value.trim() }]);
     if (mapping?.mode === "fixed") {
       const { value } = mapping;
-      entries.push([name, rule.type === "number" ? Number(value) : rule.type === "boolean" ? value === "true" : value]);
+      entries.push([
+        name,
+        rule.type === "number" ? Number(value) : rule.type === "boolean" ? value === "true" : value,
+      ]);
     }
   }
   return Object.fromEntries(entries);
 }
 
-export function watchRunSources(client: Client, { project, pipeline }: { project: ProjectId; pipeline: PipelineId }) {
+export function watchRunSources(
+  client: Client,
+  { project, pipeline }: { project: ProjectId; pipeline: PipelineId },
+) {
   const state = box<Loaded<PipelineView[]>>({ is: "loading" });
-  const pages = new Map<string | undefined, { now(): Loaded<Operations["pipeline.list"]["out"]>; close(): void }>();
+  const pages = new Map<
+    string | undefined,
+    { now(): Loaded<Operations["pipeline.list"]["out"]>; close(): void }
+  >();
 
   function refresh() {
     const used = new Set<string | undefined>();

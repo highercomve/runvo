@@ -16,11 +16,15 @@ const targets = {
   codex: "/home/agent/.agents/skills",
   agy: "/home/agent/.gemini/config/skills",
 };
+
 const cliNames = ["claude", "codex", "agy"] as const;
 const config = "/home/agent/.gemini/config";
 const executionId = () => id<"execution">().parse(Bun.randomUUIDv7());
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const skillText = (text = "Keep notes.") => `---\nname: review\ndescription: Review a patch\n---\n${text}`;
+
+const skillText = (text = "Keep notes.") =>
+  `---\nname: review\ndescription: Review a patch\n---\n${text}`;
+
 function bundle(text?: string) {
   const entry = { name: "review", files: [{ path: "SKILL.md", text: skillText(text) }] };
   return { hash: digest([{ name: entry.name, revision: digest(entry) }]), items: [entry] };
@@ -29,7 +33,9 @@ function bundle(text?: string) {
 async function lab() {
   const root = await mkdtemp(join(tmpdir(), "runvo-skills-"));
   const installation = `skills-${Bun.randomUUIDv7()}`;
-  const homes = Object.fromEntries(cliNames.map((name) => [name, { image: "agent", homeFolder: join(root, name) }]));
+  const homes = Object.fromEntries(
+    cliNames.map((name) => [name, { image: "agent", homeFolder: join(root, name) }]),
+  );
   const shared = join(root, "shared");
   const run = join(root, "run");
   const login = executionId();
@@ -58,7 +64,12 @@ async function lab() {
     cache: parts.shared,
     folders,
     loginFolder,
-    prepare: async (cli: string, skills: ReturnType<typeof bundle> | undefined, signIn = false, memories?: SharedMemories) => {
+    prepare: async (
+      cli: string,
+      skills: ReturnType<typeof bundle> | undefined,
+      signIn = false,
+      memories?: SharedMemories,
+    ) => {
       if (!signIn) await mkdir(loginFolder(cli), { recursive: true });
       const execution = executionId();
       const agent = skills || memories;
@@ -72,7 +83,9 @@ async function lab() {
         image: "agent",
         skills,
         memories,
-        ...(agent ? { agent: { agent: cli, permissions: "allow", callLimit: 10 } } : { ask: { agent: cli, command: ["models"] } }),
+        ...(agent
+          ? { agent: { agent: cli, permissions: "allow", callLimit: 10 } }
+          : { ask: { agent: cli, command: ["models"] } }),
         login: { id: login, folder: loginPath(login) },
         env: {},
         secrets: [],
@@ -94,15 +107,29 @@ test("a half-written skill set is rebuilt before it can be mounted, and unneeded
     const partial = join(t.shared, "sets", `.partial-${skills.hash}`);
     await mkdir(partial, { recursive: true });
     await writeFile(join(partial, "incomplete"), "partial");
-    const [mounts, other] = await Promise.all([t.prepare("claude", skills), t.prepare("codex", skills)]);
-    expect(mounts.find(({ at }) => at === targets.claude)).toEqual({ volume: `${t.installation}-agent-shared`, subpath: `sets/${skills.hash}/skills`, at: targets.claude, readOnly: true });
-    expect(other.find(({ at }) => at === targets.codex)?.subpath).toBe(`sets/${skills.hash}/skills`);
+    const [mounts, other] = await Promise.all([
+      t.prepare("claude", skills),
+      t.prepare("codex", skills),
+    ]);
+    expect(mounts.find(({ at }) => at === targets.claude)).toEqual({
+      volume: `${t.installation}-agent-shared`,
+      subpath: `sets/${skills.hash}/skills`,
+      at: targets.claude,
+      readOnly: true,
+    });
+    expect(other.find(({ at }) => at === targets.codex)?.subpath).toBe(
+      `sets/${skills.hash}/skills`,
+    );
     expect(other.some(({ at }) => at === targets.claude)).toBe(false);
     expect(await readdir(join(t.shared, "sets"))).toEqual([skills.hash]);
-    expect(await readFile(join(t.shared, "sets", skills.hash, "skills/review/SKILL.md"), "utf8")).toBe(skillText());
+    expect(
+      await readFile(join(t.shared, "sets", skills.hash, "skills/review/SKILL.md"), "utf8"),
+    ).toBe(skillText());
     const changed = bundle("New content");
     await t.prepare("claude", changed);
-    expect(await readFile(join(t.shared, "sets", skills.hash, "skills/review/SKILL.md"), "utf8")).toBe(skillText());
+    expect(
+      await readFile(join(t.shared, "sets", skills.hash, "skills/review/SKILL.md"), "utf8"),
+    ).toBe(skillText());
     await t.cache.tidy(() => new Set([skills.hash]));
     expect(await readdir(join(t.shared, "sets"))).toEqual([skills.hash]);
     await t.cache.tidy(() => new Set());
@@ -119,16 +146,27 @@ test("agy refuses a link at the nested target, and sign-ins and model checks get
     const modelCheck = await t.prepare("agy", undefined);
     for (const mounts of [signIn, modelCheck]) {
       expect(mounts.some(({ at }) => at === targets.agy)).toBe(false);
-      expect(mounts.find(({ at }) => at === config)).toMatchObject({ subpath: "steps/empty", readOnly: true });
+      expect(mounts.find(({ at }) => at === config)).toMatchObject({
+        subpath: "steps/empty",
+        readOnly: true,
+      });
     }
     const target = join(t.loginFolder("agy"), "config/skills");
     await symlink(t.shared, target);
-    await expect(t.prepare("agy", bundle())).rejects.toThrow("A mount folder in this login is invalid.");
+    await expect(t.prepare("agy", bundle())).rejects.toThrow(
+      "A mount folder in this login is invalid.",
+    );
     expect(await readdir(t.shared)).toEqual([]);
     await rm(target);
     const mounts = await t.prepare("agy", bundle());
-    expect(mounts.find(({ at }) => at === config)).toMatchObject({ subpath: `sets/${bundle().hash}/config`, readOnly: true });
-    expect(mounts.find(({ at }) => at === targets.agy)).toMatchObject({ subpath: `sets/${bundle().hash}/skills`, readOnly: true });
+    expect(mounts.find(({ at }) => at === config)).toMatchObject({
+      subpath: `sets/${bundle().hash}/config`,
+      readOnly: true,
+    });
+    expect(mounts.find(({ at }) => at === targets.agy)).toMatchObject({
+      subpath: `sets/${bundle().hash}/skills`,
+      readOnly: true,
+    });
   } finally {
     await t.close();
   }
@@ -153,15 +191,25 @@ test("an interrupted removal leaves no published set and its remainder is swept"
     await t.prepare("claude", skills);
     await t.cache.tidy(() => new Set([skills.hash]));
     expect(await readdir(sets)).toEqual([skills.hash]);
-    expect(await readFile(join(sets, skills.hash, "skills/review/SKILL.md"), "utf8")).toBe(skillText());
+    expect(await readFile(join(sets, skills.hash, "skills/review/SKILL.md"), "utf8")).toBe(
+      skillText(),
+    );
   } finally {
     await t.close();
   }
 });
 
 async function docker(...args: string[]) {
-  const command = Bun.spawn(["docker", ...args], { stdout: "pipe", stderr: "pipe", signal: AbortSignal.timeout(20_000) });
-  const [code, out, error] = await Promise.all([command.exited, new Response(command.stdout).text(), new Response(command.stderr).text()]);
+  const command = Bun.spawn(["docker", ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+    signal: AbortSignal.timeout(20_000),
+  });
+  const [code, out, error] = await Promise.all([
+    command.exited,
+    new Response(command.stdout).text(),
+    new Response(command.stderr).text(),
+  ]);
   if (code) throw new Error(error);
   return out;
 }
@@ -180,12 +228,28 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
         [volume, t.shared],
         [agyHome, join(t.root, "agy")],
       ] as const) {
-        await docker("volume", "create", "--label", label, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${folder}`, name);
+        await docker(
+          "volume",
+          "create",
+          "--label",
+          label,
+          "--opt",
+          "type=none",
+          "--opt",
+          "o=bind",
+          "--opt",
+          `device=${folder}`,
+          name,
+        );
         made.push(name);
       }
       for (const cli of cliNames) {
         await t.prepare(cli, undefined, true);
-        const mounts = (await t.prepare(cli, bundle())).filter(({ at }) => at === targets[cli] || (cli === "agy" && (at === config || at === "/home/agent/.gemini")));
+        const mounts = (await t.prepare(cli, bundle())).filter(
+          ({ at }) =>
+            at === targets[cli] ||
+            (cli === "agy" && (at === config || at === "/home/agent/.gemini")),
+        );
         const body = [
           'cat "$1/review/SKILL.md"',
           'if touch "$1/write-test" 2>/dev/null; then exit 1; fi',
@@ -203,16 +267,23 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
           },
           async (id) => {
             expect(await docker("start", "-a", id)).toBe(skillText());
-            const seen = await engine.ask<{ Mounts: { Name: string; Destination: string; RW: boolean }[] }>("GET", `/containers/${id}/json`);
-            for (const { at } of mounts.filter(({ volume }) => volume === `${t.installation}-agent-shared`)) {
-              expect(seen.Mounts).toContainEqual(expect.objectContaining({ Name: volume, Destination: at, RW: false }));
+            const seen = await engine.ask<{
+              Mounts: { Name: string; Destination: string; RW: boolean }[];
+            }>("GET", `/containers/${id}/json`);
+            for (const { at } of mounts.filter(
+              ({ volume }) => volume === `${t.installation}-agent-shared`,
+            )) {
+              expect(seen.Mounts).toContainEqual(
+                expect.objectContaining({ Name: volume, Destination: at, RW: false }),
+              );
             }
           },
         );
       }
     } finally {
       const found = await docker("ps", "-aq", "--filter", `label=${label}`).catch(() => "");
-      for (const name of found.trim().split("\n").filter(Boolean)) await docker("rm", "-f", name).catch(() => "");
+      for (const name of found.trim().split("\n").filter(Boolean))
+        await docker("rm", "-f", name).catch(() => "");
       for (const name of made.reverse()) await docker("volume", "rm", name);
       await t.close();
     }
@@ -222,6 +293,7 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
 
 const project = "01900000-0000-7000-8000-000000000001";
 const memory = "01900000-0000-7000-8000-000000000002.md";
+
 const memories = (scope = project) => {
   const files = [
     { path: `global/${memory}`, text: "# Shared lesson\n" },
@@ -236,17 +308,41 @@ test("memories share the skill cache and mount only the scopes in the snapshot",
     const bundle = memories();
     const other = memories("01900000-0000-7000-8000-000000000003");
     await t.prepare("codex", undefined, false, other);
-    const mixed = [...bundle.files, ...other.files.filter(({ path }) => path.startsWith("projects/"))];
-    await expect(t.prepare("claude", undefined, false, { files: mixed, hash: digest(mixed) })).rejects.toThrow("invalid paths");
+    const mixed = [
+      ...bundle.files,
+      ...other.files.filter(({ path }) => path.startsWith("projects/")),
+    ];
+    await expect(
+      t.prepare("claude", undefined, false, { files: mixed, hash: digest(mixed) }),
+    ).rejects.toThrow("invalid paths");
     for (const cli of cliNames) {
       const mounts = await t.prepare(cli, undefined, false, bundle);
       const seen = mounts.filter(({ at }) => at.startsWith(MEMORY_FOLDER));
-      expect(seen.map(({ at }) => at)).toEqual([`${MEMORY_FOLDER}/global`, `${MEMORY_FOLDER}/projects/${project}`]);
-      expect(seen.every(({ readOnly, subpath }) => readOnly && subpath.startsWith(`sets/${bundle.hash}/memories/`))).toBe(true);
+      expect(seen.map(({ at }) => at)).toEqual([
+        `${MEMORY_FOLDER}/global`,
+        `${MEMORY_FOLDER}/projects/${project}`,
+      ]);
+      expect(
+        seen.every(
+          ({ readOnly, subpath }) =>
+            readOnly && subpath.startsWith(`sets/${bundle.hash}/memories/`),
+        ),
+      ).toBe(true);
     }
-    expect(await readFile(join(t.shared, "sets", bundle.hash, "memories", "projects", project, memory), "utf8")).toBe("# Local lesson\n");
-    expect((await t.prepare("claude", undefined)).some(({ at }) => at.startsWith(MEMORY_FOLDER))).toBe(false);
-    expect((await t.prepare("claude", undefined, true, bundle)).some(({ at }) => at.startsWith(MEMORY_FOLDER))).toBe(false);
+    expect(
+      await readFile(
+        join(t.shared, "sets", bundle.hash, "memories", "projects", project, memory),
+        "utf8",
+      ),
+    ).toBe("# Local lesson\n");
+    expect(
+      (await t.prepare("claude", undefined)).some(({ at }) => at.startsWith(MEMORY_FOLDER)),
+    ).toBe(false);
+    expect(
+      (await t.prepare("claude", undefined, true, bundle)).some(({ at }) =>
+        at.startsWith(MEMORY_FOLDER),
+      ),
+    ).toBe(false);
     await t.cache.tidy(() => new Set([bundle.hash]));
     expect(await readdir(join(t.shared, "sets"))).toEqual([bundle.hash]);
   } finally {
@@ -263,11 +359,25 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
     const label = `runvo.test=${t.installation}`;
     let made = false;
     try {
-      await docker("volume", "create", "--label", label, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${t.shared}`, volume);
+      await docker(
+        "volume",
+        "create",
+        "--label",
+        label,
+        "--opt",
+        "type=none",
+        "--opt",
+        "o=bind",
+        "--opt",
+        `device=${t.shared}`,
+        volume,
+      );
       made = true;
       await t.prepare("claude", undefined, false, memories("01900000-0000-7000-8000-000000000003"));
       for (const cli of cliNames) {
-        const mounts = (await t.prepare(cli, undefined, false, memories())).filter(({ volume: name }) => name === volume);
+        const mounts = (await t.prepare(cli, undefined, false, memories())).filter(
+          ({ volume: name }) => name === volume,
+        );
         const body = [
           'cat "$1/global/$3" "$1/projects/$2/$3"',
           'test "$(ls -A "$1/projects")" = "$2"',
@@ -290,7 +400,8 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
       }
     } finally {
       const found = await docker("ps", "-aq", "--filter", `label=${label}`).catch(() => "");
-      for (const name of found.trim().split("\n").filter(Boolean)) await docker("rm", "-f", name).catch(() => "");
+      for (const name of found.trim().split("\n").filter(Boolean))
+        await docker("rm", "-f", name).catch(() => "");
       if (made) await docker("volume", "rm", volume);
       await t.close();
     }

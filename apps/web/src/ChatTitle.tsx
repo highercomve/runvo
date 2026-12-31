@@ -2,13 +2,25 @@ import { chatTitle } from "@runvo/screens";
 import { useState } from "react";
 import { Icon } from "./ChatFiles";
 
-export function ChatTitle({ title, rename }: { title: string; rename(title: string): Promise<boolean> }) {
+export function ChatTitle({
+  title,
+  rename,
+}: {
+  title: string;
+  rename(title: string): Promise<boolean>;
+}) {
   const [next, setNext] = useState<string>();
   if (next === undefined)
     return (
       <>
         <h2 className="font-semibold min-w-0 mr-auto wrap-anywhere">{chatTitle(title)}</h2>
-        <button type="button" className="chat-round" aria-label="Rename" title="Rename" onClick={() => setNext(title)}>
+        <button
+          type="button"
+          className="chat-round"
+          aria-label="Rename"
+          title="Rename"
+          onClick={() => setNext(title)}
+        >
           <Icon name="rename" />
         </button>
       </>

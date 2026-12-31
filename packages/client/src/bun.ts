@@ -20,13 +20,15 @@ export const bunPlatform = ({
   signal?: AbortSignal;
 }): Platform => {
   const at = (path: string) => new URL(path, server);
-  const kept = async (): Promise<Record<string, string>> => (keepIn && (await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
+  const kept = async (): Promise<Record<string, string>> =>
+    keepIn && (await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {};
   /** Read once: another program may keep a key for another server in the file meanwhile. */
   let own = key === undefined ? undefined : Promise.resolve<string | undefined>(key);
   const ownKey = () => {
     own ??= kept().then((all) => all[KEY]);
     return own;
   };
+
   /** Streams and sockets get no headers from the client, so the key is added here, only towards our server. */
   const proof = async (url: URL): Promise<Record<string, string>> => {
     const key = url.origin === new URL(server).origin ? await ownKey() : undefined;
@@ -41,7 +43,13 @@ export const bunPlatform = ({
       const reply = (async () => {
         const file = typeof body === "string" ? new Blob([body]) : body;
         if (!(file instanceof Blob)) throw new Error("Give a file to upload.");
-        const response = await fetch(at(path), { method: "PUT", body: file, headers, signal: controller.signal, redirect: "error" });
+        const response = await fetch(at(path), {
+          method: "PUT",
+          body: file,
+          headers,
+          signal: controller.signal,
+          redirect: "error",
+        });
         sent(file.size);
         return { status: response.status, body: await response.text() };
       })();
@@ -56,9 +64,20 @@ export const bunPlatform = ({
           if (cookie) headers.set("cookie", cookie);
         }
         const timeout = AbortSignal.timeout(signal ? 10_000 : 60_000);
-        const response = await fetch(url, { ...options, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error" });
-        if (localSession && url.origin === new URL(server).origin) cookie = response.headers.get("set-cookie")?.split(";")[0] ?? cookie;
-        if (!onMaintenance || response.status !== 503 || response.headers.get("x-runvo-maintenance") !== "1") return { status: response.status, body: await response.text() };
+        const response = await fetch(url, {
+          ...options,
+          headers,
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          redirect: "error",
+        });
+        if (localSession && url.origin === new URL(server).origin)
+          cookie = response.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+        if (
+          !onMaintenance ||
+          response.status !== 503 ||
+          response.headers.get("x-runvo-maintenance") !== "1"
+        )
+          return { status: response.status, body: await response.text() };
         await response.body?.cancel();
         onMaintenance();
         await Bun.sleep(3000);
@@ -70,7 +89,10 @@ export const bunPlatform = ({
       const url = at(path);
       url.protocol = url.protocol.replace("http", "ws");
       // Bun's sockets take headers, but the DOM's type of `WebSocket`, which wins here, doesn't say so.
-      const socket: WebSocket = Reflect.construct(WebSocket, [url, { headers: await proof(at(path)) }]);
+      const socket: WebSocket = Reflect.construct(WebSocket, [
+        url,
+        { headers: await proof(at(path)) },
+      ]);
       return opened(socket);
     },
     keep: {

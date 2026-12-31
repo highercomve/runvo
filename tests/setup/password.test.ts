@@ -1,6 +1,15 @@
-// `./setup password` with a real server and database. Only `docker` is replaced: it runs the command here instead of inside the container.
+// `./setup password` with a real server and database. Only `docker` is replaced: it runs the
+// command here instead of inside the container.
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { serveBackupSocket } from "../../apps/server/src/backup-socket";
@@ -31,7 +40,8 @@ async function start({ owner = true, running = true } = {}) {
   mkdirSync(join(root, "bin"));
   const docker = join(root, "bin/docker");
   const calls = join(root, "calls");
-  // `docker ps -q` finds the server of this installation only, after a step whose image calls itself "server" unless the role is asked for. `docker exec -i <server> ...` runs the rest.
+  // `docker ps -q` finds the server of this installation only, after a step whose image calls
+  // itself "server" unless the role is asked for. `docker exec -i <server> ...` runs the rest.
   writeFileSync(
     docker,
     `#!/bin/bash
@@ -60,24 +70,65 @@ esac
   };
   ends.push(close);
   const [files, backend] = [fakeFiles(), fakeBackend()];
-  const services = makeServices({ store, files, backend, logs: fakeLogs(), clock: realClock, agents: fakeAgents });
+  const services = makeServices({
+    store,
+    files,
+    backend,
+    logs: fakeLogs(),
+    clock: realClock,
+    agents: fakeAgents,
+  });
   const socket = join(root, "backup.sock");
   const local = serveBackupSocket(socket, services);
   ends.push(() => local.stop());
   const address = "http://localhost:8080";
-  const web = await serve({ services, store, files, backend, pages: root, clock: realClock }, { listener: "local", address, port: 0, hostname: "127.0.0.1" });
+  const web = await serve(
+    { services, store, files, backend, pages: root, clock: realClock },
+    { listener: "local", address, port: 0, hostname: "127.0.0.1" },
+  );
   ends.push(() => web.stop());
   const { people } = services;
-  if (owner) await people.open({ code: people.setUpCode() ?? "", name: "Owner", password: OLD }, "local", "1.1.1.1");
+  if (owner)
+    await people.open(
+      { code: people.setUpCode() ?? "", name: "Owner", password: OLD },
+      "local",
+      "1.1.1.1",
+    );
 
-  const env = { ...process.env, PATH: [join(root, "bin"), dirname(process.execPath), process.env.PATH].join(delimiter), RUNVO_BACKUP_SOCKET: socket };
+  const env = {
+    ...process.env,
+    PATH: [join(root, "bin"), dirname(process.execPath), process.env.PATH].join(delimiter),
+    RUNVO_BACKUP_SOCKET: socket,
+  };
   async function reset(typed: (string | Uint8Array<ArrayBuffer>)[], args: string[] = []) {
-    const child = Bun.spawn([join(root, "setup"), "password", ...args], { env, stdin: new Blob(typed.flatMap((line) => [line, "\n"])), stdout: "pipe", stderr: "pipe" });
-    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const child = Bun.spawn([join(root, "setup"), "password", ...args], {
+      env,
+      stdin: new Blob(typed.flatMap((line) => [line, "\n"])),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
     return { code, text: out + err };
   }
-  const signIn = async (password: string) => (await people.open({ password }, "local", "1.1.1.1")).ok;
-  return { root, env, calls: () => readFileSync(calls, "utf8"), url: `http://127.0.0.1:${web.port}`, store, open, close, people, reset, signIn };
+
+  const signIn = async (password: string) =>
+    (await people.open({ password }, "local", "1.1.1.1")).ok;
+  return {
+    root,
+    env,
+    calls: () => readFileSync(calls, "utf8"),
+    url: `http://127.0.0.1:${web.port}`,
+    store,
+    open,
+    close,
+    people,
+    reset,
+    signIn,
+  };
 }
 
 test("sets the password in the running server and in its database, ends sessions and keeps keys", async () => {
@@ -85,9 +136,15 @@ test("sets the password in the running server and in its database, ends sessions
   const user = lab.store.read((tx) => tx.table("users").find()[0]?.id);
   const session = await lab.people.open({ password: OLD }, "local", "1.1.1.1");
   if (!user || !session.ok) throw new Error("not signed in");
-  const key = await lab.people["person.make_key"]({ actor: { user }, entry: "app" }, { name: "Laptop", may: "read", projects: "all" }, "r1" as RequestId);
+  const key = await lab.people["person.make_key"](
+    { actor: { user }, entry: "app" },
+    { name: "Laptop", may: "read", projects: "all" },
+    "r1" as RequestId,
+  );
   if (!key.ok) throw new Error("no key");
-  const live = await fetch(`${lab.url}${LIVE_PATH}?topics=%5B%22overview%22%5D`, { headers: { cookie: `runvo-8080=${session.value.cookie}` } });
+  const live = await fetch(`${lab.url}${LIVE_PATH}?topics=%5B%22overview%22%5D`, {
+    headers: { cookie: `runvo-8080=${session.value.cookie}` },
+  });
   expect(live.status).toBe(200);
   const ended = live.text().then(
     () => "ended",
@@ -95,12 +152,17 @@ test("sets the password in the running server and in its database, ends sessions
   );
 
   const done = await lab.reset([NEW, NEW]);
-  expect(done).toEqual({ code: 0, text: "The new password is set. All browsers are signed out.\n" });
+  expect(done).toEqual({
+    code: 0,
+    text: "The new password is set. All browsers are signed out.\n",
+  });
   expect(lab.calls()).not.toContain(NEW);
 
   // An open page ends now, not at its next beat.
   expect(await Promise.race([ended, Bun.sleep(3000).then(() => "still open")])).toBe("ended");
-  expect(lab.people.callerOf({ cookie: session.value.cookie, write: false }, "local").ok).toBe(false);
+  expect(lab.people.callerOf({ cookie: session.value.cookie, write: false }, "local").ok).toBe(
+    false,
+  );
   expect(lab.people.callerByKey(key.value.key, "local", "1.1.1.1").ok).toBe(true);
   expect(await lab.signIn(OLD)).toBe(false);
   expect(await lab.signIn(NEW)).toBe(true);
@@ -111,7 +173,11 @@ test("sets the password in the running server and in its database, ends sessions
     const secret = saved.read((tx) => tx.table("users").find()[0]?.secret) ?? "";
     expect(await Bun.password.verify(NEW, secret)).toBe(true);
     expect(saved.read((tx) => tx.table("api_keys").find())).toHaveLength(1);
-    expect(saved.read((tx) => tx.table("audit").find()).filter(({ action }) => action === "person.reset_password")).toHaveLength(1);
+    expect(
+      saved
+        .read((tx) => tx.table("audit").find())
+        .filter(({ action }) => action === "person.reset_password"),
+    ).toHaveLength(1);
   } finally {
     saved.close();
   }
@@ -166,7 +232,11 @@ test("a terminal never shows what is typed", async () => {
       data(terminal, data) {
         const before = shown;
         shown += new TextDecoder().decode(data);
-        for (const prompt of ["New password (at least 12 characters): ", "The same password again: "]) if (!before.includes(prompt) && shown.includes(prompt)) terminal.write(`${NEW}\n`);
+        for (const prompt of [
+          "New password (at least 12 characters): ",
+          "The same password again: ",
+        ])
+          if (!before.includes(prompt) && shown.includes(prompt)) terminal.write(`${NEW}\n`);
       },
     },
   });

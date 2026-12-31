@@ -14,7 +14,8 @@ const socket = join(dir, "browser.sock");
 const log = join(dir, "start.log");
 const owner = join(dir, "pid");
 const args = Bun.argv.slice(2);
-const errorLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split("\n")[0] || "Command failed.";
+const errorLine = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).split("\n")[0] || "Command failed.";
 
 async function serve(kind: string, output: string) {
   const pages = join(dir, "pages");
@@ -34,6 +35,7 @@ async function serve(kind: string, output: string) {
         await control.stop();
       }
     };
+
     const arm = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void end(), idleMinutes * 60_000);
@@ -81,7 +83,10 @@ async function serve(kind: string, output: string) {
 }
 
 async function call(command?: string[]) {
-  return fetch("http://localhost", { unix: socket, ...(command && { method: "POST", body: JSON.stringify(command) }) }).catch(() => undefined);
+  return fetch("http://localhost", {
+    unix: socket,
+    ...(command && { method: "POST", body: JSON.stringify(command) }),
+  }).catch(() => undefined);
 }
 
 /** Removes what a session left behind that was killed. Returns whether there was one. */
@@ -117,8 +122,11 @@ async function main() {
   if (args[0] === "start") {
     const at = args.indexOf("--base");
     const base = at < 0 ? undefined : args[at + 1];
-    const [kind = "day", ...more] = args.slice(1).filter((_, index) => at < 0 || (index + 1 !== at && index !== at));
-    if (!["empty", "day", "much"].includes(kind) || more.length || (at >= 0 && !base)) throw Error("Use start [empty|day|much] [--base <commit>].");
+    const [kind = "day", ...more] = args
+      .slice(1)
+      .filter((_, index) => at < 0 || (index + 1 !== at && index !== at));
+    if (!["empty", "day", "much"].includes(kind) || more.length || (at >= 0 && !base))
+      throw Error("Use start [empty|day|much] [--base <commit>].");
     if (await call()) throw Error("A session is already running. Use stop first.");
     await clearDead();
     await mkdir(dir, { mode: 0o700 }).catch(() => {
@@ -137,8 +145,13 @@ async function main() {
     }
     const file = openSync(log, "w", 0o600);
     // Pictures of another commit may never take the place of this one's.
-    const output = base ? join(dir, "pictures") : resolve(process.env.RUNVO_TRY_OUTPUT ?? process.env.RUNVO_ARTIFACTS ?? "test-results/try");
-    const daemon = spawn(process.execPath, [tool, "--serve", kind, output], { detached: true, stdio: ["ignore", file, file] });
+    const output = base
+      ? join(dir, "pictures")
+      : resolve(process.env.RUNVO_TRY_OUTPUT ?? process.env.RUNVO_ARTIFACTS ?? "test-results/try");
+    const daemon = spawn(process.execPath, [tool, "--serve", kind, output], {
+      detached: true,
+      stdio: ["ignore", file, file],
+    });
     closeSync(file);
     await Bun.write(owner, String(daemon.pid));
     daemon.unref();
@@ -164,7 +177,11 @@ async function main() {
   if (!reply) {
     const died = await clearDead();
     if (died && args[0] === "stop") return console.log("Stopped");
-    throw Error(died ? "The browser session ended unexpectedly. Use bun run try start." : "No browser session. Use bun run try start.");
+    throw Error(
+      died
+        ? "The browser session ended unexpectedly. Use bun run try start."
+        : "No browser session. Use bun run try start.",
+    );
   }
   const text = await reply.text();
   if (!reply.ok) throw Error(text);

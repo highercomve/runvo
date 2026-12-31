@@ -32,7 +32,9 @@ function startMockServer() {
             controller.enqueue(new TextEncoder().encode(": open\n\n"));
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
@@ -43,33 +45,51 @@ function startMockServer() {
             needsSetUp: false,
             signedIn: true,
             problems: [],
-            ...(standby ? { standby: { backupAt: Date.now() - 3600_000, originals: ["orig-1"] } } : {}),
+            ...(standby
+              ? { standby: { backupAt: Date.now() - 3600_000, originals: ["orig-1"] } }
+              : {}),
           });
         }
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "app",
+            csrf: "csrf",
+          });
         if (action === "project.list") return ok([]);
         if (action === "system.standby") {
           return ok({
             standby,
             backupAt: Date.now() - 3600_000,
             originals: ["orig-1"],
-            missedSchedules: [{ id: "t-1", pipeline: "p-1", name: "Nightly build", nextAt: Date.now() - 1800_000 }],
+            missedSchedules: [
+              { id: "t-1", pipeline: "p-1", name: "Nightly build", nextAt: Date.now() - 1800_000 },
+            ],
             offSecrets: [{ id: "s-1", name: "API_TOKEN", problem: "Enter it again." }],
             offConnections: [{ id: "c-1", name: "GitHub" }],
           });
         }
         if (action === "system.go_live") {
           const body = (await req.json()) as { input: { confirmOriginalOff: boolean } };
-          if (!body.input.confirmOriginalOff) return Response.json({ ok: false, problems: [{ code: "invalid", text: "Confirm first." }] }, { status: 400 });
+          if (!body.input.confirmOriginalOff)
+            return Response.json(
+              { ok: false, problems: [{ code: "invalid", text: "Confirm first." }] },
+              { status: 400 },
+            );
           standby = false;
           return ok({ originals: ["orig-1"], claimed: "runvo-live-orig-1" });
         }
         return ok({ items: [] });
       }
-      const file = url.pathname === "/" || url.pathname === "/go-live" ? "index.html" : url.pathname.slice(1);
+      const file =
+        url.pathname === "/" || url.pathname === "/go-live" ? "index.html" : url.pathname.slice(1);
       const target = Bun.file(join(distDir, file));
-      if (await target.exists()) return new Response(target, { headers: { "content-type": mime(file) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await target.exists())
+        return new Response(target, { headers: { "content-type": mime(file) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
   return server;

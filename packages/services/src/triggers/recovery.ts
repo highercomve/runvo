@@ -3,7 +3,18 @@ import type { Ports, ReadTx, Row } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { changed } from "../system";
 import { MINUTE, numericId, record, repositoryReceipt } from "./provider";
-import { CHECK_EVERY, CheckStopped, DAY, deliveryOf, githubMessage, gitlabMessage, gitlabTests, hookScopes, recoveryProvider, TEST_WINDOW } from "./recovery-provider";
+import {
+  CHECK_EVERY,
+  CheckStopped,
+  DAY,
+  deliveryOf,
+  githubMessage,
+  gitlabMessage,
+  gitlabTests,
+  hookScopes,
+  recoveryProvider,
+  TEST_WINDOW,
+} from "./recovery-provider";
 import { active, configured, type makeRepositoryHooks, repositoryHook } from "./repository";
 
 type Recovery = NonNullable<Row<"triggers">["recovery"]>;
@@ -12,18 +23,40 @@ type Pending = NonNullable<Recovery["pending"]>[string];
 function withGap(state: Recovery, from: number, to: number): Recovery {
   from = Math.max(from, state.gapAcknowledgedTo ?? from);
   if (from >= to) return state;
-  return { ...state, gap: { from: Math.min(from, state.gap?.from ?? from), to: Math.max(to, state.gap?.to ?? to) } };
+  return {
+    ...state,
+    gap: { from: Math.min(from, state.gap?.from ?? from), to: Math.max(to, state.gap?.to ?? to) },
+  };
 }
 
 const permissions = {
-  github: "GitHub refused the webhook check, or doesn’t know this repository. Give the connection’s token Read and write access to this repository’s Webhooks, then save the connection again.",
-  gitlab: "GitLab refused the webhook check. Give the connection’s token the api scope and access to manage this hook, then save the connection again.",
+  github:
+    "GitHub refused the webhook check, or doesn’t know this repository. Give the connection’s token Read and write access to this repository’s Webhooks, then save the connection again.",
+  gitlab:
+    "GitLab refused the webhook check. Give the connection’s token the api scope and access to manage this hook, then save the connection again.",
 };
 
-export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookHistory, publicHooksAddress }: Ports, all: () => Services, recover: ReturnType<typeof makeRepositoryHooks>["recover"]) {
-  const checked = new Map<TriggerId, { at: number; since: number; key: string; address: string; generation: number; revision?: number }>();
+export function makeRecovery(
+  { store, clock, vault, repositoryRecovery, webhookHistory, publicHooksAddress }: Ports,
+  all: () => Services,
+  recover: ReturnType<typeof makeRepositoryHooks>["recover"],
+) {
+  const checked = new Map<
+    TriggerId,
+    {
+      at: number;
+      since: number;
+      key: string;
+      address: string;
+      generation: number;
+      revision?: number;
+    }
+  >();
   const notDue = Symbol();
-  const attempted = new Map<TriggerId, { at: number; key: string; generation: number; revision?: number }>();
+  const attempted = new Map<
+    TriggerId,
+    { at: number; key: string; generation: number; revision?: number }
+  >();
   const rates = new Map<string, number>();
   const gitlabPosts = new Map<string, number[]>();
   const inFlight = new Map<TriggerId, { manual: boolean; work: Promise<string | undefined> }>();
@@ -33,7 +66,9 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
   let previousAddress: string | undefined;
 
   function rateFor(host: string) {
-    const stored = rates.get(host) ?? store.read((tx) => tx.table("settings").get(`webhook_rate:${host}`)?.value);
+    const stored =
+      rates.get(host) ??
+      store.read((tx) => tx.table("settings").get(`webhook_rate:${host}`)?.value);
     const until = typeof stored === "number" ? stored : 0;
     rates.set(host, until);
     return until;
@@ -67,7 +102,13 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
     if (typeof repository !== "string" || typeof connection !== "string") return undefined;
     const credentials = configured(tx, kind, connection);
     if (!credentials?.on) return undefined;
-    return { trigger, kind, repository, credentials, key: `${credentials.id}/${credentials.version}` };
+    return {
+      trigger,
+      kind,
+      repository,
+      credentials,
+      key: `${credentials.id}/${credentials.version}`,
+    };
   }
 
   function available() {
@@ -82,14 +123,33 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
   function status(row: Row<"triggers">) {
     const remembered = checked.get(row.id);
     const recovery = row.recovery;
-    const missing = Object.values(recovery?.pending ?? {}).reduce<Pending | undefined>((first, item) => (!first || item.at < first.at ? item : first), undefined);
+    const missing = Object.values(recovery?.pending ?? {}).reduce<Pending | undefined>(
+      (first, item) => (!first || item.at < first.at ? item : first),
+      undefined,
+    );
     const notice = recovery?.fetchedOnly;
     return {
-      lastAt: remembered?.revision === row.githubRevision ? (remembered?.at ?? recovery?.lastAt) : recovery?.lastAt,
+      lastAt:
+        remembered?.revision === row.githubRevision
+          ? (remembered?.at ?? recovery?.lastAt)
+          : recovery?.lastAt,
       fetched: recovery?.fetched ?? 0,
-      problem: [recovery?.problem, recovery?.hookProblem, recovery?.resendRefused && recovery.resendRefused.until > clock.now() && permissions.github].filter(Boolean).join(" ") || undefined,
+      problem:
+        [
+          recovery?.problem,
+          recovery?.hookProblem,
+          recovery?.resendRefused &&
+            recovery.resendRefused.until > clock.now() &&
+            permissions.github,
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined,
       missing: missing && { since: missing.at, oversized: missing.oversized },
-      fetchedOnly: notice && { since: notice.since, count: notice.count, rejected: notice.rejected },
+      fetchedOnly: notice && {
+        since: notice.since,
+        count: notice.count,
+        rejected: notice.rejected,
+      },
       gap: recovery?.gap,
     };
   }
@@ -97,24 +157,63 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
   async function scan(id: TriggerId, manual: boolean) {
     const origin = address();
     const found = store.read((tx) => target(tx, id));
-    if (!vault || !webhookHistory || !origin || !found || !available() || (manual && paused(found.trigger))) return "Webhook checks need a live, unpaused Runvo with a public address.";
+    if (
+      !vault ||
+      !webhookHistory ||
+      !origin ||
+      !found ||
+      !available() ||
+      (manual && paused(found.trigger))
+    )
+      return "Webhook checks need a live, unpaused Runvo with a public address.";
     const { kind, trigger, credentials, repository, key } = found;
     const now = clock.now();
     const prior = checked.get(id);
     const attempt = attempted.get(id);
-    if (!manual && attempt?.generation === generation && attempt.key === key && attempt.revision === trigger.githubRevision && now < attempt.at + CHECK_EVERY) return notDue;
-    const deferred = (at: number) => `The webhook check can try again after ${new Date(at).toISOString()}.`;
+    if (
+      !manual &&
+      attempt?.generation === generation &&
+      attempt.key === key &&
+      attempt.revision === trigger.githubRevision &&
+      now < attempt.at + CHECK_EVERY
+    )
+      return notDue;
+    const deferred = (at: number) =>
+      `The webhook check can try again after ${new Date(at).toISOString()}.`;
     if (rateFor(credentials.address) > now) return deferred(rateFor(credentials.address));
     const retention = (kind === "github" ? 3 : 7) * DAY;
     const initial = trigger.recovery ?? { since: now - retention };
-    if (initial.refused?.connection === key && now < initial.refused.until) return deferred(initial.refused.until);
-    const sameHook = initial.address === origin && initial.repository === repository && initial.providerAddress === credentials.address;
-    const waitingForAddress = initial.restoreCompleteAddress && now < (initial.restoreCompleteAt ?? initial.restoreAt ?? now) + retention;
-    const restoring = initial.restoreAt !== undefined && (!initial.restoreCompleteAddress || (waitingForAddress && initial.restoreCompleteAddress !== origin));
-    const since = restoring ? (initial.restoreAt ?? initial.since) : sameHook && prior?.address === origin && prior.revision === trigger.githubRevision ? prior.since : initial.since;
-    const enabledSecond = initial.enabledSince === undefined ? -Infinity : Math.floor(initial.enabledSince / 1000) * 1000;
-    const pendingFrom = Object.values(initial.pending ?? {}).reduce((oldest, item) => (item.retryAt <= now ? Math.min(oldest, item.at) : oldest), since);
-    const from = Math.max(pendingFrom - (restoring || initial.lastAt === undefined ? 0 : MINUTE), now - retention, enabledSecond);
+    if (initial.refused?.connection === key && now < initial.refused.until)
+      return deferred(initial.refused.until);
+    const sameHook =
+      initial.address === origin &&
+      initial.repository === repository &&
+      initial.providerAddress === credentials.address;
+    const waitingForAddress =
+      initial.restoreCompleteAddress &&
+      now < (initial.restoreCompleteAt ?? initial.restoreAt ?? now) + retention;
+    const restoring =
+      initial.restoreAt !== undefined &&
+      (!initial.restoreCompleteAddress ||
+        (waitingForAddress && initial.restoreCompleteAddress !== origin));
+    const since = restoring
+      ? (initial.restoreAt ?? initial.since)
+      : sameHook && prior?.address === origin && prior.revision === trigger.githubRevision
+        ? prior.since
+        : initial.since;
+    const enabledSecond =
+      initial.enabledSince === undefined
+        ? -Infinity
+        : Math.floor(initial.enabledSince / 1000) * 1000;
+    const pendingFrom = Object.values(initial.pending ?? {}).reduce(
+      (oldest, item) => (item.retryAt <= now ? Math.min(oldest, item.at) : oldest),
+      since,
+    );
+    const from = Math.max(
+      pendingFrom - (restoring || initial.lastAt === undefined ? 0 : MINUTE),
+      now - retention,
+      enabledSecond,
+    );
     const goodSince = initial.goodSince ?? since;
     const until = Math.floor(now / 1000) * 1000;
     const hookAddress = `${origin}/hooks/${id}`;
@@ -149,7 +248,10 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         if (!row) throw new CheckStopped("paused");
         const saved = row.recovery;
         const state =
-          saved && saved.address === origin && saved.providerAddress === credentials.address && saved.repository === repository
+          saved &&
+          saved.address === origin &&
+          saved.providerAddress === credentials.address &&
+          saved.repository === repository
             ? saved
             : { ...baseline, pending: saved?.pending, fetched: saved?.fetched, gap: saved?.gap };
         const next = transform(state);
@@ -167,7 +269,12 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         return withGap(state, start, end);
       });
     const loadPending = () => store.read((tx) => current(tx)?.recovery?.pending);
-    const remember = (receipt: string, pending: Pending) => update((state) => ({ ...state, pending: { ...state.pending, [receipt]: pending } }), !loadPending()?.[receipt]);
+    const remember = (receipt: string, pending: Pending) =>
+      update(
+        (state) => ({ ...state, pending: { ...state.pending, [receipt]: pending } }),
+        !loadPending()?.[receipt],
+      );
+
     function forget(receipt: string, gap?: number) {
       update((state) => {
         if (!state.pending?.[receipt]) return state;
@@ -182,9 +289,15 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
       // Report the interval even if the provider refuses to answer.
       if (now - retention > since) baseline = reportGap(since, now - retention);
       for (const [receipt, item] of Object.entries(initial.pending ?? {})) {
-        if (item.at < enabledSecond || (kind === "gitlab" && item.at < now - retention)) forget(receipt, item.at < enabledSecond ? undefined : item.at);
+        if (item.at < enabledSecond || (kind === "gitlab" && item.at < now - retention))
+          forget(receipt, item.at < enabledSecond ? undefined : item.at);
       }
-      if (kind === "gitlab" && initial.lastAt !== undefined && (!prior || prior.generation !== generation) && (initial.enabledSince === undefined || initial.enabledSince < initial.lastAt)) {
+      if (
+        kind === "gitlab" &&
+        initial.lastAt !== undefined &&
+        (!prior || prior.generation !== generation) &&
+        (initial.enabledSince === undefined || initial.enabledSince < initial.lastAt)
+      ) {
         baseline = reportGap(since, now);
       }
       const token = vault.open(credentials.sealed, credentials.id, credentials.version);
@@ -200,7 +313,12 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         (at) => defer(credentials.address, at),
       );
 
-      if (restoring && !initial.restoreOriginalRead && typeof initial.restoreOriginalAddress === "string" && initial.restoreOriginalAddress !== origin) {
+      if (
+        restoring &&
+        !initial.restoreOriginalRead &&
+        typeof initial.restoreOriginalAddress === "string" &&
+        initial.restoreOriginalAddress !== origin
+      ) {
         const originalUrl = `${initial.restoreOriginalAddress}/hooks/${id}`;
         // An old hook still points at the original installation. Read its history
         // without asking the provider to send credentials or payloads there.
@@ -215,7 +333,11 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
             if (!(error instanceof CheckStopped && error.why === "missing")) throw error;
           }
         }
-        baseline = update((state) => ({ ...state, restoreOriginalRead: true, restoreOriginalHook: original.hook ?? state.restoreOriginalHook }));
+        baseline = update((state) => ({
+          ...state,
+          restoreOriginalRead: true,
+          restoreOriginalHook: original.hook ?? state.restoreOriginalHook,
+        }));
       }
 
       let hook = baseline.hook;
@@ -227,7 +349,8 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
       if (path && kind === "gitlab") {
         const answer = await api.request(path);
         hookInfo = record(answer.data);
-        if (answer.status === 404 || (answer.status === 200 && hookInfo.url !== hookAddress)) path = undefined;
+        if (answer.status === 404 || (answer.status === 200 && hookInfo.url !== hookAddress))
+          path = undefined;
         else if (answer.status !== 200) throw new CheckStopped("unavailable");
       }
       async function discover(url: string) {
@@ -235,13 +358,27 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         for (const [scope, base] of scopes.entries()) {
           try {
             for await (const page of api.pages(base)) {
-              const match = page.map(record).find((item) => (kind === "github" ? record(item.config).url : item.url) === url);
-              if (match && numericId(match.id)) return { hook: { scope, id: match.id }, path: `${base}/${match.id}`, info: match, denied };
+              const match = page
+                .map(record)
+                .find((item) => (kind === "github" ? record(item.config).url : item.url) === url);
+              if (match && numericId(match.id))
+                return {
+                  hook: { scope, id: match.id },
+                  path: `${base}/${match.id}`,
+                  info: match,
+                  denied,
+                };
             }
           } catch (error) {
-            if (!(error instanceof CheckStopped) || (error.why !== "missing" && !(kind === "gitlab" && error.why === "refused" && error.status === 403))) throw error;
+            if (
+              !(error instanceof CheckStopped) ||
+              (error.why !== "missing" &&
+                !(kind === "gitlab" && error.why === "refused" && error.status === 403))
+            )
+              throw error;
             // GitHub answers "not found" when the token may not see the webhooks.
-            if (scope === 0 || initial.hook?.scope === scope) denied ||= error.why === "refused" || kind === "github";
+            if (scope === 0 || initial.hook?.scope === scope)
+              denied ||= error.why === "refused" || kind === "github";
           }
         }
         return { denied };
@@ -263,17 +400,38 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         verifiedHook = true;
         baseline = update((state) => ({ ...state, hook }), false);
       }
-      if (restoring && baseline.restoreOriginalRead && (kind === "gitlab" || hook?.id !== baseline.restoreOriginalHook?.id || hook?.scope !== baseline.restoreOriginalHook?.scope)) {
+      if (
+        restoring &&
+        baseline.restoreOriginalRead &&
+        (kind === "gitlab" ||
+          hook?.id !== baseline.restoreOriginalHook?.id ||
+          hook?.scope !== baseline.restoreOriginalHook?.scope)
+      ) {
         reportGap(since, now);
       }
-      const disabled = kind === "gitlab" && typeof hookInfo.alert_status === "string" && hookInfo.alert_status !== "executable";
+      const disabled =
+        kind === "gitlab" &&
+        typeof hookInfo.alert_status === "string" &&
+        hookInfo.alert_status !== "executable";
       const logOff = kind === "gitlab" && hookInfo.log_failed_deliveries === false;
       const blind = disabled || logOff;
-      if ((blind && initial.goodSince === undefined) || (!blind && initial.goodSince !== undefined) || (restoring && kind === "gitlab" && hookInfo.log_successful_deliveries === false)) {
+      if (
+        (blind && initial.goodSince === undefined) ||
+        (!blind && initial.goodSince !== undefined) ||
+        (restoring && kind === "gitlab" && hookInfo.log_successful_deliveries === false)
+      ) {
         reportGap(goodSince, now);
       }
-      let hookProblem = logOff ? "GitLab has “log failed deliveries” off. Turn it on to let Runvo recover failed messages." : undefined;
-      if (disabled) hookProblem = [hookProblem, "GitLab disabled this webhook. Check its URL and secret if it stays off."].filter(Boolean).join(" ");
+      let hookProblem = logOff
+        ? "GitLab has “log failed deliveries” off. Turn it on to let Runvo recover failed messages."
+        : undefined;
+      if (disabled)
+        hookProblem = [
+          hookProblem,
+          "GitLab disabled this webhook. Check its URL and secret if it stays off.",
+        ]
+          .filter(Boolean)
+          .join(" ");
       const hookPath = path;
       const events = kind === "github" ? `${hookPath}/deliveries` : `${hookPath}/events`;
       let foundDelivery = false;
@@ -311,7 +469,11 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
       }
 
       const pending = loadPending() ?? {};
-      const take = async (receipt: string, item: Pending, alternatives: { id: string; at: number; event?: string }[]) => {
+      const take = async (
+        receipt: string,
+        item: Pending,
+        alternatives: { id: string; at: number; event?: string }[],
+      ) => {
         const previous = store.read((tx) => tx.table("start_requests").get(receipt));
         if (previous && !(item.restore && previous.githubRestoreRefetch && !previous.run)) {
           if (loadPending()?.[receipt]) forget(receipt);
@@ -328,7 +490,14 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         }
         const saved = loadPending()?.[receipt];
         if (saved) {
-          if (saved.id !== item.id || saved.at !== item.at || saved.attemptAt !== item.attemptAt || saved.original !== item.original || saved.hold !== item.hold) remember(receipt, item);
+          if (
+            saved.id !== item.id ||
+            saved.at !== item.at ||
+            saved.attemptAt !== item.attemptAt ||
+            saved.original !== item.original ||
+            saved.hold !== item.hold
+          )
+            remember(receipt, item);
         } else {
           const arrived = store.read((tx) => tx.table("start_requests").get(receipt));
           if (arrived && !(item.restore && arrived.githubRestoreRefetch && !arrived.run)) return;
@@ -338,7 +507,8 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         const postpone = (pending = item, noLaterThan = Infinity) => {
           if (!loadPending()?.[receipt]) return;
           const fetchFailures = (pending.fetchFailures ?? 0) + 1;
-          const retryAt = clock.now() + Math.min(60 * MINUTE, CHECK_EVERY * 2 ** (fetchFailures - 1));
+          const retryAt =
+            clock.now() + Math.min(60 * MINUTE, CHECK_EVERY * 2 ** (fetchFailures - 1));
           remember(receipt, { ...pending, fetchFailures, retryAt: Math.min(retryAt, noLaterThan) });
         };
         let message: ReturnType<typeof githubMessage | typeof gitlabMessage>;
@@ -349,9 +519,15 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           for (const attempt of [item, ...alternatives.filter((other) => other.id !== item.id)]) {
             try {
               const detail = await api.request(`${events}/${attempt.id}`, "GET", true);
-              if (detail.status !== 404 && (detail.status < 200 || detail.status >= 300)) throw new CheckStopped("unavailable");
+              if (detail.status !== 404 && (detail.status < 200 || detail.status >= 300))
+                throw new CheckStopped("unavailable");
               message = githubMessage(detail.data, attempt.id, attempt.event, hook.id, hookAddress);
-              if (message === "mismatch" || (message && message !== "oversized" && (await repositoryReceipt(kind, id, message.key)) !== receipt)) {
+              if (
+                message === "mismatch" ||
+                (message &&
+                  message !== "oversized" &&
+                  (await repositoryReceipt(kind, id, message.key)) !== receipt)
+              ) {
                 unreadable = true;
                 message = undefined;
               } else if (message === "oversized") {
@@ -362,7 +538,11 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
                 resendId ??= attempt.id;
               }
             } catch (error) {
-              if (!(error instanceof CheckStopped) || (error.why !== "unavailable" && error.why !== "refused")) throw error;
+              if (
+                !(error instanceof CheckStopped) ||
+                (error.why !== "unavailable" && error.why !== "refused")
+              )
+                throw error;
               unreadable = true;
             }
           }
@@ -381,7 +561,18 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           resendId = item.id;
         }
         if (message && typeof message !== "string") {
-          if (await recover(kind, id, message.headers, message.body, (tx) => current(tx) !== undefined, !item.restore || message.failed, message.rejected)) fetched = true;
+          if (
+            await recover(
+              kind,
+              id,
+              message.headers,
+              message.body,
+              (tx) => current(tx) !== undefined,
+              !item.restore || message.failed,
+              message.rejected,
+            )
+          )
+            fetched = true;
           return;
         }
         if (unreadable || oversized || !resendId) {
@@ -398,7 +589,11 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           postpone();
           return;
         }
-        if (kind === "github" && resendRefused?.connection === key && resendRefused.until > clock.now()) {
+        if (
+          kind === "github" &&
+          resendRefused?.connection === key &&
+          resendRefused.until > clock.now()
+        ) {
           postpone(item, resendRefused.until);
           return;
         }
@@ -406,7 +601,8 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         const sending = { ...item, attempts: (item.attempts ?? 0) + 1 };
         if (kind === "github") postpone(sending);
         else remember(receipt, { ...sending, retryAt: clock.now() + CHECK_EVERY });
-        const endpoint = kind === "github" ? `${events}/${resendId}/attempts` : `${events}/${resendId}/resend`;
+        const endpoint =
+          kind === "github" ? `${events}/${resendId}/attempts` : `${events}/${resendId}/resend`;
         let answer: Awaited<ReturnType<typeof api.request>>;
         try {
           answer = await api.request(endpoint, "POST");
@@ -416,7 +612,10 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
             if (kind === "github" && error.why === "unavailable") return;
             if (error.why === "rate" || error.why === "refused") {
               if (kind === "github" && error.why === "refused") {
-                update((state) => ({ ...state, resendRefused: { connection: key, until: clock.now() + DAY } }));
+                update((state) => ({
+                  ...state,
+                  resendRefused: { connection: key, until: clock.now() + DAY },
+                }));
                 postpone();
                 return;
               }
@@ -446,8 +645,15 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
             const at = delivery.at;
             older ||= at !== undefined && at < from;
             if (at === undefined || !delivery.key || !delivery.id || delivery.missing) {
-              if (kind === "gitlab" && delivery.failed && (at === undefined || at >= since) && !blind) reportGap(goodSince, now);
-              if ((at === undefined || at >= from) && (delivery.failed || restoring)) reportGap(at ?? since, at === undefined ? now : at + 1000);
+              if (
+                kind === "gitlab" &&
+                delivery.failed &&
+                (at === undefined || at >= since) &&
+                !blind
+              )
+                reportGap(goodSince, now);
+              if ((at === undefined || at >= from) && (delivery.failed || restoring))
+                reportGap(at ?? since, at === undefined ? now : at + 1000);
               continue;
             }
             if (kind === "github" && !delivery.retried) {
@@ -465,13 +671,21 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
             const queued = candidates.get(receipt) ?? pending[receipt];
             if (!delivery.failed && !restoring && queued?.destination !== events) continue;
             keys.set(receipt, delivery.key);
-            if (delivery.retried && (queued?.retryAt ?? now) <= now && !originals.has(delivery.key)) needOriginal.add(delivery.key);
-            if (kind === "gitlab") gitlabHistory.set(delivery.id, { key: delivery.key, entry: item });
-            const during = (start?: number, end?: number) => (start ?? Infinity) <= at && at <= (end ?? -Infinity);
+            if (delivery.retried && (queued?.retryAt ?? now) <= now && !originals.has(delivery.key))
+              needOriginal.add(delivery.key);
+            if (kind === "gitlab")
+              gitlabHistory.set(delivery.id, { key: delivery.key, entry: item });
+            const during = (start?: number, end?: number) =>
+              (start ?? Infinity) <= at && at <= (end ?? -Infinity);
             candidates.set(
               receipt,
               queued?.destination === events
-                ? { ...queued, at: Math.min(at, queued.at), event: queued.event ?? delivery.event, oversized: queued.oversized || delivery.oversized }
+                ? {
+                    ...queued,
+                    at: Math.min(at, queued.at),
+                    event: queued.event ?? delivery.event,
+                    oversized: queued.oversized || delivery.oversized,
+                  }
                 : {
                     at,
                     id: delivery.id,
@@ -479,7 +693,12 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
                     retryAt: now,
                     destination: events,
                     oversized: delivery.oversized,
-                    hold: restoring || during(initial.testFrom, initial.testUntil) || during(testFrom, testUntil) ? true : undefined,
+                    hold:
+                      restoring ||
+                      during(initial.testFrom, initial.testUntil) ||
+                      during(testFrom, testUntil)
+                        ? true
+                        : undefined,
                     restore: restoring ? true : undefined,
                   },
             );
@@ -493,17 +712,39 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         }
         throw error;
       }
-      const deliveries = Object.entries({ ...pending, ...Object.fromEntries(candidates) }).map(([receipt, item]) => {
-        const deliveryKey = keys.get(receipt) ?? "";
-        const originalAt = originals.get(deliveryKey);
-        const at = Math.min(item.at, originalAt ?? item.at);
-        const original = item.original || originalAt !== undefined;
-        const alternatives = attempts.get(deliveryKey) ?? [];
-        const latest = alternatives.reduce<(typeof alternatives)[number] | undefined>((last, attempt) => (!last || attempt.at > last.at ? attempt : last), undefined);
-        if (latest && latest.at > (item.attemptAt ?? item.at)) item = { ...item, id: latest.id, event: latest.event, attemptAt: latest.at };
-        const hold = item.hold || at < enabledSecond + 1000 || (!original && needOriginal.has(deliveryKey) && (initial.enabledSince !== undefined || trigger.settings.holdAfterMinutes !== "never"));
-        return { receipt, item: { ...item, at, attemptAt: item.attemptAt ?? item.at, original: original || undefined, hold: hold || undefined }, alternatives };
-      });
+      const deliveries = Object.entries({ ...pending, ...Object.fromEntries(candidates) }).map(
+        ([receipt, item]) => {
+          const deliveryKey = keys.get(receipt) ?? "";
+          const originalAt = originals.get(deliveryKey);
+          const at = Math.min(item.at, originalAt ?? item.at);
+          const original = item.original || originalAt !== undefined;
+          const alternatives = attempts.get(deliveryKey) ?? [];
+          const latest = alternatives.reduce<(typeof alternatives)[number] | undefined>(
+            (last, attempt) => (!last || attempt.at > last.at ? attempt : last),
+            undefined,
+          );
+          if (latest && latest.at > (item.attemptAt ?? item.at))
+            item = { ...item, id: latest.id, event: latest.event, attemptAt: latest.at };
+          const hold =
+            item.hold ||
+            at < enabledSecond + 1000 ||
+            (!original &&
+              needOriginal.has(deliveryKey) &&
+              (initial.enabledSince !== undefined ||
+                trigger.settings.holdAfterMinutes !== "never"));
+          return {
+            receipt,
+            item: {
+              ...item,
+              at,
+              attemptAt: item.attemptAt ?? item.at,
+              original: original || undefined,
+              hold: hold || undefined,
+            },
+            alternatives,
+          };
+        },
+      );
       deliveries.sort((a, b) => a.item.at - b.item.at);
       for (const { receipt, item, alternatives } of deliveries) {
         if (item.at < enabledSecond || (item.attemptAt ?? item.at) < now - retention) {
@@ -512,7 +753,8 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
           await take(receipt, item, alternatives);
         }
       }
-      if (!store.read(current)) return "The webhook check stopped when the trigger or public address changed.";
+      if (!store.read(current))
+        return "The webhook check stopped when the trigger or public address changed.";
       const durable = store.read((tx) => tx.table("triggers").get(id)?.recovery);
       if (
         durable?.lastAt === undefined ||
@@ -534,17 +776,34 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
             lastAt: now,
             problem: undefined,
             refused: undefined,
-            restoreAt: restoring && !state.restoreCompleteAddress && !state.restoreOriginalRead ? state.restoreAt : waitingForAddress && !restoring ? state.restoreAt : undefined,
-            restoreCompleteAddress: restoring ? (state.restoreCompleteAddress ? undefined : origin) : state.restoreCompleteAddress,
+            restoreAt:
+              restoring && !state.restoreCompleteAddress && !state.restoreOriginalRead
+                ? state.restoreAt
+                : waitingForAddress && !restoring
+                  ? state.restoreAt
+                  : undefined,
+            restoreCompleteAddress: restoring
+              ? state.restoreCompleteAddress
+                ? undefined
+                : origin
+              : state.restoreCompleteAddress,
             restoreCompleteAt: restoring ? now : state.restoreCompleteAt,
           }),
           durable?.lastAt === undefined || Boolean(durable.problem || restoring),
         );
       }
-      checked.set(id, { at: now, since: until, key, address: origin, generation: addressGeneration, revision: trigger.githubRevision });
+      checked.set(id, {
+        at: now,
+        since: until,
+        key,
+        address: origin,
+        generation: addressGeneration,
+        revision: trigger.githubRevision,
+      });
     } catch (error) {
       if (!(error instanceof CheckStopped)) throw error;
-      if (error.why === "paused") return "The webhook check stopped when the trigger or public address changed.";
+      if (error.why === "paused")
+        return "The webhook check stopped when the trigger or public address changed.";
       if (error.why === "rate") return deferred(rateFor(credentials.address));
       const problem =
         error.why === "refused"
@@ -565,7 +824,12 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
         if (window && finishedAt + 2 * MINUTE <= window.firstAt + 60 * MINUTE) again = 2 * MINUTE;
       }
       if (fetched || rateFor(credentials.address) <= finishedAt)
-        attempted.set(id, { at: (fetched ? finishedAt : now) + again - CHECK_EVERY, key, generation: addressGeneration, revision: trigger.githubRevision });
+        attempted.set(id, {
+          at: (fetched ? finishedAt : now) + again - CHECK_EVERY,
+          key,
+          generation: addressGeneration,
+          revision: trigger.githubRevision,
+        });
     }
   }
 
@@ -614,16 +878,31 @@ export function makeRecovery({ store, clock, vault, repositoryRecovery, webhookH
     async check(id: TriggerId) {
       const found = store.read((tx) => target(tx, id));
       if (!found) return refuse("unavailable", "Switch on this trigger and its connection first.");
-      if (!address() || !available() || paused(found.trigger)) return refuse("unavailable", "Webhook checks need a live, unpaused Runvo with a public address.");
+      if (!address() || !available() || paused(found.trigger))
+        return refuse(
+          "unavailable",
+          "Webhook checks need a live, unpaused Runvo with a public address.",
+        );
       const deferred = await enqueue(id, true);
       return deferred ? refuse("unavailable", deferred) : ok(null);
     },
     acknowledge(id: TriggerId, from: number, to: number) {
       return store.change((tx) => {
         const row = tx.table("triggers").get(id);
-        if (!row?.recovery?.gap || row.removedAt !== undefined || row.recovery.gap.from !== from || row.recovery.gap.to !== to)
-          return refuse("changed_meanwhile", "The gap changed. Read the current dates before acknowledging it.");
-        tx.table("triggers").replace(row, { ...row, recovery: { ...row.recovery, gap: undefined, gapAcknowledgedTo: to } });
+        if (
+          !row?.recovery?.gap ||
+          row.removedAt !== undefined ||
+          row.recovery.gap.from !== from ||
+          row.recovery.gap.to !== to
+        )
+          return refuse(
+            "changed_meanwhile",
+            "The gap changed. Read the current dates before acknowledging it.",
+          );
+        tx.table("triggers").replace(row, {
+          ...row,
+          recovery: { ...row.recovery, gap: undefined, gapAcknowledgedTo: to },
+        });
         changed(tx, clock.now(), "triggers");
         return ok(null);
       });

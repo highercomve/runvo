@@ -42,7 +42,10 @@ export function extractLinksFromBufferLines(lines: BufferLine[]): string[] {
     const line = lines[i];
     if (!line) continue;
     const prev = lines[i - 1];
-    const shouldJoin = joined.length > 0 && prev !== undefined && (line.isWrapped || (prev.full && line.text.length > 0 && !/^\s/.test(line.text)));
+    const shouldJoin =
+      joined.length > 0 &&
+      prev !== undefined &&
+      (line.isWrapped || (prev.full && line.text.length > 0 && !/^\s/.test(line.text)));
     if (shouldJoin) {
       joined[joined.length - 1] = `${joined[joined.length - 1] ?? ""}${line.text}`;
     } else {

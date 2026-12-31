@@ -6,9 +6,11 @@ type Ask = Row<"asks">;
 type Run = Row<"runs">;
 
 export function unclearAttempt(run: Run, ask: Ask) {
-  if (ask.kind !== "unclear" || ask.state !== "open" || !ask.step || run.facts.restartsExpired) return;
+  if (ask.kind !== "unclear" || ask.state !== "open" || !ask.step || run.facts.restartsExpired)
+    return;
   const attempt = run.facts.attempts.findLast(({ step }) => step === ask.step);
-  if (attempt?.id === ask.attempt && attempt?.state === "lost" && !attempt.toleratedBy) return attempt;
+  if (attempt?.id === ask.attempt && attempt?.state === "lost" && !attempt.toleratedBy)
+    return attempt;
 }
 
 export function openInInbox(tx: ReadTx, ask: Ask) {
@@ -19,20 +21,31 @@ export function openInInbox(tx: ReadTx, ask: Ask) {
 }
 
 export function canIgnore(ask: Ask, run: Run | undefined) {
-  return run && !ask.ignored && canIgnoreAsk(ask.kind, run.state) && unclearAttempt(run, ask) !== undefined;
+  return (
+    run &&
+    !ask.ignored &&
+    canIgnoreAsk(ask.kind, run.state) &&
+    unclearAttempt(run, ask) !== undefined
+  );
 }
 
 export function changeIgnored(tx: Tx, clock: Clock, ask: Ask, ignored: Ask["ignored"]) {
   tx.table("asks").replace(ask, { ...ask, ignored });
   if (ignored) telegramClosed(tx, clock, ask.id);
-  tx.events.add({ at: clock.now(), about: { run: ask.run, project: ask.project }, is: "asks", data: null });
+  tx.events.add({
+    at: clock.now(),
+    about: { run: ask.run, project: ask.project },
+    is: "asks",
+    data: null,
+  });
 }
 
 export function ignoreRestartedRun(tx: Tx, clock: Clock, previous: RunId, startedAgain: RunId) {
   const run = tx.table("runs").get(previous);
   if (!run) return;
   for (const ask of tx.table("asks").find({ run: previous, state: "open", kind: "unclear" })) {
-    if (canIgnore(ask, run)) changeIgnored(tx, clock, ask, { token: clock.newId(), at: clock.now(), startedAgain });
+    if (canIgnore(ask, run))
+      changeIgnored(tx, clock, ask, { token: clock.newId(), at: clock.now(), startedAgain });
   }
 }
 

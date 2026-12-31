@@ -1,6 +1,14 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: shell stand-ins use shell variables
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API } from "../packages/api/src";
@@ -14,7 +22,11 @@ const newer = "019b0000-0000-7000-8000-000000000002";
 const pipeline = "019b0000-0000-7000-8000-000000000003";
 const owner = "owner";
 const settings = { key: crypto.randomUUID(), pipeline };
-const approval = { answer: "approved", at: Date.now(), message: `Deploy ${commit.slice(0, 12)}? Runvo restarts and is away for a few minutes.` };
+const approval = {
+  answer: "approved",
+  at: Date.now(),
+  message: `Deploy ${commit.slice(0, 12)}? Runvo restarts and is away for a few minutes.`,
+};
 const script = `import * as fs from "node:fs";
 import { mock } from "bun:test";
 let reads = 0;
@@ -37,7 +49,13 @@ await poll(process.cwd(), settingsOf(process.cwd())).then((deployed) => {
 
 async function fixture(
   use: (lab: {
-    run: { state: string; id: string; replacedByStart: boolean; begin: number; steps: { name: string; state: string; approval?: typeof approval; output?: object }[] };
+    run: {
+      state: string;
+      id: string;
+      replacedByStart: boolean;
+      begin: number;
+      steps: { name: string; state: string; approval?: typeof approval; output?: object }[];
+    };
     may: string;
     propose: boolean;
     installed: string;
@@ -53,7 +71,9 @@ async function fixture(
     read: (name: string) => string;
     lab: boolean;
     tick: () => Promise<{ code: number; error: string }>;
-    control: (action: "on" | "off") => Promise<{ code: number; error: string; mode: number | undefined }>;
+    control: (
+      action: "on" | "off",
+    ) => Promise<{ code: number; error: string; mode: number | undefined }>;
     changes: () => string[];
     calls: () => string[];
     journal: () => string;
@@ -63,7 +83,8 @@ async function fixture(
 ) {
   const root = mkdtempSync(join(tmpdir(), "runvo-deployer-"));
   const path = (name: string) => join(root, name);
-  const write = (name: string, content: string, mode?: number) => writeFileSync(path(name), content, { mode });
+  const write = (name: string, content: string, mode?: number) =>
+    writeFileSync(path(name), content, { mode });
   const read = (name: string) => (existsSync(path(name)) ? readFileSync(path(name), "utf8") : "");
   const rows = (name: string) => read(name).trim().split("\n").filter(Boolean);
   const lab = {
@@ -78,7 +99,12 @@ async function fixture(
       repo: github,
       ref: "main",
       commit,
-      steps: [{ name: "deploy", state: "succeeded", approval }] as { name: string; state: string; approval?: typeof approval; output?: object }[],
+      steps: [{ name: "deploy", state: "succeeded", approval }] as {
+        name: string;
+        state: string;
+        approval?: typeof approval;
+        output?: object;
+      }[],
     },
     may: "read",
     propose: false,
@@ -126,7 +152,11 @@ async function fixture(
 await control(process.cwd(), ${JSON.stringify(action)}).catch(error => { console.error(error.message); process.exitCode = 1; });`;
       const child = Bun.spawn([process.execPath, "-e", control], {
         cwd: root,
-        env: { ...process.env, PATH: `${path("bin")}:${process.env.PATH}`, XDG_CONFIG_HOME: path("config") },
+        env: {
+          ...process.env,
+          PATH: `${path("bin")}:${process.env.PATH}`,
+          XDG_CONFIG_HOME: path("config"),
+        },
         stdin: new Blob([`${settings.key}\n${pipeline}\n`]),
         stdout: "ignore",
         stderr: "pipe",
@@ -146,12 +176,16 @@ await control(process.cwd(), ${JSON.stringify(action)}).catch(error => { console
     port: 0,
     fetch(req) {
       const url = new URL(req.url);
-      if (lab.offline) return Response.json({ ok: false, problems: [{ code: "unavailable" }] }, { status: 503 });
+      if (lab.offline)
+        return Response.json({ ok: false, problems: [{ code: "unavailable" }] }, { status: 503 });
       if (req.headers.get("authorization") !== `Bearer ${settings.key}`) {
         const name = url.pathname.slice("/api/".length);
         if (name === "person.set_up" || name === "person.sign_in") {
           write("smoke", read("smoke") + name + "\n");
-          return Response.json({ ok: true, value: null }, { headers: { "set-cookie": "session=fixture; Path=/" } });
+          return Response.json(
+            { ok: true, value: null },
+            { headers: { "set-cookie": "session=fixture; Path=/" } },
+          );
         }
         const build = { commit: read("lab-installed").trim() };
         const values: Record<string, unknown> = {
@@ -163,20 +197,38 @@ await control(process.cwd(), ${JSON.stringify(action)}).catch(error => { console
           "start.now": { run: "lab-run" },
           "run.get": { state: "succeeded" },
         };
-        if (name !== "system.status" && !req.headers.get("cookie")) return Response.json({ ok: false, problems: [{ code: "signed_out" }] });
+        if (name !== "system.status" && !req.headers.get("cookie"))
+          return Response.json({ ok: false, problems: [{ code: "signed_out" }] });
         return Response.json({ ok: Object.hasOwn(values, name), value: values[name] });
       }
       const build = { commit: lab.installed };
       const values: Record<string, unknown> = {
         "/api/person.me": { id: owner, keyMay: lab.may, keyPropose: lab.propose },
-        "/api/system.status": { api: API, signedIn: true, lastStopAt: lab.lastStopAt, ...(lab.stop && { stopping: { done: true } }) },
+        "/api/system.status": {
+          api: API,
+          signedIn: true,
+          lastStopAt: lab.lastStopAt,
+          ...(lab.stop && { stopping: { done: true } }),
+        },
         "/api/project.list": [{ id: "project", paused: false }],
         "/api/pipeline.get": { name: "Deploy Runvo" },
         "/api/run.list": { items: lab.older ? [{ id: newer }, { id }] : [{ id }] },
-        "/api/run.get": JSON.parse(url.searchParams.get("input") ?? "{}").id === newer ? { ...lab.run, id: newer, state: "stopped" } : lab.run,
-        "/api/system.about": { parts: { server: build, runner: lab.unknown ? { unknown: "still starting" } : build, proxy: build } },
+        "/api/run.get":
+          JSON.parse(url.searchParams.get("input") ?? "{}").id === newer
+            ? { ...lab.run, id: newer, state: "stopped" }
+            : lab.run,
+        "/api/system.about": {
+          parts: {
+            server: build,
+            runner: lab.unknown ? { unknown: "still starting" } : build,
+            proxy: build,
+          },
+        },
       };
-      return Response.json({ ok: Object.hasOwn(values, url.pathname), value: values[url.pathname] });
+      return Response.json({
+        ok: Object.hasOwn(values, url.pathname),
+        value: values[url.pathname],
+      });
     },
   });
   try {
@@ -184,7 +236,10 @@ await control(process.cwd(), ${JSON.stringify(action)}).catch(error => { console
     mkdirSync(path("bin"));
     write(".runvo.env", `RUNVO_PORT=${server.port}\nRUNVO_SERVER_IMAGE=fixture-server\n`);
     save(path(".runvo/deployer.json"), settings);
-    save(path(".runvo/deployer-state.json"), { used: [], lab: { run: id, from, commit, state: "success", published: true } });
+    save(path(".runvo/deployer-state.json"), {
+      used: [],
+      lab: { run: id, from, commit, state: "success", published: true },
+    });
     write("head", from);
     lab.installed = from;
     write(
@@ -212,7 +267,11 @@ esac
 `,
       0o755,
     );
-    write("bin/gh", '#!/bin/bash\nprintf "%s\\n" "gh $*" >> commands\n[ "$FIXTURE_STATUS_FAILS" != true ]\n', 0o755);
+    write(
+      "bin/gh",
+      '#!/bin/bash\nprintf "%s\\n" "gh $*" >> commands\n[ "$FIXTURE_STATUS_FAILS" != true ]\n',
+      0o755,
+    );
     write(
       "bin/docker",
       "#!/bin/bash\n" +
@@ -239,7 +298,11 @@ esac
         ].join("\n"),
       0o755,
     );
-    write("fixture-update", '#!/bin/bash\ncat head > "$FIXTURE_ROOT/lab-installed"\necho "lab update" >> "$FIXTURE_ROOT/commands"\n', 0o755);
+    write(
+      "fixture-update",
+      '#!/bin/bash\ncat head > "$FIXTURE_ROOT/lab-installed"\necho "lab update" >> "$FIXTURE_ROOT/commands"\n',
+      0o755,
+    );
     write("bin/loginctl", "#!/bin/bash\necho yes\n", 0o755);
     write("bin/notify-send", '#!/bin/bash\nprintf "%s\\n" "notify $*" >> commands\n', 0o755);
     write("bin/systemctl", '#!/bin/bash\nprintf "%s\\n" "systemctl $*" >> commands\n', 0o755);
@@ -281,13 +344,17 @@ test("on installs the service with mode 600 settings, and off removes it and the
     expect(await lab.control("on")).toMatchObject({ code: 1, mode: undefined });
     lab.propose = false;
     expect(await lab.control("on")).toMatchObject({ code: 0, mode: 0o600 });
-    const enabled = lab.calls().find((line) => line.includes("systemctl --user enable --now runvo-deployer-"));
+    const enabled = lab
+      .calls()
+      .find((line) => line.includes("systemctl --user enable --now runvo-deployer-"));
     expect(enabled).toBeDefined();
     const unit = lab.read(`config/systemd/user/${enabled?.split(" ").at(-1)}`);
     expect(unit).toContain("Restart=always");
     expect(unit).toContain("KillMode=mixed\nTimeoutStopSec=infinity");
     expect(await lab.control("off")).toMatchObject({ code: 0, mode: undefined });
-    expect(lab.calls()).toContainEqual(expect.stringContaining("systemctl --user disable runvo-deployer-"));
+    expect(lab.calls()).toContainEqual(
+      expect.stringContaining("systemctl --user disable runvo-deployer-"),
+    );
   }));
 
 test("an owner-approved, locally rehearsed run deploys once", () =>
@@ -296,7 +363,9 @@ test("an owner-approved, locally rehearsed run deploys once", () =>
     expect(lab.installed).toBe(commit);
     expect(lab.read("reload")).toBe("yes");
     expect(lab.log()).toContain("All three services agree");
-    expect(lab.calls().find((line) => line.startsWith("gh "))).toContain("context=runvo-deployed -f state=success");
+    expect(lab.calls().find((line) => line.startsWith("gh "))).toContain(
+      "context=runvo-deployed -f state=success",
+    );
     // Looking again still refuses the same approval even if the installed version is back at the old commit.
     lab.installed = from;
     expect((await lab.tick()).code).toBe(0);
@@ -304,87 +373,109 @@ test("an owner-approved, locally rehearsed run deploys once", () =>
     expect(lab.calls().filter((line) => line === "update")).toHaveLength(1);
   }));
 
-test.each(["refused", "stopped run", "stopped installation", "broader key", "forged output", "forged status", "off main", "older run", "different installed version"] as const)(
-  "%s cannot deploy",
-  (reason) =>
-    fixture(async (lab) => {
-      switch (reason) {
-        case "refused":
-          lab.run.steps = [{ ...lab.run.steps[0], name: "deploy", state: "succeeded", approval: { ...approval, answer: "rejected" } }];
-          break;
-        case "stopped run":
-          lab.run.state = "stopped";
-          break;
-        case "stopped installation":
-          lab.stop = true;
-          break;
-        case "broader key":
-          lab.may = "read_and_run";
-          break;
-        case "forged output":
-          lab.run.steps = [{ name: "deploy", state: "succeeded", output: approval }];
-          break;
-        case "forged status":
-          lab.lab = false;
-          break;
-        case "off main":
-          lab.onMain = false;
-          break;
-        case "older run":
-          lab.older = true;
-          break;
-        case "different installed version":
-          lab.installed = other;
-          break;
+test.each([
+  "refused",
+  "stopped run",
+  "stopped installation",
+  "broader key",
+  "forged output",
+  "forged status",
+  "off main",
+  "older run",
+  "different installed version",
+] as const)("%s cannot deploy", (reason) =>
+  fixture(async (lab) => {
+    switch (reason) {
+      case "refused":
+        lab.run.steps = [
+          {
+            ...lab.run.steps[0],
+            name: "deploy",
+            state: "succeeded",
+            approval: { ...approval, answer: "rejected" },
+          },
+        ];
+        break;
+      case "stopped run":
+        lab.run.state = "stopped";
+        break;
+      case "stopped installation":
+        lab.stop = true;
+        break;
+      case "broader key":
+        lab.may = "read_and_run";
+        break;
+      case "forged output":
+        lab.run.steps = [{ name: "deploy", state: "succeeded", output: approval }];
+        break;
+      case "forged status":
+        lab.lab = false;
+        break;
+      case "off main":
+        lab.onMain = false;
+        break;
+      case "older run":
+        lab.older = true;
+        break;
+      case "different installed version":
+        lab.installed = other;
+        break;
+    }
+    const result = await lab.tick();
+    const explanation = {
+      refused: undefined,
+      "stopped run": undefined,
+      "forged output": undefined,
+      "older run": undefined,
+      "stopped installation": "paused, stopped, locked or updating",
+      "broader key": 'may: "read"',
+      "forged status": "No successful rehearsal from this watcher",
+      "off main": "not on origin/main",
+      "different installed version": "installed version changed",
+    }[reason];
+    if (reason === "broader key") expect(result.error).toContain('may: "read"');
+    else {
+      expect(result.code).toBe(0);
+      if (explanation) {
+        expect(lab.log()).toContain(explanation);
+        expect(lab.calls()).toContainEqual(expect.stringContaining("notify -- Runvo deploy"));
+        expect(lab.calls()).toContainEqual(
+          expect.stringContaining("context=runvo-deployed -f state=failure"),
+        );
       }
-      const result = await lab.tick();
-      const explanation = {
-        refused: undefined,
-        "stopped run": undefined,
-        "forged output": undefined,
-        "older run": undefined,
-        "stopped installation": "paused, stopped, locked or updating",
-        "broader key": 'may: "read"',
-        "forged status": "No successful rehearsal from this watcher",
-        "off main": "not on origin/main",
-        "different installed version": "installed version changed",
-      }[reason];
-      if (reason === "broader key") expect(result.error).toContain('may: "read"');
-      else {
-        expect(result.code).toBe(0);
-        if (explanation) {
-          expect(lab.log()).toContain(explanation);
-          expect(lab.calls()).toContainEqual(expect.stringContaining("notify -- Runvo deploy"));
-          expect(lab.calls()).toContainEqual(expect.stringContaining("context=runvo-deployed -f state=failure"));
-        }
-      }
-      lab.stop = false;
-      lab.onMain = true;
-      if (reason === "different installed version") lab.installed = from;
-      if (["stopped installation", "off main", "different installed version"].includes(reason)) expect((await lab.tick()).code).toBe(0);
-      expect(lab.changes()).toEqual([]);
-      expect(lab.calls()).not.toContain("update");
-    }),
+    }
+    lab.stop = false;
+    lab.onMain = true;
+    if (reason === "different installed version") lab.installed = from;
+    if (["stopped installation", "off main", "different installed version"].includes(reason))
+      expect((await lab.tick()).code).toBe(0);
+    expect(lab.changes()).toEqual([]);
+    expect(lab.calls()).not.toContain("update");
+  }),
 );
 
-test.each(["before", "during", "after", "unclear"])("an interruption %s ./update is reconciled once or reported", (cut) =>
-  fixture(async (lab) => {
-    lab.cut = cut;
-    expect((await lab.tick()).code).not.toBe(0);
-    expect(lab.journal()).toContain('"intent"');
-    lab.cut = "";
-    expect((await lab.tick()).code).toBe(0);
-    expect((await lab.tick()).code).toBe(0);
-    if (cut === "unclear") {
-      expect(lab.changes()).toEqual([]);
-      expect(lab.log()).toContain("interrupted without a checkpoint");
-    } else {
-      expect(lab.installed).toBe(commit);
-      expect(lab.changes()).toEqual(["one"]);
-      expect(lab.log()).toContain("All three services agree");
-    }
-    expect(lab.calls().filter((line) => line === "update")).toHaveLength(cut === "during" ? 2 : 1);
-  }),
+test.each(["before", "during", "after", "unclear"])(
+  "an interruption %s ./update is reconciled once or reported",
+  (cut) =>
+    fixture(async (lab) => {
+      lab.cut = cut;
+      expect((await lab.tick()).code).not.toBe(0);
+      expect(lab.journal()).toContain('"intent"');
+      lab.cut = "";
+      expect((await lab.tick()).code).toBe(0);
+      expect((await lab.tick()).code).toBe(0);
+      if (cut === "unclear") {
+        expect(lab.changes()).toEqual([]);
+        expect(lab.log()).toContain("interrupted without a checkpoint");
+      } else {
+        expect(lab.installed).toBe(commit);
+        expect(lab.changes()).toEqual(["one"]);
+        expect(lab.log()).toContain("All three services agree");
+      }
+      expect(lab.calls().filter((line) => line === "update")).toHaveLength(
+        cut === "during" ? 2 : 1,
+      );
+    }),
 );
 
 test("Stop still withdraws an approval after Runvo resumes", () =>
@@ -409,7 +500,11 @@ test("off preserves the service and settings during an unfinished update", () =>
     lab.cut = "during";
     expect((await lab.tick()).code).not.toBe(0);
     const off = await lab.control("off");
-    expect(off).toMatchObject({ code: 1, mode: 0o600, error: expect.stringContaining("unfinished") });
+    expect(off).toMatchObject({
+      code: 1,
+      mode: 0o600,
+      error: expect.stringContaining("unfinished"),
+    });
     expect(lab.calls().some((line) => line.includes("systemctl --user stop"))).toBe(false);
     lab.cut = "";
     expect((await lab.tick()).code).toBe(0);
@@ -469,7 +564,10 @@ test("a service that keeps another version ends the waiting with a reason after 
 
 test("an approval works if the GitHub write was accepted before the watcher could save its reply", () =>
   fixture(async (lab) => {
-    lab.file(".runvo/deployer-state.json", JSON.stringify({ used: [], lab: { run: id, from, commit, state: "success" } }));
+    lab.file(
+      ".runvo/deployer-state.json",
+      JSON.stringify({ used: [], lab: { run: id, from, commit, state: "success" } }),
+    );
     expect((await lab.tick()).code).toBe(0);
     expect(lab.changes()).toEqual(["one"]);
   }));
@@ -482,29 +580,40 @@ test("a failed GitHub write is retried from the saved result without updating ag
     expect(lab.journal()).toContain('"reported":true');
     lab.statusFails = false;
     expect((await lab.tick()).code).toBe(0);
-    expect(lab.calls().filter((line) => line.includes("context=runvo-deployed -f state=success"))).toHaveLength(2);
+    expect(
+      lab.calls().filter((line) => line.includes("context=runvo-deployed -f state=success")),
+    ).toHaveLength(2);
     expect(lab.calls().filter((line) => line.startsWith("notify"))).toHaveLength(1);
     expect(lab.changes()).toEqual(["one"]);
   }));
 
-test.each(["success", "failure"] as const)("the watcher publishes rehearsal %s and removes the disposable installation", (result) =>
-  fixture(async (lab) => {
-    lab.file(".runvo/deployer-state.json", '{"used":[]}');
-    lab.run.state = "running";
-    lab.run.steps = [{ name: "rehearsal", state: "running" }];
-    if (result === "failure") lab.cut = "lab-fail";
-    const tick = await lab.tick();
-    expect(tick).toEqual({ code: 0, error: "" });
-    expect(lab.calls()).toContain("lab setup");
-    if (result === "success") {
-      expect(lab.read("smoke")).toBe("person.set_up\nperson.sign_in\n");
-      expect(lab.calls()).toContain("lab update");
-    } else expect(lab.calls()).not.toContain("lab update");
-    expect(lab.calls()).toContain("docker container rm -f -- fixture-container");
-    expect(lab.calls()).toContainEqual(expect.stringContaining("context=update-rehearsal -f state=" + result + " -f description=from " + from.slice(0, 12)));
-    expect(lab.calls()).toContainEqual(expect.stringContaining("#runvo-" + id));
-    expect(lab.changes()).toEqual([]);
-  }),
+test.each(["success", "failure"] as const)(
+  "the watcher publishes rehearsal %s and removes the disposable installation",
+  (result) =>
+    fixture(async (lab) => {
+      lab.file(".runvo/deployer-state.json", '{"used":[]}');
+      lab.run.state = "running";
+      lab.run.steps = [{ name: "rehearsal", state: "running" }];
+      if (result === "failure") lab.cut = "lab-fail";
+      const tick = await lab.tick();
+      expect(tick).toEqual({ code: 0, error: "" });
+      expect(lab.calls()).toContain("lab setup");
+      if (result === "success") {
+        expect(lab.read("smoke")).toBe("person.set_up\nperson.sign_in\n");
+        expect(lab.calls()).toContain("lab update");
+      } else expect(lab.calls()).not.toContain("lab update");
+      expect(lab.calls()).toContain("docker container rm -f -- fixture-container");
+      expect(lab.calls()).toContainEqual(
+        expect.stringContaining(
+          "context=update-rehearsal -f state=" +
+            result +
+            " -f description=from " +
+            from.slice(0, 12),
+        ),
+      );
+      expect(lab.calls()).toContainEqual(expect.stringContaining("#runvo-" + id));
+      expect(lab.changes()).toEqual([]);
+    }),
 );
 
 test(
@@ -531,10 +640,19 @@ test("a restarted watcher cleans a recorded working lab and publishes the interr
     lab.run.state = "running";
     lab.run.steps = [{ name: "rehearsal", state: "running" }];
     const label = "rehearsal-" + "0".repeat(24);
-    lab.file(".runvo/deployer-state.json", JSON.stringify({ used: [], lab: { run: id, label, from, commit, state: "working" } }));
+    lab.file(
+      ".runvo/deployer-state.json",
+      JSON.stringify({ used: [], lab: { run: id, label, from, commit, state: "working" } }),
+    );
     expect((await lab.tick()).code).toBe(0);
     expect(lab.calls()).toContainEqual(expect.stringContaining("label=runvo.test=" + label));
-    expect(lab.calls()).toContainEqual(expect.stringContaining("state=failure -f description=from " + from.slice(0, 12) + " — The rehearsal was interrupted"));
+    expect(lab.calls()).toContainEqual(
+      expect.stringContaining(
+        "state=failure -f description=from " +
+          from.slice(0, 12) +
+          " — The rehearsal was interrupted",
+      ),
+    );
     expect(lab.calls()).not.toContain("lab setup");
   }));
 
@@ -551,7 +669,9 @@ test(
       expect(lab.calls()).toContain("memory low");
       expect(lab.calls()).not.toContain("lab setup");
       expect((await tick).code).toBe(0);
-      expect(lab.calls()).toContainEqual(expect.stringContaining("context=update-rehearsal -f state=success"));
+      expect(lab.calls()).toContainEqual(
+        expect.stringContaining("context=update-rehearsal -f state=success"),
+      );
     }),
   20_000,
 );

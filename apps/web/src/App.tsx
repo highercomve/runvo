@@ -3,13 +3,30 @@ import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
 import { id, knowledgeKind, memoryState, toolName } from "@runvo/core";
 import { type Device, type KnowledgeFilters, scheduleAt } from "@runvo/screens";
-import { createRootRoute, createRoute, createRouter, Outlet, RouterProvider, redirect, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+  redirect,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AboutPage } from "./AboutPage";
 import { AgentsPage } from "./AgentsPage";
 import { BackupsPage } from "./BackupsPage";
 import { ChatPage } from "./ChatPage";
-import { BrandLogo, browserTimers, PageShell, PauseContext, ProblemsList, SetupReturnContext } from "./components";
+import {
+  BrandLogo,
+  browserTimers,
+  PageShell,
+  PauseContext,
+  ProblemsList,
+  SetupReturnContext,
+} from "./components";
 import { EditorPage, type EditorPageProps } from "./EditorPage";
 import { GoLivePage } from "./GoLivePage";
 import { HomePage } from "./HomePage";
@@ -35,7 +52,8 @@ import { useWatch, useWatched } from "./useScreen";
 
 function knowledgeFilters(search: Record<string, unknown>): KnowledgeFilters {
   const state = memoryState.safeParse(search.state).data;
-  const field = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 500) || undefined : undefined);
+  const field = (value: unknown) =>
+    typeof value === "string" ? value.trim().slice(0, 500) || undefined : undefined;
   return {
     words: field(search.words),
     kind: knowledgeKind.safeParse(search.kind).data,
@@ -58,24 +76,46 @@ function SavedAgentRoute({ client, name }: { client: Client; name?: string }) {
       onSaved={(saved) => {
         if (!name) void navigate({ to: "/agents/saved/view/$name", params: { name: saved } });
       }}
-      onPipeline={(projectId, pipelineId) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+      onPipeline={(projectId, pipelineId) =>
+        void navigate({
+          to: "/projects/$projectId/pipelines/$pipelineId",
+          params: { projectId, pipelineId },
+        })
+      }
     />
   );
 }
 
 function ProposalEditor({ proposalId, ...props }: EditorPageProps & { proposalId?: c.ProposalId }) {
   const { client, onHome, projectId, pipelineId } = props;
-  const proposal = useWatch(() => (proposalId ? client.watch("pipeline.proposal", { id: proposalId }) : undefined), [client, proposalId]);
+  const proposal = useWatch(
+    () => (proposalId ? client.watch("pipeline.proposal", { id: proposalId }) : undefined),
+    [client, proposalId],
+  );
   if (!proposalId) return <EditorPage {...props} />;
-  if (proposal.is === "ready" && "yaml" in proposal.value && proposal.value.project === projectId && proposal.value.pipeline === pipelineId) return <EditorPage {...props} proposal={proposal.value} />;
+  if (
+    proposal.is === "ready" &&
+    "yaml" in proposal.value &&
+    proposal.value.project === projectId &&
+    proposal.value.pipeline === pipelineId
+  )
+    return <EditorPage {...props} proposal={proposal.value} />;
   return (
     <PageShell onHome={onHome}>
-      {proposal.is === "loading" ? <p>Loading the proposal…</p> : proposal.is === "failed" ? <ProblemsList problems={proposal.problems} /> : <p>This proposal is unavailable here.</p>}
+      {proposal.is === "loading" ? (
+        <p>Loading the proposal…</p>
+      ) : proposal.is === "failed" ? (
+        <ProblemsList problems={proposal.problems} />
+      ) : (
+        <p>This proposal is unavailable here.</p>
+      )}
     </PageShell>
   );
 }
 
-const proposalSearch = (search: Record<string, unknown>) => ({ proposal: id<"proposal">().safeParse(search.proposal).data });
+const proposalSearch = (search: Record<string, unknown>) => ({
+  proposal: id<"proposal">().safeParse(search.proposal).data,
+});
 
 function useSetupReturn() {
   const search = useLocation({ select: (location) => location.searchStr });
@@ -103,9 +143,19 @@ function buildRouter(client: Client, device: Device) {
         <HomePage
           client={client}
           device={device}
-          onSetupProject={(id) => void navigate({ to: "/projects/$projectId/setup", params: { projectId: id } })}
-          onOpenProject={(id) => void navigate({ to: "/projects/$projectId", params: { projectId: id } })}
-          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
+          onSetupProject={(id) =>
+            void navigate({ to: "/projects/$projectId/setup", params: { projectId: id } })
+          }
+          onOpenProject={(id) =>
+            void navigate({ to: "/projects/$projectId", params: { projectId: id } })
+          }
+          onOpenRun={(id, step) =>
+            void navigate({
+              to: "/runs/$runId",
+              params: { runId: id },
+              search: step ? { step } : {},
+            })
+          }
           onOpenKeys={() => void navigate({ to: "/keys" })}
           onOpenSecrets={() => void navigate({ to: "/connections-and-secrets" })}
           onOpenRecovery={() => void navigate({ to: "/recovery-key" })}
@@ -118,11 +168,21 @@ function buildRouter(client: Client, device: Device) {
   const keysRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/keys",
-    validateSearch: (search: Record<string, unknown>) => ({ draft: keyPreparation.safeParse(search.draft).data, revoke: typeof search.revoke === "string" ? search.revoke : undefined }),
+    validateSearch: (search: Record<string, unknown>) => ({
+      draft: keyPreparation.safeParse(search.draft).data,
+      revoke: typeof search.revoke === "string" ? search.revoke : undefined,
+    }),
     component: function KeysRoute() {
       const navigate = useNavigate();
       const { draft, revoke } = keysRoute.useSearch();
-      return <KeysPage client={client} prepare={draft} revoke={revoke} onHome={() => void navigate({ to: "/" })} />;
+      return (
+        <KeysPage
+          client={client}
+          prepare={draft}
+          revoke={revoke}
+          onHome={() => void navigate({ to: "/" })}
+        />
+      );
     },
   });
   const secretsRoute = createRoute({
@@ -135,11 +195,18 @@ function buildRouter(client: Client, device: Device) {
       connection: typeof search.connection === "string" ? search.connection : undefined,
       kind: search.kind === "github" || search.kind === "gitlab" ? search.kind : undefined,
       deleteSecret: typeof search.deleteSecret === "string" ? search.deleteSecret : undefined,
-      deleteConnection: typeof search.deleteConnection === "string" ? search.deleteConnection : undefined,
+      deleteConnection:
+        typeof search.deleteConnection === "string" ? search.deleteConnection : undefined,
     }),
     component: function SecretsRoute() {
       const navigate = useNavigate();
-      return <SecretsPage client={client} prepare={secretsRoute.useSearch()} onHome={() => void navigate({ to: "/" })} />;
+      return (
+        <SecretsPage
+          client={client}
+          prepare={secretsRoute.useSearch()}
+          onHome={() => void navigate({ to: "/" })}
+        />
+      );
     },
   });
   const recoveryRoute = createRoute({
@@ -165,7 +232,9 @@ function buildRouter(client: Client, device: Device) {
     path: "/about",
     component: function AboutRoute() {
       const navigate = useNavigate();
-      return <AboutPage client={client} device={device} onHome={() => void navigate({ to: "/" })} />;
+      return (
+        <AboutPage client={client} device={device} onHome={() => void navigate({ to: "/" })} />
+      );
     },
   });
 
@@ -183,17 +252,33 @@ function buildRouter(client: Client, device: Device) {
     path: "/notifications",
     component: function NotificationsRoute() {
       const navigate = useNavigate();
-      return <NotificationsPage client={client} device={device} onHome={() => void navigate({ to: "/" })} />;
+      return (
+        <NotificationsPage
+          client={client}
+          device={device}
+          onHome={() => void navigate({ to: "/" })}
+        />
+      );
     },
   });
 
   const inboxRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/inbox",
-    validateSearch(search): { ask?: c.AskId; group?: c.AskId; proposal?: c.ProposalId; event?: string } {
+    validateSearch(search): {
+      ask?: c.AskId;
+      group?: c.AskId;
+      proposal?: c.ProposalId;
+      event?: string;
+    } {
       const parsed = id<"ask">().safeParse(search.ask);
       const group = id<"ask">().safeParse(search.group);
-      return { ...proposalSearch(search), ...(typeof search.event === "string" && { event: search.event }), ...(parsed.success && { ask: parsed.data }), ...(group.success && { group: group.data }) };
+      return {
+        ...proposalSearch(search),
+        ...(typeof search.event === "string" && { event: search.event }),
+        ...(parsed.success && { ask: parsed.data }),
+        ...(group.success && { group: group.data }),
+      };
     },
     component: function InboxRoute() {
       const navigate = useNavigate();
@@ -202,7 +287,13 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           device={device}
           onHome={() => void navigate({ to: "/" })}
-          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
+          onOpenRun={(id, step) =>
+            void navigate({
+              to: "/runs/$runId",
+              params: { runId: id },
+              search: step ? { step } : {},
+            })
+          }
           onOpenAgents={() => void navigate({ to: "/agents" })}
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           focus={inboxRoute.useSearch().ask}
@@ -217,7 +308,9 @@ function buildRouter(client: Client, device: Device) {
   const chatRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/chat",
-    validateSearch: (search: Record<string, unknown>) => ({ conversation: id<"conversation">().safeParse(search.conversation).data }),
+    validateSearch: (search: Record<string, unknown>) => ({
+      conversation: id<"conversation">().safeParse(search.conversation).data,
+    }),
     component: function ChatRoute() {
       const navigate = useNavigate();
       const { conversation } = chatRoute.useSearch();
@@ -229,7 +322,10 @@ function buildRouter(client: Client, device: Device) {
         },
         [router],
       );
-      const openRun = useCallback((id: c.RunId) => void navigate({ to: "/runs/$runId", params: { runId: id } }), [navigate]);
+      const openRun = useCallback(
+        (id: c.RunId) => void navigate({ to: "/runs/$runId", params: { runId: id } }),
+        [navigate],
+      );
       return (
         <ChatPage
           key={conversation ?? ""}
@@ -257,7 +353,9 @@ function buildRouter(client: Client, device: Device) {
           onOpenTools={() => void navigate({ to: "/agents/tools" })}
           onOpenSkills={() => void navigate({ to: "/agents/skills" })}
           onOpenSavedAgents={() => void navigate({ to: "/agents/saved" })}
-          onOpenTerminal={(terminalId) => void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })}
+          onOpenTerminal={(terminalId) =>
+            void navigate({ to: "/agents/sign-in/$terminalId", params: { terminalId } })
+          }
         />
       );
     },
@@ -307,7 +405,13 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           onHome={() => void navigate({ to: "/" })}
           onBack={() => void navigate({ to: "/agents" })}
-          onOpenTerminal={(terminalId, tool) => void navigate({ to: "/agents/tools/sign-in/$terminalId", params: { terminalId }, search: { tool, setupProject } })}
+          onOpenTerminal={(terminalId, tool) =>
+            void navigate({
+              to: "/agents/tools/sign-in/$terminalId",
+              params: { terminalId },
+              search: { tool, setupProject },
+            })
+          }
         />
       );
     },
@@ -338,7 +442,13 @@ function buildRouter(client: Client, device: Device) {
     path: "/agents/skills",
     component: function SkillsRoute() {
       const navigate = useNavigate();
-      return <SkillsPage client={client} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents" })} />;
+      return (
+        <SkillsPage
+          client={client}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/agents" })}
+        />
+      );
     },
   });
 
@@ -385,7 +495,12 @@ function buildRouter(client: Client, device: Device) {
           item={projectKnowledgeRoute.useSearch().item}
           version={projectKnowledgeRoute.useSearch().version}
           filters={projectKnowledgeRoute.useSearch()}
-          onLearningLog={(execution) => void navigate({ to: "/projects/$projectId/knowledge/learning/$execution", params: { projectId, execution } })}
+          onLearningLog={(execution) =>
+            void navigate({
+              to: "/projects/$projectId/knowledge/learning/$execution",
+              params: { projectId, execution },
+            })
+          }
           onIdeas={() => void navigate({ to: "/projects/$projectId/ideas", params: { projectId } })}
           onFilters={(search) => void navigate({ search })}
           onHome={() => void navigate({ to: "/" })}
@@ -407,14 +522,18 @@ function buildRouter(client: Client, device: Device) {
           client={client}
           project={id<"project">().parse(projectId)}
           execution={id<"execution">().parse(execution)}
-          onBack={() => void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })}
+          onBack={() =>
+            void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })
+          }
           onHome={() => void navigate({ to: "/" })}
         />
       );
     },
   });
 
-  const ideaSearch = (search: Record<string, unknown>) => ({ idea: id<"knowledge">().safeParse(search.idea).data });
+  const ideaSearch = (search: Record<string, unknown>) => ({
+    idea: id<"knowledge">().safeParse(search.idea).data,
+  });
   const globalIdeasRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/agents/ideas",
@@ -448,7 +567,9 @@ function buildRouter(client: Client, device: Device) {
           project={id<"project">().parse(projectId)}
           picked={projectIdeasRoute.useSearch().idea}
           show={(idea) => void navigate({ search: { idea } })}
-          onKnowledge={() => void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })}
+          onKnowledge={() =>
+            void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })
+          }
           onHome={() => void navigate({ to: "/" })}
           onRun={(runId) => void navigate({ to: "/runs/$runId", params: { runId } })}
         />
@@ -479,7 +600,14 @@ function buildRouter(client: Client, device: Device) {
     component: function TerminalSignInRoute() {
       const navigate = useNavigate();
       const { terminalId } = terminalSignInRoute.useParams();
-      return <TerminalSignInPage client={client} terminalId={terminalId} onHome={() => void navigate({ to: "/" })} onBack={() => void navigate({ to: "/agents" })} />;
+      return (
+        <TerminalSignInPage
+          client={client}
+          terminalId={terminalId}
+          onHome={() => void navigate({ to: "/" })}
+          onBack={() => void navigate({ to: "/agents" })}
+        />
+      );
     },
   });
 
@@ -494,11 +622,26 @@ function buildRouter(client: Client, device: Device) {
         <ProjectPage
           client={client}
           projectId={pid}
-          onOpenMemories={() => void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })}
+          onOpenMemories={() =>
+            void navigate({ to: "/projects/$projectId/knowledge", params: { projectId } })
+          }
           onHome={() => void navigate({ to: "/" })}
-          onNewPipeline={() => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId } })}
-          onOpenPipeline={(id) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } })}
-          onOpenRun={(id, step) => void navigate({ to: "/runs/$runId", params: { runId: id }, search: step ? { step } : {} })}
+          onNewPipeline={() =>
+            void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId } })
+          }
+          onOpenPipeline={(id) =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId",
+              params: { projectId, pipelineId: id },
+            })
+          }
+          onOpenRun={(id, step) =>
+            void navigate({
+              to: "/runs/$runId",
+              params: { runId: id },
+              search: step ? { step } : {},
+            })
+          }
         />
       );
     },
@@ -518,14 +661,25 @@ function buildRouter(client: Client, device: Device) {
             <p>There is no such project.</p>
           </PageShell>
         );
-      return <ProjectSetupPage key={projectId} client={client} device={device} project={project.data} onHome={onHome} />;
+      return (
+        <ProjectSetupPage
+          key={projectId}
+          client={client}
+          device={device}
+          project={project.data}
+          onHome={onHome}
+        />
+      );
     },
   });
 
   const newPipelineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/pipelines/new",
-    validateSearch: (search: Record<string, unknown>) => ({ ...proposalSearch(search), example: typeof search.example === "string" ? search.example : undefined }),
+    validateSearch: (search: Record<string, unknown>) => ({
+      ...proposalSearch(search),
+      example: typeof search.example === "string" ? search.example : undefined,
+    }),
     component: function NewPipelineRoute() {
       const navigate = useNavigate();
       const { projectId } = newPipelineRoute.useParams();
@@ -534,10 +688,22 @@ function buildRouter(client: Client, device: Device) {
       const onBack = () => void navigate({ to: "/projects/$projectId", params: { projectId } });
       const onSaved = (id: c.PipelineId, offer?: PipelineExample["offer"]) => {
         savedNotes.set(id, "Saved.");
-        void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id }, search: { offer } });
+        void navigate({
+          to: "/projects/$projectId/pipelines/$pipelineId",
+          params: { projectId, pipelineId: id },
+          search: { offer },
+        });
       };
-      const props = { client, device, projectId: projectId as c.ProjectId, onHome, onBackToProject: onBack, onOpenAgents: () => void navigate({ to: "/agents" }) };
-      if (proposal || example === "empty") return <ProposalEditor {...props} proposalId={proposal} onSaved={onSaved} />;
+      const props = {
+        client,
+        device,
+        projectId: projectId as c.ProjectId,
+        onHome,
+        onBackToProject: onBack,
+        onOpenAgents: () => void navigate({ to: "/agents" }),
+      };
+      if (proposal || example === "empty")
+        return <ProposalEditor {...props} proposalId={proposal} onSaved={onSaved} />;
       return (
         <NewPipelinePage
           key={projectId}
@@ -546,14 +712,26 @@ function buildRouter(client: Client, device: Device) {
           {...(example && { selected: example })}
           onHome={onHome}
           onBack={onBack}
-          onChoose={(name) => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId }, search: { proposal: undefined, example: name } })}
+          onChoose={(name) =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/new",
+              params: { projectId },
+              search: { proposal: undefined, example: name },
+            })
+          }
           editor={(copy) => (
             <EditorPage
               key={copy.name}
               {...props}
               example={copy}
               onSaved={(id) => onSaved(id, copy.offer)}
-              onBack={() => void navigate({ to: "/projects/$projectId/pipelines/new", params: { projectId }, search: { proposal: undefined, example: undefined } })}
+              onBack={() =>
+                void navigate({
+                  to: "/projects/$projectId/pipelines/new",
+                  params: { projectId },
+                  search: { proposal: undefined, example: undefined },
+                })
+              }
             />
           )}
         />
@@ -576,10 +754,18 @@ function buildRouter(client: Client, device: Device) {
           projectId={projectId as c.ProjectId}
           pipelineId={pipelineId as c.PipelineId}
           onHome={() => void navigate({ to: "/" })}
-          onBackToProject={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+          onBackToProject={() =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId",
+              params: { projectId, pipelineId },
+            })
+          }
           onSaved={(id) => {
             savedNotes.set(id, "Saved.");
-            void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId",
+              params: { projectId, pipelineId: id },
+            });
           }}
           onOpenAgents={() => void navigate({ to: "/agents" })}
         />
@@ -600,10 +786,18 @@ function buildRouter(client: Client, device: Device) {
           projectId={projectId as c.ProjectId}
           copyId={pipelineId as c.PipelineId}
           onHome={() => void navigate({ to: "/" })}
-          onBackToProject={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+          onBackToProject={() =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId",
+              params: { projectId, pipelineId },
+            })
+          }
           onSaved={(id) => {
             savedNotes.set(id, "Saved copy.");
-            void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId: id } });
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId",
+              params: { projectId, pipelineId: id },
+            });
           }}
           onOpenAgents={() => void navigate({ to: "/agents" })}
         />
@@ -614,7 +808,8 @@ function buildRouter(client: Client, device: Device) {
   const pipelineRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/projects/$projectId/pipelines/$pipelineId",
-    validateSearch: (search: Record<string, unknown>): { offer?: PipelineExample["offer"] } => (search.offer === "weekly" || search.offer === "pull_request" ? { offer: search.offer } : {}),
+    validateSearch: (search: Record<string, unknown>): { offer?: PipelineExample["offer"] } =>
+      search.offer === "weekly" || search.offer === "pull_request" ? { offer: search.offer } : {},
     component: function PipelineRoute() {
       const navigate = useNavigate();
       const { projectId, pipelineId } = pipelineRoute.useParams();
@@ -633,10 +828,28 @@ function buildRouter(client: Client, device: Device) {
           initialSavedNote={initialSavedNote}
           exampleOffer={pipelineRoute.useSearch().offer}
           onHome={() => void navigate({ to: "/" })}
-          onBackToProject={() => void navigate({ to: "/projects/$projectId", params: { projectId } })}
-          onEdit={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId/edit", params: { projectId, pipelineId } })}
-          onCopy={() => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId/copy", params: { projectId, pipelineId } })}
-          onOpenTrustedRepos={() => void navigate({ to: "/projects/$projectId", params: { projectId }, hash: "trusted-repos" })}
+          onBackToProject={() =>
+            void navigate({ to: "/projects/$projectId", params: { projectId } })
+          }
+          onEdit={() =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId/edit",
+              params: { projectId, pipelineId },
+            })
+          }
+          onCopy={() =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId/copy",
+              params: { projectId, pipelineId },
+            })
+          }
+          onOpenTrustedRepos={() =>
+            void navigate({
+              to: "/projects/$projectId",
+              params: { projectId },
+              hash: "trusted-repos",
+            })
+          }
           onSaved={() => {}}
           onStartedRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
         />
@@ -647,7 +860,8 @@ function buildRouter(client: Client, device: Device) {
   const runRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/runs/$runId",
-    validateSearch: (search): { step?: c.StepName } => (typeof search.step === "string" ? { step: search.step } : {}),
+    validateSearch: (search): { step?: c.StepName } =>
+      typeof search.step === "string" ? { step: search.step } : {},
     component: function RunRoute() {
       const navigate = useNavigate();
       const { runId } = runRoute.useParams();
@@ -660,10 +874,22 @@ function buildRouter(client: Client, device: Device) {
           step={runRoute.useSearch().step}
           onReview={(event) => void navigate({ to: "/inbox", search: { event } })}
           onHome={() => void navigate({ to: "/" })}
-          onOpenProject={(projectId) => void navigate({ to: "/projects/$projectId", params: { projectId } })}
-          onOpenPipeline={(projectId, pipelineId) => void navigate({ to: "/projects/$projectId/pipelines/$pipelineId", params: { projectId, pipelineId } })}
+          onOpenProject={(projectId) =>
+            void navigate({ to: "/projects/$projectId", params: { projectId } })
+          }
+          onOpenPipeline={(projectId, pipelineId) =>
+            void navigate({
+              to: "/projects/$projectId/pipelines/$pipelineId",
+              params: { projectId, pipelineId },
+            })
+          }
           onOpenIdea={({ id: idea, project: projectId }) => {
-            if (projectId) void navigate({ to: "/projects/$projectId/ideas", params: { projectId }, search: { idea } });
+            if (projectId)
+              void navigate({
+                to: "/projects/$projectId/ideas",
+                params: { projectId },
+                search: { idea },
+              });
             else void navigate({ to: "/agents/ideas", search: { idea } });
           }}
           onOpenRun={(id) => void navigate({ to: "/runs/$runId", params: { runId: id } })}
@@ -719,10 +945,18 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const router = useMemo(() => buildRouter(client, device), [client, device]);
   const [pauseError, setPauseError] = useState<string | undefined>(undefined);
   const openChatCards = status.is === "ready" ? (status.value.openChatCards ?? 0) : 0;
-  const openAsks = inbox.is === "ready" ? (inbox.value.openCount ?? inbox.value.items.length) + (inbox.value.textReviews?.length ?? 0) + (inbox.value.openSecretRequests ?? 0) : 0;
+  const openAsks =
+    inbox.is === "ready"
+      ? (inbox.value.openCount ?? inbox.value.items.length) +
+        (inbox.value.textReviews?.length ?? 0) +
+        (inbox.value.openSecretRequests ?? 0)
+      : 0;
   const needsBackupZone = status.is === "ready" && status.value.backupTimeZoneNeeded === true;
   useEffect(() => {
-    if (needsBackupZone) void client.call("system.backup_settings", { browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    if (needsBackupZone)
+      void client.call("system.backup_settings", {
+        browserTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
   }, [client, needsBackupZone]);
   const rawPaused = status.is === "ready" ? status.value.paused : undefined;
   const pausedUntil = rawPaused?.until;
@@ -731,7 +965,8 @@ function SignedInApp({ client, device }: { client: Client; device: Device }) {
   const stopping = status.is === "ready" ? status.value.stopping : undefined;
   const locked = status.is === "ready" ? status.value.locked : undefined;
   const standby = status.is === "ready" ? status.value.standby : undefined;
-  const problems = status.is === "ready" ? status.value.problems.map((problem) => problem.text) : [];
+  const problems =
+    status.is === "ready" ? status.value.problems.map((problem) => problem.text) : [];
 
   useEffect(() => {
     if (pausedUntil === undefined || expired) return;

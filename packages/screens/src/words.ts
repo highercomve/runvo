@@ -2,7 +2,10 @@ import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
 import type { Words } from "./interfaces";
 
-const stateLabels: Record<api.StepView["state"] | c.RunState, { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" }> = {
+const stateLabels: Record<
+  api.StepView["state"] | c.RunState,
+  { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" }
+> = {
   queued: { label: "Queued", tone: "quiet" },
   waiting: { label: "Waiting", tone: "quiet" },
   pending: { label: "Ready", tone: "quiet" },

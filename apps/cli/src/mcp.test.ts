@@ -22,6 +22,7 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     cli.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     cli.stdin.flush();
   };
+
   const receive = async () => {
     while (!pending.includes("\n")) {
       const part = await reader.read();
@@ -32,22 +33,39 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     pending = pending.slice(line.length + 1);
     return JSON.parse(line);
   };
-  const call = (id: number, name: string, args: object) => send(id, "tools/call", { name, arguments: args });
+
+  const call = (id: number, name: string, args: object) =>
+    send(id, "tools/call", { name, arguments: args });
   try {
-    send(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
-    expect(await receive()).toMatchObject({ id: 1, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "runvo", version: root.version } } });
+    send(1, "initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    });
+    expect(await receive()).toMatchObject({
+      id: 1,
+      result: {
+        protocolVersion: "2025-11-25",
+        capabilities: { tools: {} },
+        serverInfo: { name: "runvo", version: root.version },
+      },
+    });
     send(2, "tools/list");
     const listed = (await receive()).result.tools;
     expect(listed.map(({ name }: { name: string }) => name)).toContain("propose_pipeline");
     expect(listed.map(({ name }: { name: string }) => name)).toContain("request_secret");
     for (const { inputSchema } of listed) {
       expect(inputSchema.type).toBe("object");
-      for (const keyword of ["anyOf", "oneOf", "allOf"]) expect(Object.hasOwn(inputSchema, keyword)).toBe(false);
+      for (const keyword of ["anyOf", "oneOf", "allOf"])
+        expect(Object.hasOwn(inputSchema, keyword)).toBe(false);
     }
     const version = "io.modelcontextprotocol/protocolVersion";
     send(6, "tools/list", { _meta: { [version]: "1900-01-01" } });
     const mismatch = await receive();
-    expect(mismatch).toMatchObject({ id: 6, error: { code: -32022, data: { requested: "1900-01-01" } } });
+    expect(mismatch).toMatchObject({
+      id: 6,
+      error: { code: -32022, data: { requested: "1900-01-01" } },
+    });
     const supported = mismatch.error.data.supported;
     expect(supported).toContain("2026-07-28");
     send(7, "tools/list", { _meta: { [version]: supported[0] } });
@@ -68,21 +86,53 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
       { name: "verdict", state: "failed", reason: "exit code 1", words: "main moved." },
       { name: "lint", state: "failed", reason: "exit code 2", continuedAnyway: true },
     ];
-    const failed = { id: RUN, name: "Validate", title: "#56 Desktop app", state: "failed", trust: "trusted", progress };
-    server.answers["run.list"] = () => ({ items: [failed, { ...failed, trust: "untrusted", title: "outside", progress: [{ ...progress[0], words: "outside" }] }] });
+    const failed = {
+      id: RUN,
+      name: "Validate",
+      title: "#56 Desktop app",
+      state: "failed",
+      trust: "trusted",
+      progress,
+    };
+    server.answers["run.list"] = () => ({
+      items: [
+        failed,
+        {
+          ...failed,
+          trust: "untrusted",
+          title: "outside",
+          progress: [{ ...progress[0], words: "outside" }],
+        },
+      ],
+    });
     call(11, "list_runs", {});
     const runs = (await receive()).result.content[0].text;
     expect(JSON.parse(runs).items[0]).toMatchObject({ name: "Validate", title: "#56 Desktop app" });
-    expect(JSON.parse(runs).items[0].failed).toEqual([{ name: "verdict", reason: "exit code 1", words: "main moved." }]);
+    expect(JSON.parse(runs).items[0].failed).toEqual([
+      { name: "verdict", reason: "exit code 1", words: "main moved." },
+    ]);
     expect(runs).not.toContain("outside");
-    server.answers["run.inspect"] = () => ({ run: { id: RUN, state: "running" }, questions: [], needsOwner: false });
-    server.answers["run.page"] = ({ before }) => ({ text: before ? "older" : `newer ${KEY}`, ...(before ? {} : { next: "older" }) });
+    server.answers["run.inspect"] = () => ({
+      run: { id: RUN, state: "running" },
+      questions: [],
+      needsOwner: false,
+    });
+    server.answers["run.page"] = ({ before }) => ({
+      text: before ? "older" : `newer ${KEY}`,
+      ...(before ? {} : { next: "older" }),
+    });
     call(3, "read_step", { id: RUN, execution: execution(1) });
     const page = (await receive()).result.content[0].text;
     expect(page).toContain("newer");
     expect(page.includes(KEY)).toBe(false);
     const yaml = `version: 1\nname: Large pipeline\n# ${"λ".repeat(25_000)}\n`;
-    server.answers["pipeline.get"] = () => ({ id: RUN, project: RUN, version: 1, name: "Large pipeline", yaml });
+    server.answers["pipeline.get"] = () => ({
+      id: RUN,
+      project: RUN,
+      version: 1,
+      name: "Large pipeline",
+      yaml,
+    });
     let offset: number | undefined = 0;
     let combined = "";
     do {
@@ -96,18 +146,36 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     } while (offset !== undefined);
     expect(combined).toBe(yaml);
 
-    const steps = Array.from({ length: 60 }, (_, i) => ({ name: `Step ${i}`, detail: "λ".repeat(600) }));
-    const agents = Array.from({ length: 55 }, (_, i) => ({ agent: `Agent ${i}`, models: [{ name: "😀".repeat(400) }] }));
-    server.answers["run.inspect"] = () => ({ run: { id: RUN, state: "running", steps }, questions: [], needsOwner: false });
+    const steps = Array.from({ length: 60 }, (_, i) => ({
+      name: `Step ${i}`,
+      detail: "λ".repeat(600),
+    }));
+    const agents = Array.from({ length: 55 }, (_, i) => ({
+      agent: `Agent ${i}`,
+      models: [{ name: "😀".repeat(400) }],
+    }));
+    server.answers["run.inspect"] = () => ({
+      run: { id: RUN, state: "running", steps },
+      questions: [],
+      needsOwner: false,
+    });
     server.answers["pipeline.catalog"] = () => ({ agents });
     server.answers["pipeline.proposal"] = () => ({ problems: steps });
     server.answers["pipeline.propose"] = () => ({ id: RUN, state: "open", problems: steps });
     const logText = "漢".repeat(17_000);
     server.answers["run.page"] = () => ({ text: logText });
-    call(14, "propose_pipeline", { project: RUN, id: RUN, yaml, why: "Check the proposed pipeline." });
+    call(14, "propose_pipeline", {
+      project: RUN,
+      id: RUN,
+      yaml,
+      why: "Check the proposed pipeline.",
+    });
     const proposed = (await receive()).result;
     expect(proposed.isError).toBe(false);
-    expect(JSON.parse(proposed.content[0].text)).toMatchObject({ id: RUN, next: expect.stringContaining("get_proposal") });
+    expect(JSON.parse(proposed.content[0].text)).toMatchObject({
+      id: RUN,
+      next: expect.stringContaining("get_proposal"),
+    });
     for (const [name, input, field, expected] of [
       ["get_run", { id: RUN }, "steps", steps],
       ["pipeline_catalog", { project: RUN }, "agents", agents],
@@ -159,15 +227,24 @@ test("artifact download reports a key revoked after the artifact was listed", as
       const out = (value: unknown) => Response.json({ ok: true, value });
       if (path === "/api/system.status") return out({ api: 1, signedIn: !revoked });
       if (path === "/api/run.inspect") return out({ run: { id: RUN, state: "succeeded" } });
-      if (path === "/api/run.files") return out([{ id: RUN, name: "file.txt", size: 1, preview: "text" }]);
+      if (path === "/api/run.files")
+        return out([{ id: RUN, name: "file.txt", size: 1, preview: "text" }]);
       if (path === `/api/files/${RUN}`) revoked = true;
-      return Response.json({ ok: false, problems: [{ code: "signed_out", text: "Key revoked." }] }, { status: revoked ? 401 : 500 });
+      return Response.json(
+        { ok: false, problems: [{ code: "signed_out", text: "Key revoked." }] },
+        { status: revoked ? 401 : 500 },
+      );
     },
   });
   const address = `http://127.0.0.1:${server.port}`;
   try {
     await saveConnection(dir, { address, key: KEY });
-    const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_artifact", arguments: { id: RUN, name: "file.txt" } } });
+    const request = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "get_artifact", arguments: { id: RUN, name: "file.txt" } },
+    });
     const cli = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), "mcp"], {
       env: { ...process.env, RUNVO_CONFIG_DIR: dir },
       stdin: new Blob([request + "\n"]),
@@ -188,7 +265,11 @@ test("artifact download reports a key revoked after the artifact was listed", as
 test("a refusal names the page where the owner can change it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "runvo-mcp-pages-"));
   let text = "";
-  const server = Bun.serve({ port: 0, fetch: () => Response.json({ ok: false, problems: [{ code: "not_allowed", text }] }, { status: 403 }) });
+  const server = Bun.serve({
+    port: 0,
+    fetch: () =>
+      Response.json({ ok: false, problems: [{ code: "not_allowed", text }] }, { status: 403 }),
+  });
   const address = `http://127.0.0.1:${server.port}`;
   try {
     await saveConnection(dir, { address, key: KEY });
@@ -199,9 +280,20 @@ test("a refusal names the page where the owner can change it", async () => {
       ["The owner must review this untrusted run before starting it again.", `/runs/${RUN}`],
     ] as const) {
       text = refusal;
-      const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_run", arguments: { id: RUN } } });
-      const cli = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), "mcp"], { env: { ...process.env, RUNVO_CONFIG_DIR: dir }, stdin: new Blob([`${request}\n`]), stdout: "pipe" });
-      expect(JSON.parse(await new Response(cli.stdout).text()).result.content[0].text).toBe(`${refusal} The owner can review this in Runvo at ${address}${page}.`);
+      const request = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_run", arguments: { id: RUN } },
+      });
+      const cli = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), "mcp"], {
+        env: { ...process.env, RUNVO_CONFIG_DIR: dir },
+        stdin: new Blob([`${request}\n`]),
+        stdout: "pipe",
+      });
+      expect(JSON.parse(await new Response(cli.stdout).text()).result.content[0].text).toBe(
+        `${refusal} The owner can review this in Runvo at ${address}${page}.`,
+      );
       await cli.exited;
     }
   } finally {

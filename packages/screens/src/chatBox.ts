@@ -1,6 +1,24 @@
-import { CHAT_TEXT, type ChatFile, type ChatModel, type Choice, type Message, type OpenConversation, type Operations } from "@runvo/api";
+import {
+  CHAT_TEXT,
+  type ChatFile,
+  type ChatModel,
+  type Choice,
+  type Message,
+  type OpenConversation,
+  type Operations,
+} from "@runvo/api";
 import type { Client, Loaded } from "@runvo/client";
-import { type ConversationId, chatFileProblem, type FileId, type ModelChoice, ok, type Problem, type Result, refuse, utf8Length } from "@runvo/core";
+import {
+  type ConversationId,
+  chatFileProblem,
+  type FileId,
+  type ModelChoice,
+  ok,
+  type Problem,
+  type Result,
+  refuse,
+  utf8Length,
+} from "@runvo/core";
 import { box } from "./box";
 import { chatPreferenceKey, chatStatus } from "./chat";
 import { draftWithoutSecrets } from "./chatSecrets";
@@ -11,9 +29,17 @@ const LONG_PASTE = 5000;
 const AT_ONCE = 2;
 
 type Entry = BoxFile & { stop?(): void };
-type Sending = { request: string; text: string; files: FileId[]; choice?: NonNullable<Operations["chat.send"]["in"]["choice"]> };
+
+type Sending = {
+  request: string;
+  text: string;
+  files: FileId[];
+  choice?: NonNullable<Operations["chat.send"]["in"]["choice"]>;
+};
+
 /** An "Edit" whose answer isn't known yet, and what it put into the box. */
 type Editing = { request: string; message: string; text: string; files: FileId[] };
+
 type Draft = {
   text: string;
   files: Pick<BoxFile, "key" | "id" | "name" | "size" | "picture" | "state">[];
@@ -23,9 +49,17 @@ type Draft = {
   draftId?: ConversationId;
   selection?: ChatModel;
 };
+
 export const chatDraftName = (id?: ConversationId) => `chat-draft-${id ?? "new"}`;
 
-const isDraft = (value: unknown): value is Draft => typeof value === "object" && value !== null && "text" in value && typeof value.text === "string" && "files" in value && Array.isArray(value.files);
+const isDraft = (value: unknown): value is Draft =>
+  typeof value === "object" &&
+  value !== null &&
+  "text" in value &&
+  typeof value.text === "string" &&
+  "files" in value &&
+  Array.isArray(value.files);
+
 function readDraft(saved: string | undefined): Draft {
   try {
     const value: unknown = JSON.parse(saved ?? "");
@@ -35,16 +69,37 @@ function readDraft(saved: string | undefined): Draft {
   }
   return { text: "", files: [] };
 }
-const kept = ({ id, name, size, picture }: ChatFile): Entry => ({ key: id, id, name, size, picture: !!picture, state: "ready", sent: size, again: false });
-function parsedChoice({ agent, model, effort }: ModelChoice): Operations["chat.choose"]["in"]["choice"] | undefined {
-  if (agent === "claude" || agent === "codex" || agent === "agy") return { agent, model, ...(effort && { effort }) };
+
+const kept = ({ id, name, size, picture }: ChatFile): Entry => ({
+  key: id,
+  id,
+  name,
+  size,
+  picture: !!picture,
+  state: "ready",
+  sent: size,
+  again: false,
+});
+
+function parsedChoice({
+  agent,
+  model,
+  effort,
+}: ModelChoice): Operations["chat.choose"]["in"]["choice"] | undefined {
+  if (agent === "claude" || agent === "codex" || agent === "agy")
+    return { agent, model, ...(effort && { effort }) };
 }
+
 const lostText = "This file wasn't sent completely. Remove it and add it again.";
 
 export function openChatBox(
   client: Client,
   id: ConversationId | undefined,
-  { remember, newId, opened }: { remember: Device["remember"]; newId(): string; opened?(id: ConversationId): void },
+  {
+    remember,
+    newId,
+    opened,
+  }: { remember: Device["remember"]; newId(): string; opened?(id: ConversationId): void },
 ): ChatBoxScreen {
   const status = client.watch("system.status", {});
   const settings = client.watch("chat.settings", {});
@@ -55,7 +110,12 @@ export function openChatBox(
   let offConversation: (() => void) | undefined;
   let { text, sending, editing, opening, draftId, selection } = draft;
   let creating: Promise<Result<OpenConversation>> | undefined;
-  let files: Entry[] = draft.files.map((file) => ({ ...file, sent: 0, again: false, ...(file.state !== "ready" && { state: "failed", problem: lostText }) }));
+  let files: Entry[] = draft.files.map((file) => ({
+    ...file,
+    sent: 0,
+    again: false,
+    ...(file.state !== "ready" && { state: "failed", problem: lostText }),
+  }));
   /** Files of before, until the server says whether it still has them. */
   let unchecked = files.length > 0;
   let going = false;
@@ -66,7 +126,9 @@ export function openChatBox(
   let menu = false;
   /** False: the last choice was refused. */
   let choosing: Promise<boolean> | undefined;
-  /** The choice that was just pressed, until the conversation shows another one than it did then. */
+  /**
+   * The choice that was just pressed, until the conversation shows another one than it did then.
+   */
   let picked: { model: ChatModel; instead: string } | undefined;
   let finishing: Promise<Result<null>> | undefined;
   let closed = false;
@@ -77,7 +139,10 @@ export function openChatBox(
     const view = conversation?.now();
     return view?.is === "ready" ? view.value : undefined;
   };
-  const same = (model: ModelChoice | undefined) => JSON.stringify([model?.agent, model?.model, model?.effort]);
+
+  const same = (model: ModelChoice | undefined) =>
+    JSON.stringify([model?.agent, model?.model, model?.effort]);
+
   const setup = () => {
     const view = settings.now();
     return view?.is === "ready" ? view.value : undefined;
@@ -86,34 +151,66 @@ export function openChatBox(
   function blocked(view: OpenConversation | undefined) {
     const health = status.now();
     if (health.is === "ready" && health.value.locked) return "Runvo is locked.";
-    if (health.is === "ready" && health.value.standby) return "This is a restored copy. Go live first.";
+    if (health.is === "ready" && health.value.standby)
+      return "This is a restored copy. Go live first.";
     if (health.is === "ready" && health.value.updating) return "Runvo is being updated.";
-    return id ? view?.problem : !modelNow() ? "Connect an agent to send a message." : selection ? undefined : setup()?.problem;
+    return id
+      ? view?.problem
+      : !modelNow()
+        ? "Connect an agent to send a message."
+        : selection
+          ? undefined
+          : setup()?.problem;
   }
+
   function menuNow() {
     const view = settings.now();
     const model = modelNow();
-    const agents: Loaded<MenuAgent[]> = view.is === "ready" ? { ...view, value: view.value.agents.map((agent) => ({ ...agent, models: choices.get(agent.agent) ?? { is: "loading" } })) } : view;
+    const agents: Loaded<MenuAgent[]> =
+      view.is === "ready"
+        ? {
+            ...view,
+            value: view.value.agents.map((agent) => ({
+              ...agent,
+              models: choices.get(agent.agent) ?? { is: "loading" },
+            })),
+          }
+        : view;
     const offered = choices.get(model?.agent ?? "");
     return {
       agents,
-      efforts: (offered?.is === "ready" && offered.value.find(({ id }) => id === model?.model)?.efforts) || [],
+      efforts:
+        (offered?.is === "ready" && offered.value.find(({ id }) => id === model?.model)?.efforts) ||
+        [],
     };
   }
+
   function read() {
     const view = open();
     const empty = !text.trim() && !files.length;
-    const tooLong = text.length > CHAT_TEXT ? `This text has ${text.length} characters. A message can have at most ${CHAT_TEXT}; attach the rest as a file.` : undefined;
+    const tooLong =
+      text.length > CHAT_TEXT
+        ? `This text has ${text.length} characters. A message can have at most ${CHAT_TEXT}; attach the rest as a file.`
+        : undefined;
     const problem = blocked(view) ?? tooLong;
     const currentMenu = menuNow();
     return {
       text,
       files: files.map(({ stop: _, ...file }) => file),
-      waiting: (view?.messages ?? []).flatMap((message) => (message.state === "waiting" && message.from !== "runvo" && view ? [{ message, status: chatStatus(message, view) }] : [])),
+      waiting: (view?.messages ?? []).flatMap((message) =>
+        message.state === "waiting" && message.from !== "runvo" && view
+          ? [{ message, status: chatStatus(message, view) }]
+          : [],
+      ),
       button: view?.working && empty ? ("stop" as const) : ("send" as const),
       alsoStop: !!view?.working && !empty && !text.trim(),
       empty,
-      canSend: (id ? !!view : !!modelNow()) && !going && !empty && !problem && files.every(({ state }) => state === "ready"),
+      canSend:
+        (id ? !!view : !!modelNow()) &&
+        !going &&
+        !empty &&
+        !problem &&
+        files.every(({ state }) => state === "ready"),
       stopping,
       askStop: askStop && !!view?.working && empty,
       longPaste: paste !== "",
@@ -130,16 +227,27 @@ export function openChatBox(
   function save() {
     const kept: Draft = {
       text: draftWithoutSecrets(text),
-      files: files.map(({ key, id, name, size, picture, state }) => ({ key, id, name, size, picture, state })),
+      files: files.map(({ key, id, name, size, picture, state }) => ({
+        key,
+        id,
+        name,
+        size,
+        picture,
+        state,
+      })),
       sending: sending && draftWithoutSecrets(sending.text) === sending.text ? sending : undefined,
       editing,
       opening,
       draftId,
       selection,
     };
-    remember.set(name, text || files.length || sending || editing || selection ? JSON.stringify(kept) : "");
+    remember.set(
+      name,
+      text || files.length || sending || editing || selection ? JSON.stringify(kept) : "",
+    );
     update();
   }
+
   const change = (key: string, more: Partial<Entry>) => {
     files = files.map((file) => (file.key === key ? { ...file, ...more } : file));
   };
@@ -151,6 +259,7 @@ export function openChatBox(
     sending = undefined;
     save();
   }
+
   function finishSent(to: ConversationId, mine: Sending) {
     problems = [];
     if (id) return sent(mine);
@@ -164,12 +273,15 @@ export function openChatBox(
     remember.set(name, "");
     if (!closed) opened?.(to);
   }
+
   /** The reply was lost, but the server kept the message. */
   function reconcileSent(view: OpenConversation) {
-    if (!sending || going || !view.messages.some(({ request }) => request === sending?.request)) return false;
+    if (!sending || going || !view.messages.some(({ request }) => request === sending?.request))
+      return false;
     finishSent(view.id, sending);
     return true;
   }
+
   function checkConversation() {
     const view = conversation?.now();
     if (view?.is === "ready" && !view.old) {
@@ -180,23 +292,36 @@ export function openChatBox(
         const there = new Map(view.value.unsent.map((file) => [file.id, file]));
         for (const { key, id, state, bytes } of files) {
           const found = id && there.get(id);
-          if (found && state === "failed" && bytes === undefined) change(key, { ...kept(found), key, problem: undefined });
-          else if (unchecked && !found && state === "ready") change(key, { state: "failed", problem: "This file isn't on the server any more. Remove it and add it again." });
+          if (found && state === "failed" && bytes === undefined)
+            change(key, { ...kept(found), key, problem: undefined });
+          else if (unchecked && !found && state === "ready")
+            change(key, {
+              state: "failed",
+              problem: "This file isn't on the server any more. Remove it and add it again.",
+            });
         }
         unchecked = false;
       }
       if (picked && !choosing && same(view.value.model) !== picked.instead) picked = undefined;
     }
-    if (!id && !going && view?.is === "failed" && view.problems.some(({ code }) => code === "not_found")) expiredDraft();
+    if (
+      !id &&
+      !going &&
+      view?.is === "failed" &&
+      view.problems.some(({ code }) => code === "not_found")
+    )
+      expiredDraft();
     if (!view || (view.is === "ready" && !view.value.working)) askStop = false;
     update();
   }
+
   function watchConversation(to: ConversationId | undefined) {
     offConversation?.();
     conversation?.close();
     conversation = to ? watchChat(to) : undefined;
     offConversation = conversation?.changed(checkConversation);
   }
+
   function expiredDraft() {
     watchConversation(undefined);
     draftId = undefined;
@@ -205,11 +330,20 @@ export function openChatBox(
     for (const file of files) {
       if (!file.id) continue;
       file.stop?.();
-      change(file.key, { id: undefined, state: "failed", again: file.bytes !== undefined, problem: "This file is no longer on the server. Add it again." });
+      change(file.key, {
+        id: undefined,
+        state: "failed",
+        again: file.bytes !== undefined,
+        problem: "This file is no longer on the server. Add it again.",
+      });
     }
     save();
   }
-  /** Asks again each time the menu opens or the agents change. One that failed waits for the menu, since asking changes the agents too. */
+
+  /**
+   * Asks again each time the menu opens or the agents change. One that failed waits for the menu,
+   * since asking changes the agents too.
+   */
   function checkSettings() {
     const view = settings.now();
     if (menu && view.is === "ready")
@@ -221,7 +355,12 @@ export function openChatBox(
           void client.call("agent.choices", { login }).then((result) => {
             asking.delete(agent);
             if (closed) return;
-            choices.set(agent, result.ok ? { is: "ready", value: result.value.models, old: false } : { is: "failed", problems: result.problems });
+            choices.set(
+              agent,
+              result.ok
+                ? { is: "ready", value: result.value.models, old: false }
+                : { is: "failed", problems: result.problems },
+            );
             update();
           });
         }
@@ -258,13 +397,20 @@ export function openChatBox(
       });
     }
   }
+
   async function put(file: Entry) {
     const { key } = file;
     const there = () => !closed && files.some((one) => one.key === key);
     const failed = (problems: Problem[]) => {
       if (!there()) return;
       // Announced once more only if the server doesn't know it any longer.
-      change(key, { state: "failed", problem: problems[0]?.text, stop: undefined, again: true, ...(problems[0]?.code === "not_found" && { id: undefined }) });
+      change(key, {
+        state: "failed",
+        problem: problems[0]?.text,
+        stop: undefined,
+        again: true,
+        ...(problems[0]?.code === "not_found" && { id: undefined }),
+      });
       save();
     };
     let { id: mine } = file;
@@ -272,9 +418,14 @@ export function openChatBox(
       const to = id ?? (await ensureDraft());
       if (!to) return failed(problems);
       if (!there()) return;
-      const announced = await client.call("chat.upload", { to, name: file.name, size: file.size }, newId());
+      const announced = await client.call(
+        "chat.upload",
+        { to, name: file.name, size: file.size },
+        newId(),
+      );
       if (!announced.ok) {
-        if (!id && draftId === to && announced.problems.some(({ code }) => code === "not_found")) expiredDraft();
+        if (!id && draftId === to && announced.problems.some(({ code }) => code === "not_found"))
+          expiredDraft();
         return failed(announced.problems);
       }
       mine = announced.value.id;
@@ -295,12 +446,14 @@ export function openChatBox(
     change(key, { ...kept(answer.value), key, bytes: file.bytes, stop: undefined });
     save();
   }
+
   function begin(key: string) {
     change(key, { state: "sending", sent: 0, problem: undefined, again: false });
     queue.push(key);
     save();
     next();
   }
+
   function add(list: NewFile[]) {
     problems = [];
     for (const file of list) {
@@ -314,6 +467,7 @@ export function openChatBox(
     }
     update();
   }
+
   /** One question to the server about this conversation; its problems are shown at the box. */
   async function ask<T>(call: () => Promise<Result<T>>) {
     problems = [];
@@ -323,6 +477,7 @@ export function openChatBox(
     update();
     return result;
   }
+
   function chosen(call: () => Promise<boolean>) {
     const mine = (choosing ?? Promise.resolve(true)).then(call).then((good) => {
       if (choosing === mine) {
@@ -336,6 +491,7 @@ export function openChatBox(
     update();
     return mine.then(() => {});
   }
+
   async function ensureDraft() {
     if (draftId) return draftId;
     opening ??= newId();
@@ -358,12 +514,18 @@ export function openChatBox(
     }
     return draftId;
   }
-  /** Safe to repeat. Only a sure "no" takes back what "Edit" put into the box; without an answer the message may be here or there. */
+
+  /**
+   * Safe to repeat. Only a sure "no" takes back what "Edit" put into the box; without an answer the
+   * message may be here or there.
+   */
   function finishEdit() {
     finishing ??= (async () => {
       if (!editing || !id) return ok(null);
       const { request, message, text: added, files: ids } = editing;
-      const result = await ask(() => client.call("chat.pending", { id, message, action: "edit" }, request));
+      const result = await ask(() =>
+        client.call("chat.pending", { id, message, action: "edit" }, request),
+      );
       if (!result.ok && result.problems[0]?.code === "unavailable") return result;
       editing = undefined;
       if (!result.ok) {
@@ -441,13 +603,30 @@ export function openChatBox(
         if ((await choosing) === false) return;
         // Sent before the server let go of the old message, its text could arrive twice.
         if (editing && !(await finishEdit()).ok) return;
-        const repeated = sending && sending.text === what.text && sending.files.join() === what.files.join();
-        const mine: Sending = { ...what, request: repeated && sending ? sending.request : newId(), choice: (repeated && sending?.choice) || choice };
+        const repeated =
+          sending && sending.text === what.text && sending.files.join() === what.files.join();
+        const mine: Sending = {
+          ...what,
+          request: repeated && sending ? sending.request : newId(),
+          choice: (repeated && sending?.choice) || choice,
+        };
         sending = mine;
         paste = "";
         save();
         const submit = (to: ConversationId) =>
-          ask(() => client.call("chat.send", { to, text: mine.text, choice: mine.choice, ...(mine.files.length && { files: mine.files }), ...(now && { now }) }, mine.request));
+          ask(() =>
+            client.call(
+              "chat.send",
+              {
+                to,
+                text: mine.text,
+                choice: mine.choice,
+                ...(mine.files.length && { files: mine.files }),
+                ...(now && { now }),
+              },
+              mine.request,
+            ),
+          );
         const to = id ?? (await ensureDraft());
         if (!to || closed) return;
         const result = await submit(to);
@@ -463,7 +642,12 @@ export function openChatBox(
         going = false;
         const latest = conversation?.now();
         if (!closed && latest?.is === "ready" && !latest.old) reconcileSent(latest.value);
-        if (!id && latest?.is === "failed" && latest.problems.some(({ code }) => code === "not_found")) expiredDraft();
+        if (
+          !id &&
+          latest?.is === "failed" &&
+          latest.problems.some(({ code }) => code === "not_found")
+        )
+          expiredDraft();
         update();
       }
     },
@@ -491,7 +675,10 @@ export function openChatBox(
     },
     async pending(message: Message, action) {
       if (!id) return;
-      if (action !== "edit") return void (await ask(() => client.call("chat.pending", { id, message: message.id, action })));
+      if (action !== "edit")
+        return void (await ask(() =>
+          client.call("chat.pending", { id, message: message.id, action }),
+        ));
       if (editing && !(await finishEdit()).ok) return;
       const back = message.files ?? [];
       const all: { size: number }[] = [...files];
@@ -500,18 +687,26 @@ export function openChatBox(
         if (problem) return this.refuse(`${problem} Remove some from the box first.`);
         all.push(file);
       }
-      const old = message.parts.flatMap((part) => (part.is === "text" ? [part.markdown] : [])).join("\n\n");
+      const old = message.parts
+        .flatMap((part) => (part.is === "text" ? [part.markdown] : []))
+        .join("\n\n");
       const added = old.trim() && text.trim() ? `${old}\n\n` : old;
       // Kept here first, so that nothing is lost if this page ends now.
       text = added + text;
       files = [...back.map(kept), ...files];
-      editing = { request: newId(), message: message.id, text: added, files: back.map(({ id }) => id) };
+      editing = {
+        request: newId(),
+        message: message.id,
+        text: added,
+        files: back.map(({ id }) => id),
+      };
       save();
       await finishEdit();
     },
     openMenu(show) {
       menu = show;
-      if (!show) for (const [agent, models] of choices) if (models.is === "failed") choices.delete(agent);
+      if (!show)
+        for (const [agent, models] of choices) if (models.is === "failed") choices.delete(agent);
       checkSettings();
     },
     choose(choice: ModelChoice) {
@@ -521,16 +716,20 @@ export function openChatBox(
       const effort = choice.effort;
       const offered = choices.get(agent);
       const fromLogin = setup()?.agents.find((item) => item.agent === agent)?.defaultModel;
-      const name = (offered?.is === "ready" && offered.value.find(({ id }) => id === model)?.name) || (fromLogin?.model === model ? fromLogin.name : model);
+      const name =
+        (offered?.is === "ready" && offered.value.find(({ id }) => id === model)?.name) ||
+        (fromLogin?.model === model ? fromLogin.name : model);
       const named = { agent, model, name, ...(effort && { effort }) };
       if (!id) {
         selection = named;
         save();
       } else picked = { model: named, instead: same(open()?.model) };
       return chosen(async () => {
-        if (id && !(await ask(() => client.call("chat.choose", { id, choice: parsed }))).ok) return false;
+        if (id && !(await ask(() => client.call("chat.choose", { id, choice: parsed }))).ok)
+          return false;
         const kept = setup()?.preferences?.[chatPreferenceKey(parsed)];
-        if (kept?.effort !== effort) await ask(() => client.call("chat.preference", { choice: parsed }));
+        if (kept?.effort !== effort)
+          await ask(() => client.call("chat.preference", { choice: parsed }));
         return true;
       });
     },
@@ -539,13 +738,17 @@ export function openChatBox(
       if (parsed) await ask(() => client.call("chat.preference", { choice: parsed, favorite }));
     },
     async accept({ login, candidate }, accept) {
-      if (login && candidate) await ask(() => client.call("agent.accept", { login, candidate, accept }));
+      if (login && candidate)
+        await ask(() => client.call("agent.accept", { login, candidate, accept }));
     },
     async signIn(agent) {
       const view = settings.now();
-      const found = view.is === "ready" ? view.value.agents.find((one) => one.agent === agent) : undefined;
+      const found =
+        view.is === "ready" ? view.value.agents.find((one) => one.agent === agent) : undefined;
       if (!found) return;
-      const result = await ask(() => client.call("agent.sign_in", { agent: found.agent, login: found.login, main: true }));
+      const result = await ask(() =>
+        client.call("agent.sign_in", { agent: found.agent, login: found.login, main: true }),
+      );
       return result.ok ? result.value.terminal : undefined;
     },
   };

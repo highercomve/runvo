@@ -1,7 +1,14 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { chromium, type Page } from "@playwright/test";
-import { type SetupChoices, type SetupSave, type SetupState, setupChoices, setupEndings, setupPipelines } from "@runvo/api";
+import {
+  type SetupChoices,
+  type SetupSave,
+  type SetupState,
+  setupChoices,
+  setupEndings,
+  setupPipelines,
+} from "@runvo/api";
 import { id } from "@runvo/core";
 
 setDefaultTimeout(30_000);
@@ -15,12 +22,31 @@ const trigger = id<"trigger">().parse("01900000-0000-7000-8000-000000000011");
 const path = `/projects/${project}/setup`;
 const repository = "https://github.com/team/site";
 const address = `https://hooks.example/hooks/${trigger}`;
-const waitingForAddress = { state: "manual" as const, events: ["pull_request"], reason: "Give Runvo a public HTTPS webhook address. Set RUNVO_HOOKS_ADDRESS." };
+const waitingForAddress = {
+  state: "manual" as const,
+  events: ["pull_request"],
+  reason: "Give Runvo a public HTTPS webhook address. Set RUNVO_HOOKS_ADDRESS.",
+};
 const dist = join(import.meta.dir, "../dist");
 
 async function withSetup(
-  initial: { existing?: boolean; missingConnection?: boolean; privateRepository?: boolean; width?: number; dark?: boolean; screening?: Promise<void> },
-  run: (page: Page, fixture: { origin: string; calls: string[]; submitted: SetupChoices[]; completeWebhook(): void }) => Promise<void>,
+  initial: {
+    existing?: boolean;
+    missingConnection?: boolean;
+    privateRepository?: boolean;
+    width?: number;
+    dark?: boolean;
+    screening?: Promise<void>;
+  },
+  run: (
+    page: Page,
+    fixture: {
+      origin: string;
+      calls: string[];
+      submitted: SetupChoices[];
+      completeWebhook(): void;
+    },
+  ) => Promise<void>,
 ) {
   let made = Boolean(initial.existing || initial.missingConnection);
   let saved = false;
@@ -37,6 +63,7 @@ async function withSetup(
     const n = ++number;
     stream?.enqueue(`id: ${n}\ndata: ${JSON.stringify({ number: n, is: "changed", what })}\n\n`);
   };
+
   const current = () =>
     ({
       choices: {
@@ -58,19 +85,39 @@ async function withSetup(
         endings: setupEndings,
       },
       needs: [
-        { part: "connection", ready: connected, detail: "Add an active GitHub connection for this repository.", where: "Settings" },
-        { part: "credentials", ready: trusted, detail: "Choose the GitHub owner’s writing credential.", where: "Settings" },
+        {
+          part: "connection",
+          ready: connected,
+          detail: "Add an active GitHub connection for this repository.",
+          where: "Settings",
+        },
+        {
+          part: "credentials",
+          ready: trusted,
+          detail: "Choose the GitHub owner’s writing credential.",
+          where: "Settings",
+        },
       ],
       notificationsConfigured: Boolean(initial.existing || settings.notifications),
       pipelines: Object.fromEntries(
         setupPipelines
-          .filter((role) => (saved || initial.existing) && (settings.pipelines ?? setupPipelines).includes(role))
-          .map((role) => [role, { id: ids[role], on: true, edited: role === "build" && Boolean(initial.existing) }]),
+          .filter(
+            (role) =>
+              (saved || initial.existing) && (settings.pipelines ?? setupPipelines).includes(role),
+          )
+          .map((role) => [
+            role,
+            { id: ids[role], on: true, edited: role === "build" && Boolean(initial.existing) },
+          ]),
       ),
       triggers:
         saved || initial.existing
           ? {
-              validationTrigger: { id: trigger, on: Boolean(settings.validationTrigger), settings: {} },
+              validationTrigger: {
+                id: trigger,
+                on: Boolean(settings.validationTrigger),
+                settings: {},
+              },
               fixTrigger: { id: fixTrigger, on: Boolean(settings.fixTrigger), settings: {} },
             }
           : {},
@@ -79,30 +126,61 @@ async function withSetup(
           webhook: initial.existing
             ? waitingForAddress
             : finalHook
-              ? { state: "manual", address, events: ["pull_request"], reason: "The GitHub connection needs Webhooks write permission." }
+              ? {
+                  state: "manual",
+                  address,
+                  events: ["pull_request"],
+                  reason: "The GitHub connection needs Webhooks write permission.",
+                }
               : { state: "pending", address, events: ["pull_request"] },
         }),
       provider: "GitHub pull requests. GitLab merge requests are not supported.",
     }) satisfies SetupState;
+
   const report = (input: SetupChoices): SetupSave => {
     const choices = { ...current().choices, ...input };
     const parts = choices.pipelines ?? [];
-    const verified = Boolean(choices.repository && (trusted || (!initial.privateRepository && connected)));
+    const verified = Boolean(
+      choices.repository && (trusted || (!initial.privateRepository && connected)),
+    );
     const validationOn = Boolean(choices.validationTrigger && parts.includes("validate"));
-    const fixOn = Boolean(choices.fixTrigger && parts.includes("fix") && parts.includes("validate"));
+    const fixOn = Boolean(
+      choices.fixTrigger && parts.includes("fix") && parts.includes("validate"),
+    );
     const status = saved || initial.existing ? "unchanged" : "made";
     const changes: SetupSave["changes"] = [
-      verified ? { part: "repository", status: trusted ? "unchanged" : "made" } : { part: "repository", status: "skipped", reason: "GitHub did not verify the repository." },
+      verified
+        ? { part: "repository", status: trusted ? "unchanged" : "made" }
+        : {
+            part: "repository",
+            status: "skipped",
+            reason: "GitHub did not verify the repository.",
+          },
       ...setupPipelines.map((part): SetupSave["changes"][number] => {
         if (!parts.includes(part)) return { part, status: "skipped", reason: "Left out of setup." };
-        if (!verified) return { part, status: "skipped", reason: "Verify a GitHub repository first.", field: "repository" };
-        if (part === "build" && initial.existing) return { part, status: "skipped", id: pipeline, reason: "This pipeline was edited by hand." };
+        if (!verified)
+          return {
+            part,
+            status: "skipped",
+            reason: "Verify a GitHub repository first.",
+            field: "repository",
+          };
+        if (part === "build" && initial.existing)
+          return {
+            part,
+            status: "skipped",
+            id: pipeline,
+            reason: "This pipeline was edited by hand.",
+          };
         return { part, status, id: ids[part] };
       }),
       { part: "validationTrigger", status: validationOn && verified ? status : "skipped" },
       { part: "fixTrigger", status: fixOn && verified ? status : "skipped" },
       { part: "browser", status: input.notifications?.browser ? "made" : "unchanged" },
-      { part: "webhook", status: !validationOn || !verified || initial.existing ? "skipped" : status },
+      {
+        part: "webhook",
+        status: !validationOn || !verified || initial.existing ? "skipped" : status,
+      },
     ];
     const webhook = current().webhook ?? { state: "pending" as const, events: ["pull_request"] };
     return {
@@ -119,7 +197,13 @@ async function withSetup(
       ),
       triggers: [
         { part: "validationTrigger", pipeline: "validate", on: validationOn, settings: {} },
-        { part: "fixTrigger", pipeline: "fix", on: fixOn, settings: {}, sourcePipeline: "validate" },
+        {
+          part: "fixTrigger",
+          pipeline: "fix",
+          on: fixOn,
+          settings: {},
+          sourcePipeline: "validate",
+        },
       ],
       permissions: ["GitHub connection: Webhooks write"],
       ...(validationOn && verified && { webhook }),
@@ -152,7 +236,13 @@ async function withSetup(
         const row = { id: project, name: "Website", paused: false, running: 0, asks: 0 };
         switch (action) {
           case "system.status":
-            return ok({ version: "0.1.0", api: 1, signedIn: true, recoveryConfirmed: true, problems: [] });
+            return ok({
+              version: "0.1.0",
+              api: 1,
+              signedIn: true,
+              recoveryConfirmed: true,
+              problems: [],
+            });
           case "system.settings":
             return ok({});
           case "person.me":
@@ -174,7 +264,19 @@ async function withSetup(
           case "notification.webhook_list":
             return ok({ addresses: [], pipelines: [], standby: false });
           case "project.setup_look":
-            if (!trusted) return Response.json({ ok: false, problems: [{ code: "not_allowed", text: "Add this GitHub repository to the trusted list first." }] }, { status: 403 });
+            if (!trusted)
+              return Response.json(
+                {
+                  ok: false,
+                  problems: [
+                    {
+                      code: "not_allowed",
+                      text: "Add this GitHub repository to the trusted list first.",
+                    },
+                  ],
+                },
+                { status: 403 },
+              );
             return ok({ install: "npm ci", checks: [{ name: "test", command: "npm test" }] });
           case "project.setup_preview": {
             const { input } = await request.json();
@@ -185,7 +287,11 @@ async function withSetup(
             const choices = setupChoices.parse((await request.json()).input.choices);
             submitted.push(choices);
             const result = report(choices);
-            if (result.changes.some(({ part, status }) => part === "repository" && status !== "skipped")) {
+            if (
+              result.changes.some(
+                ({ part, status }) => part === "repository" && status !== "skipped",
+              )
+            ) {
               trusted = true;
               saved = true;
               settings = { ...settings, ...choices };
@@ -227,7 +333,10 @@ async function withSetup(
   });
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: initial.width ?? 1400, height: 850 }, colorScheme: initial.dark ? "dark" : "light" });
+    const page = await browser.newPage({
+      viewport: { width: initial.width ?? 1400, height: 850 },
+      colorScheme: initial.dark ? "dark" : "light",
+    });
     page.setDefaultTimeout(6000);
     await run(page, {
       origin: server.url.origin,
@@ -245,7 +354,9 @@ async function withSetup(
 }
 
 function chooseStep(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Setup steps" }).getByRole("button", { name: new RegExp(name) });
+  return page
+    .getByRole("navigation", { name: "Setup steps" })
+    .getByRole("button", { name: new RegExp(name) });
 }
 
 test("a new project goes through all six steps and follows a pending webhook", async () => {
@@ -257,18 +368,35 @@ test("a new project goes through all six steps and follows a pending webhook", a
     await page.getByRole("heading", { name: "Set up Website" }).waitFor();
     await page.getByLabel("Repository address", { exact: true }).fill(repository);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    expect(await page.getByRole("switch", { name: "Merge by itself when everything is proved" }).isChecked()).toBe(false);
+    expect(
+      await page
+        .getByRole("switch", { name: "Merge by itself when everything is proved" })
+        .isChecked(),
+    ).toBe(false);
     await page.getByRole("switch", { name: "Let agents try the app before a merge" }).click();
     await page.getByLabel("Command to start the app").fill("npm run serve");
     await page.getByLabel("App address inside the step").fill("http://localhost:4173");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     expect(calls).not.toContain("project.setup_look");
     const list = page.getByRole("navigation", { name: "Setup steps" });
-    expect(await list.getByRole("button").allTextContents()).toEqual(["RepositoryDone", "WorkDone", "ChecksNow", "ModelsDone", "NotificationsTo do", "SummaryTo do"]);
+    expect(await list.getByRole("button").allTextContents()).toEqual([
+      "RepositoryDone",
+      "WorkDone",
+      "ChecksNow",
+      "ModelsDone",
+      "NotificationsTo do",
+      "SummaryTo do",
+    ]);
     // It fades in.
     await page.waitForFunction(() => {
-      const [now, other] = ['[aria-current="step"]', ":not([aria-current])"].map((which) => document.querySelector(`nav[aria-label="Setup steps"] button${which}`));
-      return now && other && getComputedStyle(now).backgroundColor !== getComputedStyle(other).backgroundColor;
+      const [now, other] = ['[aria-current="step"]', ":not([aria-current])"].map((which) =>
+        document.querySelector(`nav[aria-label="Setup steps"] button${which}`),
+      );
+      return (
+        now &&
+        other &&
+        getComputedStyle(now).backgroundColor !== getComputedStyle(other).backgroundColor
+      );
     });
     await page.getByRole("button", { name: "Trust this repository and look" }).click();
     await page.getByRole("button", { name: "Look at the repository" }).waitFor();
@@ -297,18 +425,28 @@ test("a new project goes through all six steps and follows a pending webhook", a
       notifications: { browser: [] },
       checks: [{ name: "unit-tests", command: "npm test" }],
     });
-    expect(await page.getByRole("link", { name: "Start checks on pull requests" }).getAttribute("href")).toContain(`#trigger-${trigger}`);
+    expect(
+      await page.getByRole("link", { name: "Start checks on pull requests" }).getAttribute("href"),
+    ).toContain(`#trigger-${trigger}`);
     await page.getByRole("link", { name: "Check pull requests", exact: true }).waitFor();
     await page.getByRole("link", { name: "Fix what the check found", exact: true }).waitFor();
-    expect(await page.getByRole("link", { name: "Start fixes after a failed check" }).getAttribute("href")).toContain(`#trigger-${fixTrigger}`);
+    expect(
+      await page
+        .getByRole("link", { name: "Start fixes after a failed check" })
+        .getAttribute("href"),
+    ).toContain(`#trigger-${fixTrigger}`);
     await page.reload();
     await page.getByText("Webhook pending", { exact: true }).waitFor();
     completeWebhook();
     await page.getByText("Set up the webhook by hand", { exact: true }).waitFor();
     await page.getByText(address, { exact: true }).waitFor();
     await page.getByText("Pull requests", { exact: true }).waitFor();
-    await page.getByText("The GitHub connection needs Webhooks write permission.", { exact: true }).waitFor();
-    expect(await page.getByRole("link", { name: "Make a webhook secret in Runvo" }).getAttribute("href")).toContain(`#trigger-${trigger}`);
+    await page
+      .getByText("The GitHub connection needs Webhooks write permission.", { exact: true })
+      .waitFor();
+    expect(
+      await page.getByRole("link", { name: "Make a webhook secret in Runvo" }).getAttribute("href"),
+    ).toContain(`#trigger-${trigger}`);
   });
 });
 
@@ -397,20 +535,26 @@ test("the full proposed text and hand-edited pipeline are shown together", async
 });
 
 test("an unverified address survives a partial save and reload", async () => {
-  await withSetup({ privateRepository: true, missingConnection: true }, async (page, { origin, submitted }) => {
-    await page.goto(origin + path);
-    const input = page.getByLabel("Repository address", { exact: true });
-    await input.fill(repository);
-    await chooseStep(page, "Summary").click();
-    await page.getByRole("alert").getByText("GitHub did not verify the repository.", { exact: true }).waitFor();
-    await chooseStep(page, "Summary").click();
-    await page.getByRole("button", { name: "Set up", exact: true }).click();
-    await page.getByRole("button", { name: "Set up again", exact: true }).waitFor();
-    expect(submitted).toEqual([{ repository }]);
-    await chooseStep(page, "Repository").click();
-    await page.reload();
-    expect(await input.inputValue()).toBe(repository);
-  });
+  await withSetup(
+    { privateRepository: true, missingConnection: true },
+    async (page, { origin, submitted }) => {
+      await page.goto(origin + path);
+      const input = page.getByLabel("Repository address", { exact: true });
+      await input.fill(repository);
+      await chooseStep(page, "Summary").click();
+      await page
+        .getByRole("alert")
+        .getByText("GitHub did not verify the repository.", { exact: true })
+        .waitFor();
+      await chooseStep(page, "Summary").click();
+      await page.getByRole("button", { name: "Set up", exact: true }).click();
+      await page.getByRole("button", { name: "Set up again", exact: true }).waitFor();
+      expect(submitted).toEqual([{ repository }]);
+      await chooseStep(page, "Repository").click();
+      await page.reload();
+      expect(await input.inputValue()).toBe(repository);
+    },
+  );
 });
 
 test("an invalid setup URL shows a project message", async () => {

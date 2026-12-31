@@ -27,7 +27,10 @@ export async function syncDirectory(path: Path): Promise<void> {
   }
 }
 
-/** One flush of the whole volume costs far less than one for each of many files. It also writes what other steps have in their scratch folders at that moment, which only matters if it happens often. */
+/**
+ * One flush of the whole volume costs far less than one for each of many files. It also writes what
+ * other steps have in their scratch folders at that moment, which only matters if it happens often.
+ */
 const FEW = 100;
 
 export async function syncTree(path: string): Promise<void> {
@@ -49,7 +52,8 @@ export async function syncTree(path: string): Promise<void> {
   if (count > FEW) {
     // The caller passes a trusted directory on the files volume.
     const sync = Bun.spawn(["sync", "-f", "--", path], { stdout: "ignore", stderr: "ignore" });
-    if ((await sync.exited) !== 0) throw Object.assign(new Error("The files volume could not be synced."), { code: "EIO" });
+    if ((await sync.exited) !== 0)
+      throw Object.assign(new Error("The files volume could not be synced."), { code: "EIO" });
     return;
   }
   for (const entry of changed) {
@@ -70,7 +74,8 @@ export async function repairAccess(path: string, workspace: boolean): Promise<vo
     }
     const directory = info.isDirectory();
     if (!directory && (!info.isFile() || (!workspace && info.nlink !== 1n))) return;
-    if (process.getuid?.() === 0 && (info.uid !== 1000n || info.gid !== 1000n)) await lchown(entry, 1000, 1000);
+    if (process.getuid?.() === 0 && (info.uid !== 1000n || info.gid !== 1000n))
+      await lchown(entry, 1000, 1000);
     const mode = Number(info.mode) & 0o777;
     const needed = directory ? 0o700 : 0o400;
     if ((mode & needed) !== needed) await chmod(entry, mode | needed);
@@ -79,5 +84,6 @@ export async function repairAccess(path: string, workspace: boolean): Promise<vo
 
 export async function removeTree(path: string): Promise<void> {
   const remove = Bun.spawn(["rm", "-rf", "--", path], { stdout: "ignore", stderr: "ignore" });
-  if ((await remove.exited) !== 0) throw Object.assign(new Error("The folder could not be removed."), { code: "EBUSY" });
+  if ((await remove.exited) !== 0)
+    throw Object.assign(new Error("The folder could not be removed."), { code: "EBUSY" });
 }

@@ -1,14 +1,33 @@
 import type { Client } from "@runvo/client";
-import { MAX_SKILL_BYTES, MAX_SKILL_FILE_BYTES, MAX_SKILL_FILES, type Problem, readSkill, type SkillFile, type SkillInfo } from "@runvo/core";
+import {
+  MAX_SKILL_BYTES,
+  MAX_SKILL_FILE_BYTES,
+  MAX_SKILL_FILES,
+  type Problem,
+  readSkill,
+  type SkillFile,
+  type SkillInfo,
+} from "@runvo/core";
 import { showHiddenChars } from "@runvo/screens";
 import { type FormEvent, useState } from "react";
 import { PageShell, ProblemsList } from "./components";
 import { useWatch } from "./useScreen";
 
 type Draft = { id?: string; revision?: string; files: SkillFile[] };
-const blank = () => ({ files: [{ path: "SKILL.md", text: "---\nname: \ndescription: \n---\n\n" }] });
 
-export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome: () => void; onBack: () => void }) {
+const blank = () => ({
+  files: [{ path: "SKILL.md", text: "---\nname: \ndescription: \n---\n\n" }],
+});
+
+export function SkillsPage({
+  client,
+  onHome,
+  onBack,
+}: {
+  client: Client;
+  onHome: () => void;
+  onBack: () => void;
+}) {
   const skills = useWatch(() => client.watch("skill.list", {}), [client]);
   const [draft, setDraft] = useState<Draft>();
   const [picked, setPicked] = useState("SKILL.md");
@@ -36,8 +55,17 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
   async function importFolder(files: File[]) {
     if (!draft || !files.length) return;
     await work(async () => {
-      if (files.length > MAX_SKILL_FILES || files.some(({ size }) => size > MAX_SKILL_FILE_BYTES) || files.reduce((sum, { size }) => sum + size, 0) > MAX_SKILL_BYTES) {
-        setProblems([{ code: "invalid", text: "Choose at most 50 files, up to 200 KB each and 1 MB in total." }]);
+      if (
+        files.length > MAX_SKILL_FILES ||
+        files.some(({ size }) => size > MAX_SKILL_FILE_BYTES) ||
+        files.reduce((sum, { size }) => sum + size, 0) > MAX_SKILL_BYTES
+      ) {
+        setProblems([
+          {
+            code: "invalid",
+            text: "Choose at most 50 files, up to 200 KB each and 1 MB in total.",
+          },
+        ]);
         return;
       }
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -86,7 +114,12 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold tracking-tight">Skills</h1>
-          <button type="button" className="btn btn-primary min-h-[44px]" disabled={busy || !!draft || !!deleting} onClick={() => open(blank())}>
+          <button
+            type="button"
+            className="btn btn-primary min-h-[44px]"
+            disabled={busy || !!draft || !!deleting}
+            onClick={() => open(blank())}
+          >
             Add skill
           </button>
         </div>
@@ -114,7 +147,13 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
               <label className="block text-sm" htmlFor="skill-file">
                 File
               </label>
-              <select id="skill-file" className="input block w-full mt-1" value={picked} disabled={busy} onChange={(event) => setPicked(event.target.value)}>
+              <select
+                id="skill-file"
+                className="input block w-full mt-1"
+                value={picked}
+                disabled={busy}
+                onChange={(event) => setPicked(event.target.value)}
+              >
                 {draft.files.map(({ path }) => (
                   <option key={path} value={path}>
                     {showHiddenChars(path)}
@@ -132,7 +171,12 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
                 value={file?.text ?? ""}
                 onChange={(event) => {
                   const text = event.target.value;
-                  setDraft({ ...draft, files: draft.files.map((entry) => (entry.path === picked ? { path: picked, text } : entry)) });
+                  setDraft({
+                    ...draft,
+                    files: draft.files.map((entry) =>
+                      entry.path === picked ? { path: picked, text } : entry,
+                    ),
+                  });
                 }}
               />
             </label>
@@ -157,7 +201,10 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
                   className="btn min-h-[44px]"
                   disabled={busy}
                   onClick={() => {
-                    setDraft({ ...draft, files: draft.files.filter(({ path }) => path !== picked) });
+                    setDraft({
+                      ...draft,
+                      files: draft.files.filter(({ path }) => path !== picked),
+                    });
                     setPicked("SKILL.md");
                   }}
                 >
@@ -199,7 +246,9 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
             </div>
           </div>
         ) : null}
-        {skills.is === "failed" ? <ProblemsList problems={skills.problems} title="Could not load skills" /> : null}
+        {skills.is === "failed" ? (
+          <ProblemsList problems={skills.problems} title="Could not load skills" />
+        ) : null}
         {skills.is === "loading" ? <p>Loading skills…</p> : null}
         {skills.is === "ready" && !skills.value.length && !draft ? <p>No skills yet.</p> : null}
         {skills.is === "ready"
@@ -211,7 +260,9 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
                     {skill.on ? "On" : "Off"}
                   </span>
                 </div>
-                <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(skill.description)}</p>
+                <p className="text-sm whitespace-pre-wrap break-words">
+                  {showHiddenChars(skill.description)}
+                </p>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -220,7 +271,12 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
                     onClick={() =>
                       void work(async () => {
                         const result = await client.call("skill.get", { id: skill.id });
-                        if (result.ok) open({ id: result.value.id, revision: result.value.revision, files: result.value.files });
+                        if (result.ok)
+                          open({
+                            id: result.value.id,
+                            revision: result.value.revision,
+                            files: result.value.files,
+                          });
                         else setProblems(result.problems);
                       })
                     }
@@ -233,7 +289,10 @@ export function SkillsPage({ client, onHome, onBack }: { client: Client; onHome:
                     disabled={busy || !!draft || !!deleting}
                     onClick={() =>
                       void work(async () => {
-                        const result = await client.call("skill.switch", { id: skill.id, on: !skill.on });
+                        const result = await client.call("skill.switch", {
+                          id: skill.id,
+                          on: !skill.on,
+                        });
                         if (!result.ok) setProblems(result.problems);
                       })
                     }

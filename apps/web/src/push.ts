@@ -13,36 +13,66 @@ export function browserNotifications(remember: Device["remember"]): NonNullable<
       return temporary;
     },
     blocked() {
-      if (!window.isSecureContext) return "Open Runvo over HTTPS (or localhost) to turn on notifications.";
-      const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      if (appleMobile && !matchMedia("(display-mode: standalone)").matches && !("standalone" in navigator && navigator.standalone)) {
+      if (!window.isSecureContext)
+        return "Open Runvo over HTTPS (or localhost) to turn on notifications.";
+      const appleMobile =
+        /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      if (
+        appleMobile &&
+        !matchMedia("(display-mode: standalone)").matches &&
+        !("standalone" in navigator && navigator.standalone)
+      ) {
         return "Add Runvo to your Home Screen, then open it from there to turn on notifications.";
       }
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "This browser doesn't support push notifications.";
-      if (Notification.permission === "denied") return "Notifications are blocked. Allow them in your browser settings.";
+      if (
+        !("serviceWorker" in navigator) ||
+        !("PushManager" in window) ||
+        !("Notification" in window)
+      )
+        return "This browser doesn't support push notifications.";
+      if (Notification.permission === "denied")
+        return "Notifications are blocked. Allow them in your browser settings.";
       return undefined;
     },
     async subscribed() {
       if (!("serviceWorker" in navigator) || !("PushManager" in window)) return false;
-      return Boolean(await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription());
+      return Boolean(
+        await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription(),
+      );
     },
     async askPermission() {
-      return Notification.permission === "granted" || (await Notification.requestPermission()) === "granted";
+      return (
+        Notification.permission === "granted" ||
+        (await Notification.requestPermission()) === "granted"
+      );
     },
     async subscribe(publicKey) {
-      const wanted = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+      const wanted = Uint8Array.from(
+        atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")),
+        (char) => char.charCodeAt(0),
+      );
       await navigator.serviceWorker.register("/push-worker.js", { updateViaCache: "none" });
       const { pushManager } = await navigator.serviceWorker.ready;
       // The server may already have forgotten this endpoint after a 410.
       await (await pushManager.getSubscription())?.unsubscribe();
-      const subscription = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: wanted });
+      const subscription = await pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: wanted,
+      });
       const { keys } = subscription.toJSON();
       if (!keys?.p256dh || !keys.auth) throw new Error("The browser didn't provide push keys.");
-      return { endpoint: subscription.endpoint, p256dh: keys.p256dh.replace(/=+$/, ""), auth: keys.auth.replace(/=+$/, "") };
+      return {
+        endpoint: subscription.endpoint,
+        p256dh: keys.p256dh.replace(/=+$/, ""),
+        auth: keys.auth.replace(/=+$/, ""),
+      };
     },
     async unsubscribe() {
       if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-      const subscription = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+      const subscription = await (
+        await navigator.serviceWorker.getRegistration()
+      )?.pushManager.getSubscription();
       await subscription?.unsubscribe();
     },
   };

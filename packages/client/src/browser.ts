@@ -6,12 +6,24 @@ import type { Platform } from "./interfaces";
 const SILENCE = 45_000;
 
 /** Server-sent events over `fetch`. The first item, with empty data, says that the line is open. */
-export async function* events(url: URL, headers: Record<string, string>, after: number | undefined, abort: AbortController, onMaintenance?: () => void) {
+export async function* events(
+  url: URL,
+  headers: Record<string, string>,
+  after: number | undefined,
+  abort: AbortController,
+  onMaintenance?: () => void,
+) {
   if (after !== undefined) url.searchParams.set("after", String(after));
   let silent = setTimeout(() => abort.abort(), SILENCE);
   try {
-    const response = await fetch(url, { headers: { ...headers, accept: "text/event-stream" }, signal: abort.signal, cache: "no-store", redirect: "error" });
-    if (response.status === 503 && response.headers.get("x-runvo-maintenance") === "1") onMaintenance?.();
+    const response = await fetch(url, {
+      headers: { ...headers, accept: "text/event-stream" },
+      signal: abort.signal,
+      cache: "no-store",
+      redirect: "error",
+    });
+    if (response.status === 503 && response.headers.get("x-runvo-maintenance") === "1")
+      onMaintenance?.();
     if (!response.ok || !response.body) throw new Error(`live line refused: ${response.status}`);
     yield { number: after ?? 0, data: "" };
     const reader = response.body.getReader();
@@ -23,7 +35,12 @@ export async function* events(url: URL, headers: Record<string, string>, after: 
       const blocks = (rest + text.decode(chunk.value, { stream: true })).split("\n\n");
       rest = blocks.pop() ?? "";
       for (const block of blocks) {
-        const field = (name: string) => block.split("\n").flatMap((line) => (line.startsWith(`${name}:`) ? [line.slice(name.length + 1).replace(/^ /, "")] : []));
+        const field = (name: string) =>
+          block
+            .split("\n")
+            .flatMap((line) =>
+              line.startsWith(`${name}:`) ? [line.slice(name.length + 1).replace(/^ /, "")] : [],
+            );
         const data = field("data").join("\n");
         if (data) yield { number: Number(field("id")[0]), data };
       }
@@ -34,17 +51,34 @@ export async function* events(url: URL, headers: Record<string, string>, after: 
   }
 }
 
-/** The bytes of a file. Only the wait for its beginning is limited, since a large file takes its time. */
-export async function bytes(url: URL, headers: Record<string, string>): Promise<AsyncIterable<Uint8Array>> {
+/**
+ * The bytes of a file. Only the wait for its beginning is limited, since a large file takes its
+ * time.
+ */
+export async function bytes(
+  url: URL,
+  headers: Record<string, string>,
+): Promise<AsyncIterable<Uint8Array>> {
   const abort = new AbortController();
   const slow = setTimeout(() => abort.abort(), 60_000);
-  const response = await fetch(url, { headers, signal: abort.signal, cache: "no-store", redirect: "error" })
+  const response = await fetch(url, {
+    headers,
+    signal: abort.signal,
+    cache: "no-store",
+    redirect: "error",
+  })
     .then(async (response) => {
       if (response.ok) return response;
       try {
         if (response.headers.get("content-type")?.startsWith("application/json")) {
           const body: unknown = await response.json().catch(() => undefined);
-          if (typeof body === "object" && body !== null && "ok" in body && body.ok === false && "problems" in body) {
+          if (
+            typeof body === "object" &&
+            body !== null &&
+            "ok" in body &&
+            body.ok === false &&
+            "problems" in body
+          ) {
             const parsed = problem.array().min(1).safeParse(body.problems);
             if (parsed.success) throw new DownloadRefused(parsed.data);
           }
@@ -58,15 +92,24 @@ export async function bytes(url: URL, headers: Record<string, string>): Promise<
   return (async function* () {
     const reader = response.body?.getReader();
     try {
-      for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) yield part.value;
+      for (let part = await reader?.read(); part && !part.done; part = await reader?.read())
+        yield part.value;
     } finally {
       abort.abort();
     }
   })();
 }
 
-/** `fetch` can't tell how much has gone, so this is the older way. A minute without progress ends it. */
-function put(url: URL, what: unknown, headers: Record<string, string>, sent: (bytes: number) => void): ReturnType<NonNullable<Platform["upload"]>> {
+/**
+ * `fetch` can't tell how much has gone, so this is the older way. A minute without progress ends
+ * it.
+ */
+function put(
+  url: URL,
+  what: unknown,
+  headers: Record<string, string>,
+  sent: (bytes: number) => void,
+): ReturnType<NonNullable<Platform["upload"]>> {
   const request = new XMLHttpRequest();
   let silent: ReturnType<typeof setTimeout> | undefined;
   const alive = () => {
@@ -94,7 +137,12 @@ function put(url: URL, what: unknown, headers: Record<string, string>, sent: (by
 }
 
 /** Ending the loop closes the connection at once, also while it waits for the next event. */
-export function closable(url: URL, headers: () => Promise<Record<string, string>>, after: number | undefined, onMaintenance?: () => void) {
+export function closable(
+  url: URL,
+  headers: () => Promise<Record<string, string>>,
+  after: number | undefined,
+  onMaintenance?: () => void,
+) {
   const abort = new AbortController();
   const lines = (async function* () {
     yield* events(url, await headers(), after, abort, onMaintenance);
@@ -114,14 +162,28 @@ export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
   socket.binaryType = "arraybuffer";
   const received = new ReadableStream<Uint8Array>({
     start(out) {
-      socket.addEventListener("message", (event) => out.enqueue(typeof event.data === "string" ? new TextEncoder().encode(event.data) : new Uint8Array(event.data)));
-      socket.addEventListener("close", (event) => (event.code === 1000 ? out.close() : out.error(new Error(`connection lost (${event.code})`))), { once: true });
+      socket.addEventListener("message", (event) =>
+        out.enqueue(
+          typeof event.data === "string"
+            ? new TextEncoder().encode(event.data)
+            : new Uint8Array(event.data),
+        ),
+      );
+      socket.addEventListener(
+        "close",
+        (event) =>
+          event.code === 1000
+            ? out.close()
+            : out.error(new Error(`connection lost (${event.code})`)),
+        { once: true },
+      );
     },
     cancel: () => socket.close(),
   });
   async function* chunks() {
     const reader = received.getReader();
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) yield chunk.value;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
+      yield chunk.value;
   }
   return new Promise((done, fail) => {
     let open = false;
@@ -134,7 +196,11 @@ export function opened(socket: WebSocket): ReturnType<Platform["socket"]> {
     socket.addEventListener("close", failed);
     socket.addEventListener("open", () => {
       open = true;
-      done({ send: (data) => socket.send(typeof data === "string" ? data : new Uint8Array(data)), received: chunks(), close: () => socket.close() });
+      done({
+        send: (data) => socket.send(typeof data === "string" ? data : new Uint8Array(data)),
+        received: chunks(),
+        close: () => socket.close(),
+      });
     });
   });
 }
@@ -152,7 +218,12 @@ export const browserPlatform = (): Platform => {
   const at = (path: string) => new URL(path, location.href);
   return {
     async request(path, options) {
-      const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), cache: "no-store", redirect: "error" });
+      const response = await fetch(at(path), {
+        ...options,
+        signal: AbortSignal.timeout(60_000),
+        cache: "no-store",
+        redirect: "error",
+      });
       return { status: response.status, body: await response.text() };
     },
     download: (path, headers) => bytes(at(path), headers),

@@ -1,6 +1,14 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createStore, openStore } from "../../packages/db/src/store";
@@ -9,7 +17,9 @@ import { createJournal, runnerVersion } from "../../packages/runner/src/start/jo
 
 const root = resolve(import.meta.dir, "../..");
 const installation = "update-test";
-const migration = "CREATE TABLE update_proof (item TEXT NOT NULL); INSERT INTO update_proof VALUES ('saved');";
+
+const migration =
+  "CREATE TABLE update_proof (item TEXT NOT NULL); INSERT INTO update_proof VALUES ('saved');";
 
 test("an update accepts a runner of every version so far, also the newest", async () => {
   const folder = mkdtempSync(join(tmpdir(), "runvo-update-versions-"));
@@ -17,12 +27,21 @@ test("an update accepts a runner of every version so far, also the newest", asyn
   let protocolVersion = 0;
   const runner = Bun.serve({ unix, fetch: () => Response.json({ protocolVersion }) });
   try {
-    const code = /ask_runner\(\) \{[\s\S]*? bun -e '([\s\S]*?)' "\$1"/.exec(await Bun.file(join(root, "update")).text())?.[1] ?? "";
+    const code =
+      /ask_runner\(\) \{[\s\S]*? bun -e '([\s\S]*?)' "\$1"/.exec(
+        await Bun.file(join(root, "update")).text(),
+      )?.[1] ?? "";
     const accepted = async (version: number) => {
       protocolVersion = version;
-      return (await Bun.spawn([process.execPath, "-e", code, "check"], { env: { ...process.env, RUNVO_RUNNER_SOCKET: unix }, stderr: "ignore" }).exited) === 0;
+      return (
+        (await Bun.spawn([process.execPath, "-e", code, "check"], {
+          env: { ...process.env, RUNVO_RUNNER_SOCKET: unix },
+          stderr: "ignore",
+        }).exited) === 0
+      );
     };
-    for (let version = 1; version <= RUNNER_PROTOCOL_VERSION; version++) expect([version, await accepted(version)]).toEqual([version, true]);
+    for (let version = 1; version <= RUNNER_PROTOCOL_VERSION; version++)
+      expect([version, await accepted(version)]).toEqual([version, true]);
     expect(await accepted(RUNNER_PROTOCOL_VERSION + 1)).toBe(false);
   } finally {
     runner.stop(true);
@@ -30,18 +49,32 @@ test("an update accepts a runner of every version so far, also the newest", asyn
   }
 });
 
-test.each(["cancel", "resume"])("an interrupted update can %s with an older plan and a new shared volume", (action) => {
-  const folder = mkdtempSync(join(tmpdir(), "runvo-update-plan-"));
-  try {
-    for (const part of ["docker", "packages", "apps", "tests/fakes", "bin", ".runvo"]) mkdirSync(join(folder, part), { recursive: true });
-    for (const part of ["update", "docker/agent-home.sh", "docker/backup-folder.sh", "docker/stamp.sh", "package.json", "bun.lock"]) cpSync(join(root, part), join(folder, part));
-    writeFileSync(join(folder, ".runvo.env"), "RUNVO_INSTALLATION=update-test\nRUNVO_PROJECT=update-test\n");
-    writeFileSync(join(folder, ".runvo/installation.json"), '{"ready":true}');
-    writeFileSync(join(folder, ".runvo/update"), action === "cancel" ? "drain\n" : "install\n");
-    writeFileSync(join(folder, ".runvo/update-plan"), "old 13 1 13 1 0 0 0 stamp 0\n");
-    writeFileSync(
-      join(folder, "bin/docker"),
-      `#!/bin/bash
+test.each(["cancel", "resume"])(
+  "an interrupted update can %s with an older plan and a new shared volume",
+  (action) => {
+    const folder = mkdtempSync(join(tmpdir(), "runvo-update-plan-"));
+    try {
+      for (const part of ["docker", "packages", "apps", "tests/fakes", "bin", ".runvo"])
+        mkdirSync(join(folder, part), { recursive: true });
+      for (const part of [
+        "update",
+        "docker/agent-home.sh",
+        "docker/backup-folder.sh",
+        "docker/stamp.sh",
+        "package.json",
+        "bun.lock",
+      ])
+        cpSync(join(root, part), join(folder, part));
+      writeFileSync(
+        join(folder, ".runvo.env"),
+        "RUNVO_INSTALLATION=update-test\nRUNVO_PROJECT=update-test\n",
+      );
+      writeFileSync(join(folder, ".runvo/installation.json"), '{"ready":true}');
+      writeFileSync(join(folder, ".runvo/update"), action === "cancel" ? "drain\n" : "install\n");
+      writeFileSync(join(folder, ".runvo/update-plan"), "old 13 1 13 1 0 0 0 stamp 0\n");
+      writeFileSync(
+        join(folder, "bin/docker"),
+        `#!/bin/bash
 case "$1 $2" in
   'image inspect')
     if [[ "\${*: -1}" = *:old ]]; then [ "$RUNVO_TEST_ACTION" = cancel ]; exit; fi
@@ -65,21 +98,29 @@ case "$1 $2" in
   compose*) test -f .runvo/shared-marked ;;
 esac
 `,
-      { mode: 0o755 },
-    );
-    const run = Bun.spawnSync(["bash", "./update", ...(action === "cancel" ? ["cancel"] : [])], {
-      cwd: folder,
-      env: { ...process.env, PATH: `${join(folder, "bin")}:${process.env.PATH}`, RUNVO_TEST_ACTION: action },
-    });
-    expect(run.exitCode, run.stderr.toString()).toBe(0);
-    expect(run.stdout.toString()).toContain(action === "cancel" ? "Update cancelled." : "Runvo is up to date.");
-    if (action === "resume") expect(run.stderr.toString()).toContain("Enable Docker's containerd image store");
-    expect(existsSync(join(folder, ".runvo/shared-marked"))).toBe(true);
-    expect(existsSync(join(folder, ".runvo/update"))).toBe(false);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
+        { mode: 0o755 },
+      );
+      const run = Bun.spawnSync(["bash", "./update", ...(action === "cancel" ? ["cancel"] : [])], {
+        cwd: folder,
+        env: {
+          ...process.env,
+          PATH: `${join(folder, "bin")}:${process.env.PATH}`,
+          RUNVO_TEST_ACTION: action,
+        },
+      });
+      expect(run.exitCode, run.stderr.toString()).toBe(0);
+      expect(run.stdout.toString()).toContain(
+        action === "cancel" ? "Update cancelled." : "Runvo is up to date.",
+      );
+      if (action === "resume")
+        expect(run.stderr.toString()).toContain("Enable Docker's containerd image store");
+      expect(existsSync(join(folder, ".runvo/shared-marked"))).toBe(true);
+      expect(existsSync(join(folder, ".runvo/update"))).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  },
+);
 
 for (const kind of ["runner", "app"] as const) {
   test(`row 27: ${kind} migration survives a kill before, inside and after its transaction`, () => {
@@ -112,7 +153,9 @@ for (const kind of ["runner", "app"] as const) {
         store.change((tx) => tx.table("settings").add({ id: "proof", value: "original" }));
         store.close();
       } else createJournal(database, installation, 1);
-      const run = (at: string) => Bun.spawnSync([process.execPath, driver, database, installation, at], { cwd: folder });
+      const run = (at: string) =>
+        Bun.spawnSync([process.execPath, driver, database, installation, at], { cwd: folder });
+
       const version = () => {
         const db = new Database(database, { readonly: true });
         try {
@@ -143,7 +186,9 @@ for (const kind of ["runner", "app"] as const) {
         db.close(true);
       }
       if (kind === "app") {
-        expect(() => openStore(database, 0, installation)).toThrow("This database needs a newer version of Runvo.");
+        expect(() => openStore(database, 0, installation)).toThrow(
+          "This database needs a newer version of Runvo.",
+        );
       } else expect(runnerVersion(database)).toBe((before ?? 0) + 1);
     } finally {
       rmSync(folder, { recursive: true, force: true });

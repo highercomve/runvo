@@ -19,7 +19,11 @@ const remember: Device["remember"] = {
 };
 
 const DESKTOP = "desktop";
-/** The desktop app opens its first page with `?desktop=<its version>`. Kept while the window is open, and taken out of the address. */
+
+/**
+ * The desktop app opens its first page with `?desktop=<its version>`. Kept while the window is
+ * open, and taken out of the address.
+ */
 export function desktopApp(): string | undefined {
   const url = new URL(location.href);
   const given = url.searchParams.get(DESKTOP);
@@ -51,7 +55,8 @@ export const browserDevice: Device = {
     URL.revokeObjectURL(url);
   },
   async copy(text) {
-    // Browsers have the clipboard only over HTTPS or on this computer. Elsewhere the older way still works.
+    // Browsers have the clipboard only over HTTPS or on this computer. Elsewhere the older way
+    // still works.
     if (navigator.clipboard) return navigator.clipboard.writeText(text);
     const focused = document.activeElement;
     const field = document.createElement("textarea");

@@ -27,7 +27,12 @@ export function queueAgain(tx: Tx, clock: Clock, before: Row<"runs">) {
   });
   if (hold) {
     const now = clock.now();
-    tx.jobs.add({ key: `look_again:${id}:${now}`, run: id, notBefore: now, job: { do: "look_again", at: now } });
+    tx.jobs.add({
+      key: `look_again:${id}:${now}`,
+      run: id,
+      notBefore: now,
+      job: { do: "look_again", at: now },
+    });
   }
 }
 
@@ -69,7 +74,12 @@ export function arriveQueue(
       const waited = waiting.find((run) => run.id === oldId);
       if (waited) {
         const now = clock.now();
-        const stopped = { ...waited, queueState: "replaced" as const, state: "stopped" as const, end: now };
+        const stopped = {
+          ...waited,
+          queueState: "replaced" as const,
+          state: "stopped" as const,
+          end: now,
+        };
         saveRun(tx, clock, waited, stopped);
         stopWaiting(waited);
       }
@@ -99,5 +109,10 @@ export function advanceQueue(tx: Tx, clock: Clock, queueKey: string | undefined)
   const current = { ...next, queueState: "holder" as const, state };
   saveRun(tx, clock, next, current);
   tx.events.add({ at: now, about: { run: next.id, project: next.project }, is: "run", data: null });
-  tx.jobs.add({ key: `look_again:${next.id}:${now}`, run: next.id, notBefore: now, job: { do: "look_again", at: now } });
+  tx.jobs.add({
+    key: `look_again:${next.id}:${now}`,
+    run: next.id,
+    notBefore: now,
+    job: { do: "look_again", at: now },
+  });
 }

@@ -22,13 +22,24 @@ esac
 `,
       { mode: 0o700 },
     );
-    writeFileSync(join(folder, "node"), '#!/bin/sh\ncase "$*" in *playwright*|*chromium.launch*) exit 0 ;; esac\nexec "$TEST_NODE" "$@"\n', { mode: 0o700 });
+    writeFileSync(
+      join(folder, "node"),
+      '#!/bin/sh\ncase "$*" in *playwright*|*chromium.launch*) exit 0 ;; esac\nexec "$TEST_NODE" "$@"\n',
+      { mode: 0o700 },
+    );
     writeFileSync(join(folder, "dpkg-deb"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     const result = Bun.spawnSync(["sh", join(import.meta.dir, "prepare.sh")], {
       cwd: folder,
-      env: { ...process.env, PATH: `${folder}:${process.env.PATH}`, TEST_NODE: Bun.which("node") ?? process.execPath },
+      env: {
+        ...process.env,
+        PATH: `${folder}:${process.env.PATH}`,
+        TEST_NODE: Bun.which("node") ?? process.execPath,
+      },
     });
-    expect({ exit: result.exitCode, error: result.stderr.toString() }).toEqual({ exit: 0, error: "" });
+    expect({ exit: result.exitCode, error: result.stderr.toString() }).toEqual({
+      exit: 0,
+      error: "",
+    });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -63,7 +74,10 @@ test.skipIf(process.env.RUNVO_DOCKER !== "1")(
       ],
       { timeout: 180_000 },
     );
-    expect({ code: result.exitCode, log: result.exitCode ? result.stdout.toString() + result.stderr.toString() : "" }).toEqual({ code: 0, log: "" });
+    expect({
+      code: result.exitCode,
+      log: result.exitCode ? result.stdout.toString() + result.stderr.toString() : "",
+    }).toEqual({ code: 0, log: "" });
   },
   185_000,
 );

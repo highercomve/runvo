@@ -16,9 +16,17 @@ let sockets = 0;
 const place = () => join(folder, `${++sockets}.sock`);
 const id = "01900000-0000-7000-8000-000000000001" as ExecutionId;
 
-function runner(socket: string, answer: (path: string, what: unknown) => Response | Promise<Response>) {
-  return Bun.serve({ unix: socket, fetch: async (request) => answer(`${request.method} ${new URL(request.url).pathname}`, await request.json()) });
+function runner(
+  socket: string,
+  answer: (path: string, what: unknown) => Response | Promise<Response>,
+) {
+  return Bun.serve({
+    unix: socket,
+    fetch: async (request) =>
+      answer(`${request.method} ${new URL(request.url).pathname}`, await request.json()),
+  });
 }
+
 /** Sends the beginning of an answer and then breaks off. */
 async function breaking(socket: string, text: string) {
   const open = new Set<Socket>();
@@ -26,7 +34,10 @@ async function breaking(socket: string, text: string) {
     open.add(connection);
     connection.on("error", () => {});
     connection.once("data", () =>
-      connection.write(`HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n${text.length.toString(16)}\r\n${text}\r\n`, () => setTimeout(() => connection.destroy(), 20)),
+      connection.write(
+        `HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n${text.length.toString(16)}\r\n${text}\r\n`,
+        () => setTimeout(() => connection.destroy(), 20),
+      ),
     );
   });
   await new Promise<void>((done) => server.listen(socket, done));
@@ -35,6 +46,7 @@ async function breaking(socket: string, text: string) {
     server.close();
   };
 }
+
 async function all<T>(from: AsyncIterable<T>): Promise<T[]> {
   const got: T[] = [];
   for await (const one of from) got.push(one);
@@ -44,7 +56,13 @@ async function all<T>(from: AsyncIterable<T>): Promise<T[]> {
 test("sends the parameters in order and gives back the answer", async () => {
   const socket = place();
   const asked: unknown[] = [];
-  const never = { execution: id, state: "never_started" as const, log: "complete" as const, result: "none" as const, spool: "complete" as const };
+  const never = {
+    execution: id,
+    state: "never_started" as const,
+    log: "complete" as const,
+    result: "none" as const,
+    spool: "complete" as const,
+  };
   const server = runner(socket, (path, what) => {
     asked.push([path, what]);
     return Response.json(path.endsWith("inspect") ? never : { confirmed: true });
@@ -94,7 +112,10 @@ test("launch sends shared skills as individual frames on the runner socket", asy
     expect(await backend.launch({ ...spec, skills: { hash, items } })).toEqual({ admitted: true });
     expect(seen).toEqual([
       ["application/json", JSON.stringify([spec])],
-      [SKILL_LAUNCH_TYPE, [[spec, hash], ...items].map((line) => `${JSON.stringify(line)}\n`).join("")],
+      [
+        SKILL_LAUNCH_TYPE,
+        [[spec, hash], ...items].map((line) => `${JSON.stringify(line)}\n`).join(""),
+      ],
     ]);
   } finally {
     server.stop(true);
@@ -103,7 +124,12 @@ test("launch sends shared skills as individual frames on the runner socket", asy
 
 test("reads a stream line by line, however it is cut, and as soon as a line is there", async () => {
   const socket = place();
-  const lines = [0, 1, 2].map((position) => ({ at: 1, stream: "out", text: `line é ${position}`, position }));
+  const lines = [0, 1, 2].map((position) => ({
+    at: 1,
+    stream: "out",
+    text: `line é ${position}`,
+    position,
+  }));
   const bytes = new TextEncoder().encode(lines.map((line) => JSON.stringify(line)).join("\n"));
   let goOn = () => {};
   const waiting = new Promise<void>((done) => (goOn = done));
@@ -135,7 +161,9 @@ test("an answer that breaks off is never taken for a whole one", async () => {
   for (const text of ['"aGVsbG8="\n', '"aGVsbG8="\n"aGV']) {
     const socket = place();
     const end = await breaking(socket, text);
-    await expect(all(connectRunner(socket).read_artifact(id as unknown as FileId))).rejects.toThrow();
+    await expect(
+      all(connectRunner(socket).read_artifact(id as unknown as FileId)),
+    ).rejects.toThrow();
     end();
   }
   const socket = place();
@@ -148,8 +176,12 @@ test("a refused request and a runner that is away say so in words", async () => 
   const socket = place();
   const backend = connectRunner(socket);
   await expect(backend.usage()).rejects.toThrow("The runner can't be reached.");
-  const server = runner(socket, () => Response.json({ error: "no such execution" }, { status: 500 }));
-  await expect(backend.collect(id)).rejects.toThrow('The runner answered "collect" with 500: no such execution');
+  const server = runner(socket, () =>
+    Response.json({ error: "no such execution" }, { status: 500 }),
+  );
+  await expect(backend.collect(id)).rejects.toThrow(
+    'The runner answered "collect" with 500: no such execution',
+  );
   server.stop(true);
 });
 
@@ -239,7 +271,10 @@ test("closing terminal output still sends queued keys", async () => {
     const terminal = await connectRunner(socket).open_terminal(id);
     terminal.write(Buffer.from("fixture\n"));
     terminal.close();
-    expect(await Promise.race([got.promise, Bun.sleep(250)])).toEqual([id, { keys: "Zml4dHVyZQo=" }]);
+    expect(await Promise.race([got.promise, Bun.sleep(250)])).toEqual([
+      id,
+      { keys: "Zml4dHVyZQo=" },
+    ]);
   } finally {
     server.stop(true);
   }
@@ -258,7 +293,9 @@ test("opening events lets a command get its answer while a long replay is waitin
     line.on("data", () => {
       if (sent) return;
       sent = true;
-      const records = Array.from({ length: 4500 }, (_, offset) => JSON.stringify({ event: { number: offset + 1, at: 1, is: "ready" } }));
+      const records = Array.from({ length: 4500 }, (_, offset) =>
+        JSON.stringify({ event: { number: offset + 1, at: 1, is: "ready" } }),
+      );
       records.push(JSON.stringify({ answer: { id: "command", done: true } }));
       line.end(`${records.join("\n")}\n`);
     });
@@ -267,7 +304,9 @@ test("opening events lets a command get its answer while a long replay is waitin
   try {
     const agent = await connectRunner(place()).connect_shim(execution);
     const events = agent.events(0);
-    expect(await agent.send({ id: "command", do: "message", text: "Go on." })).toEqual({ done: true });
+    expect(await agent.send({ id: "command", do: "message", text: "Go on." })).toEqual({
+      done: true,
+    });
     expect((await all(events)).length).toBe(4500);
     agent.close();
   } finally {
@@ -280,7 +319,8 @@ test("an older runner gets no GitLab launch or sign-in image request", async () 
   const asked: string[] = [];
   const server = runner(socket, (path) => {
     asked.push(path);
-    if (path === "POST /usage") return Response.json({ protocolVersion: 3, diskFreeMb: 1000, memoryFreeMb: 1000 });
+    if (path === "POST /usage")
+      return Response.json({ protocolVersion: 3, diskFreeMb: 1000, memoryFreeMb: 1000 });
     return Response.json({ admitted: true });
   });
   try {
@@ -301,9 +341,21 @@ test("an older runner gets no GitLab launch or sign-in image request", async () 
       hosts: [],
       limits: { seconds: 10, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 1 },
     });
-    expect(await backend.prepare_image("glab", "tool")).toMatchObject({ ok: false, problems: [{ text: "Update the Runvo runner to use the GitLab CLI." }] });
-    expect(await backend.launch(spec)).toEqual({ admitted: false, why: "tool_unavailable", again: true });
-    expect(await backend.launch({ ...spec, tools: [{ tool: "gh", id: parseId<"login">().parse(id), folder: "login" }] })).toEqual({ admitted: true });
+    expect(await backend.prepare_image("glab", "tool")).toMatchObject({
+      ok: false,
+      problems: [{ text: "Update the Runvo runner to use the GitLab CLI." }],
+    });
+    expect(await backend.launch(spec)).toEqual({
+      admitted: false,
+      why: "tool_unavailable",
+      again: true,
+    });
+    expect(
+      await backend.launch({
+        ...spec,
+        tools: [{ tool: "gh", id: parseId<"login">().parse(id), folder: "login" }],
+      }),
+    ).toEqual({ admitted: true });
     expect(asked).toEqual(["POST /usage", "POST /usage", "POST /launch"]);
   } finally {
     server.stop(true);
@@ -316,7 +368,8 @@ test("a footer launch asks about runner support before sending the new field", a
   const socket = place();
   const server = runner(socket, (path) => {
     asked.push(path);
-    if (path === "POST /usage") return Response.json({ protocolVersion: 3, ...(supported && { toolFooters: true }) });
+    if (path === "POST /usage")
+      return Response.json({ protocolVersion: 3, ...(supported && { toolFooters: true }) });
     return Response.json({ admitted: true });
   });
   try {
@@ -338,7 +391,11 @@ test("a footer launch asks about runner support before sending the new field", a
       limits: { seconds: 10, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 1 },
     });
     const footer = { line: "Runvo run abcd", comments: true, descriptions: false };
-    expect(await backend.launch({ ...spec, footer })).toEqual({ admitted: false, why: "footer_unavailable", again: true });
+    expect(await backend.launch({ ...spec, footer })).toEqual({
+      admitted: false,
+      why: "footer_unavailable",
+      again: true,
+    });
     expect(asked).toEqual(["POST /usage"]);
     expect(await backend.launch(spec)).toEqual({ admitted: true });
     supported = true;

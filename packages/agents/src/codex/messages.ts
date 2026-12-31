@@ -3,11 +3,25 @@ import { linesOf, parse } from "../claude/messages";
 import type { AgentProcess } from "../interfaces";
 
 const id = z.union([z.string(), z.number()]);
-const rpc = z.object({ id: id.optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.unknown().optional() });
+
+const rpc = z.object({
+  id: id.optional(),
+  method: z.string().optional(),
+  params: z.unknown().optional(),
+  result: z.unknown().optional(),
+  error: z.unknown().optional(),
+});
+
 export type Message = z.infer<typeof rpc>;
-export const fields = (value: unknown): Record<string, unknown> => z.record(z.string(), z.unknown()).safeParse(value).data ?? {};
-export const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+export const fields = (value: unknown): Record<string, unknown> =>
+  z.record(z.string(), z.unknown()).safeParse(value).data ?? {};
+
+export const text = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
 export const rows = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
 export const APP_SERVER = [
   "codex",
   "app-server",
@@ -24,7 +38,11 @@ export const APP_SERVER = [
   "-c",
   "features.memories=false",
 ];
-export const initialize = { clientInfo: { name: "runvo", version: "1" }, capabilities: { experimentalApi: true } };
+
+export const initialize = {
+  clientInfo: { name: "runvo", version: "1" },
+  capabilities: { experimentalApi: true },
+};
 
 export function connect(cli: AgentProcess, receive: (message: Message) => void) {
   let next = 0;
@@ -39,6 +57,7 @@ export function connect(cli: AgentProcess, receive: (message: Message) => void) 
       else if (typeof message.id === "number") waiting.get(message.id)?.(message);
     }
   };
+
   // stderr can contain details from providers or tools. Keep it drained without forwarding it.
   const drain = async () => {
     for await (const _ of cli.errors) {

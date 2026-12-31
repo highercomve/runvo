@@ -3,6 +3,7 @@ import { type RunningBuild, shortCommit, type Time, type Told, versionText } fro
 
 export type Part = RunningBuild | { unknown: string };
 export type AboutTool = { name: string; image?: string; version: Told };
+
 export type About = {
   updatedAt?: Time;
   parts: { server: RunningBuild; runner: Part; proxy: Part };
@@ -12,15 +13,21 @@ export type About = {
   added: AboutTool[];
   underneath: { name: string; version: Told }[];
 };
+
 export type PartName = keyof About["parts"];
 export const PARTS: readonly PartName[] = ["server", "runner", "proxy"];
 export const DIFFERS = "runs another version than the rest";
 const SOURCE = "https://github.com/highercomve/runvo";
 
 export const commitLink = (commit: string): string => `${SOURCE}/commit/${commit}`;
-export const toldText = (told: Told): string => ("version" in told ? told.version : `unknown: ${told.unknown}`);
 
-/** The parts outside the largest group with one version. Without a largest group nobody can say who is right, so all are named. */
+export const toldText = (told: Told): string =>
+  "version" in told ? told.version : `unknown: ${told.unknown}`;
+
+/**
+ * The parts outside the largest group with one version. Without a largest group nobody can say who
+ * is right, so all are named.
+ */
 export function differingParts({ parts }: About): PartName[] {
   const groups = new Map<string, PartName[]>();
   for (const name of PARTS) {
@@ -54,11 +61,23 @@ function partText(part: Part, differs: boolean): string {
     .join(", ");
 }
 
-/** One line each. `shareable` is for a bug report: added tools are only counted, since their names and images say something about the owner. */
-export function aboutText(about: About, { shareable = false, desktop }: { shareable?: boolean; desktop?: string } = {}): string[] {
+/**
+ * One line each. `shareable` is for a bug report: added tools are only counted, since their names
+ * and images say something about the owner.
+ */
+export function aboutText(
+  about: About,
+  { shareable = false, desktop }: { shareable?: boolean; desktop?: string } = {},
+): string[] {
   const differing = differingParts(about);
-  const told = (items: { name: string; version: Told }[]) => items.map(({ name, version }) => `${name}: ${toldText(version)}`);
-  const tools = (items: AboutTool[]) => items.map(({ name, image, version }) => `${name}: ${toldText(version)}${image ? ` (image ${image})` : ""}`);
+  const told = (items: { name: string; version: Told }[]) =>
+    items.map(({ name, version }) => `${name}: ${toldText(version)}`);
+
+  const tools = (items: AboutTool[]) =>
+    items.map(
+      ({ name, image, version }) =>
+        `${name}: ${toldText(version)}${image ? ` (image ${image})` : ""}`,
+    );
   return [
     `Runvo: ${partText({ ...about.parts.server, updatedAt: about.updatedAt }, false)}`,
     ...PARTS.map((name) => `${name}: ${partText(about.parts[name], differing.includes(name))}`),
@@ -66,7 +85,11 @@ export function aboutText(about: About, { shareable = false, desktop }: { sharea
     `Database schema: ${about.schema}`,
     ...told(about.agents),
     ...(shareable ? told(about.tools) : tools(about.tools)),
-    ...(shareable ? (about.added.length ? [`Added tools: ${about.added.length}`] : []) : tools(about.added)),
+    ...(shareable
+      ? about.added.length
+        ? [`Added tools: ${about.added.length}`]
+        : []
+      : tools(about.added)),
     ...told(about.underneath),
   ];
 }

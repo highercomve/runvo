@@ -19,6 +19,7 @@ export function fakeNetworks(): Networks & { made: Set<ExecutionId>; restored: E
     restore: async (alive) => void restored.push(alive),
   };
 }
+
 /** Step files without a disk: no mounts, an empty output. */
 export function fakeStepFiles(output = ""): StepFiles {
   return {
@@ -34,10 +35,17 @@ export function fakeStepFiles(output = ""): StepFiles {
     remove: async () => {},
   };
 }
+
 export function fakeProxy(): ProxyRules & { rules: Map<string, ProxyRule> } {
   const rules = new Map<string, ProxyRule>();
-  return { rules, set: async (rule) => void rules.set(rule.network, rule), remove: async (network) => void rules.delete(network), list: async () => [...rules.values()] };
+  return {
+    rules,
+    set: async (rule) => void rules.set(rule.network, rule),
+    remove: async (network) => void rules.delete(network),
+    list: async () => [...rules.values()],
+  };
 }
+
 export function fakeDisk(freeMb: () => number = () => 1000): Disk {
   let ballast = false;
   return {
@@ -99,7 +107,12 @@ export function fakeShim(published?: (event: ShimNotice) => void) {
       const event: ShimNotice = { ...notice, number: events.length + 1, at: notice.at ?? 0 };
       events.push(event);
       published?.(event);
-      if (notice.is === "finished" || notice.is === "checkpointed" || notice.is === "checkpoint_failed") ended = true;
+      if (
+        notice.is === "finished" ||
+        notice.is === "checkpointed" ||
+        notice.is === "checkpoint_failed"
+      )
+        ended = true;
       wake();
     },
     answerWith(answer: Answer) {

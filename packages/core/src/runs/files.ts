@@ -1,5 +1,6 @@
 // How long the files of an attempt are kept, and when they are released.
-// They stay while another attempt or a Resume needs them, unless they are unsafe or a finished run must free space.
+// They stay while another attempt or a Resume needs them, unless they are unsafe or a finished run
+// must free space.
 import { type Attempt, id, type RunFacts, type RunJob } from "../types";
 import { isTerminal, state } from "./state";
 import { active, affected, current, entryOf, failed, restartingRoots, restartRoots } from "./steps";
@@ -9,28 +10,45 @@ const retention = 14 * 24 * 60 * 60 * 1000;
 
 const hasReader = (facts: RunFacts, attempt: Attempt) => {
   const entry = entryOf(facts, attempt.step);
-  if (attempt.state === "succeeded" || (attempt.toleratedBy !== undefined && entry?.group !== undefined)) {
+  if (
+    attempt.state === "succeeded" ||
+    (attempt.toleratedBy !== undefined && entry?.group !== undefined)
+  ) {
     const dependents = new Set(
       affected(facts, current(facts), attempt.step)
         .filter((item) => item.step !== attempt.step)
         .map((item) => item.step),
     );
     return facts.attempts.some(
-      (other) => dependents.has(other.step) && other.epoch >= attempt.epoch && (other.state === "pending" || active(other) || !other.quiet || other.resumeFrom === attempt.id),
+      (other) =>
+        dependents.has(other.step) &&
+        other.epoch >= attempt.epoch &&
+        (other.state === "pending" ||
+          active(other) ||
+          !other.quiet ||
+          other.resumeFrom === attempt.id),
     );
   }
-  return facts.attempts.some((other) => other.resumeFrom === attempt.id && (other.state === "pending" || active(other) || !other.quiet));
+  return facts.attempts.some(
+    (other) =>
+      other.resumeFrom === attempt.id &&
+      (other.state === "pending" || active(other) || !other.quiet),
+  );
 };
 
 export const needsFiles = (facts: RunFacts, attempt: Attempt) =>
-  attempt.publication !== undefined || attempt.resumeUntil !== undefined || (facts.restart?.resume === true && restartRoots(facts.restart).includes(attempt.step)) || hasReader(facts, attempt);
+  attempt.publication !== undefined ||
+  attempt.resumeUntil !== undefined ||
+  (facts.restart?.resume === true && restartRoots(facts.restart).includes(attempt.step)) ||
+  hasReader(facts, attempt);
 
 export function release(attempt: Attempt, jobs: RunJob[]) {
   if (attempt.filesReleased) return;
   attempt.filesReleased = true;
   delete attempt.resumeUntil;
   delete attempt.releaseWhenUnused;
-  if (attempt.mayHaveRun || attempt.keptFiles) jobs.push({ do: "release_files", attempt: attempt.id });
+  if (attempt.mayHaveRun || attempt.keptFiles)
+    jobs.push({ do: "release_files", attempt: attempt.id });
 }
 
 export function releaseSource(facts: RunFacts, attempt: Attempt, jobs: RunJob[]) {
@@ -62,7 +80,13 @@ export function canExpireRestartEarly(facts: RunFacts): boolean {
     !facts.restartsExpired &&
     isTerminal(state(facts)) &&
     current(facts).every((attempt) => attempt.state !== "lost") &&
-    facts.attempts.every((attempt) => attempt.quiet && !active(attempt) && attempt.epochConfirmed !== false && !attempt.publication)
+    facts.attempts.every(
+      (attempt) =>
+        attempt.quiet &&
+        !active(attempt) &&
+        attempt.epochConfirmed !== false &&
+        !attempt.publication,
+    )
   );
 }
 
@@ -74,7 +98,8 @@ export function expireRestart(facts: RunFacts, now: number, jobs: RunJob[], free
     // No attempt in this finished run can start again, including blocked pending steps.
     for (const attempt of facts.attempts) {
       delete attempt.resumeFrom;
-      if (attempt.resumeUntil !== undefined || attempt.mayHaveRun || attempt.keptFiles) releaseCopy(facts, attempt, jobs, true);
+      if (attempt.resumeUntil !== undefined || attempt.mayHaveRun || attempt.keptFiles)
+        releaseCopy(facts, attempt, jobs, true);
     }
     return;
   }
@@ -95,15 +120,32 @@ export function expireRestart(facts: RunFacts, now: number, jobs: RunJob[], free
   }
 }
 
-export function releaseCopy(facts: RunFacts, attempt: Attempt | undefined, jobs: RunJob[], expired = false) {
+export function releaseCopy(
+  facts: RunFacts,
+  attempt: Attempt | undefined,
+  jobs: RunJob[],
+  expired = false,
+) {
   if (!attempt || attempt.filesReleased || attempt.publication) return;
   if (expired) return release(attempt, jobs);
   if (!failed(attempt) && attempt.state !== "stopped") return;
-  const resumedBy = facts.attempts.some((other) => other.resumeFrom === attempt.id && (other.state === "pending" || active(other) || !other.quiet));
+  const resumedBy = facts.attempts.some(
+    (other) =>
+      other.resumeFrom === attempt.id &&
+      (other.state === "pending" || active(other) || !other.quiet),
+  );
   if (resumedBy || hasReader(facts, attempt)) return;
   const steps = current(facts);
-  if (facts.restart && affected(facts, steps, restartRoots(facts.restart)).some((entry) => entry.step === attempt.step)) return;
+  if (
+    facts.restart &&
+    affected(facts, steps, restartRoots(facts.restart)).some((entry) => entry.step === attempt.step)
+  )
+    return;
   const rRoots = restartingRoots(facts);
-  if (rRoots.length > 0 && affected(facts, steps, rRoots).some((entry) => entry.step === attempt.step)) return;
+  if (
+    rRoots.length > 0 &&
+    affected(facts, steps, rRoots).some((entry) => entry.step === attempt.step)
+  )
+    return;
   release(attempt, jobs);
 }

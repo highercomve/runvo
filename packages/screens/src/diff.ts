@@ -1,7 +1,12 @@
 export type DiffLine = { kind: "same" | "add" | "remove"; text: string };
 
 /** Produces a simple readable line diff for file edits. Bounded for large inputs. */
-export function simpleDiff(before: string, after: string, maxLines = 400, complete = false): DiffLine[] {
+export function simpleDiff(
+  before: string,
+  after: string,
+  maxLines = 400,
+  complete = false,
+): DiffLine[] {
   const a = before === "" ? [] : before.replace(/\r\n/g, "\n").split("\n");
   const b = after === "" ? [] : after.replace(/\r\n/g, "\n").split("\n");
   return complete ? fullLineDiff(a, b, maxLines) : diffLines(a, b, maxLines);
@@ -60,22 +65,37 @@ function fullLineDiff(a: string[], b: string[], maxLines: number): DiffLine[] {
   let from = 0;
   while (from < a.length && a[from] === b[from]) from++;
   let tail = 0;
-  while (tail < a.length - from && tail < b.length - from && a[a.length - tail - 1] === b[b.length - tail - 1]) tail++;
+  while (
+    tail < a.length - from &&
+    tail < b.length - from &&
+    a[a.length - tail - 1] === b[b.length - tail - 1]
+  )
+    tail++;
   const before = a.slice(from, a.length - tail);
   const after = b.slice(from, b.length - tail);
   const removed = before.map((text): DiffLine => ({ kind: "remove", text }));
   const added = after.map((text): DiffLine => ({ kind: "add", text }));
-  const changed = before.length && after.length && before.length <= maxLines && after.length <= maxLines ? diffLines(before, after, maxLines) : [...removed, ...added];
+  const changed =
+    before.length && after.length && before.length <= maxLines && after.length <= maxLines
+      ? diffLines(before, after, maxLines)
+      : [...removed, ...added];
   const same = (text: string): DiffLine => ({ kind: "same", text });
   return [...a.slice(0, from).map(same), ...changed, ...a.slice(a.length - tail).map(same)];
 }
 
-/** `old` and `new` are the line's numbers before and after. A `gap` is what a diff leaves out, with its own words. */
+/**
+ * `old` and `new` are the line's numbers before and after. A `gap` is what a diff leaves out, with
+ * its own words.
+ */
 export type DiffRow = { kind: DiffLine["kind"] | "gap"; text: string; old?: number; new?: number };
 export type FileDiff = { rows: DiffRow[]; added: number; removed: number };
 
 function counted(rows: DiffRow[]): FileDiff {
-  return { rows, added: rows.filter(({ kind }) => kind === "add").length, removed: rows.filter(({ kind }) => kind === "remove").length };
+  return {
+    rows,
+    added: rows.filter(({ kind }) => kind === "add").length,
+    removed: rows.filter(({ kind }) => kind === "remove").length,
+  };
 }
 
 export function diffTexts(before: string, after: string, from = 1): FileDiff {
@@ -91,12 +111,16 @@ export function diffTexts(before: string, after: string, from = 1): FileDiff {
   );
 }
 
-/** Reads a diff as `git diff` and the CLIs write it. Without a line that says where it is, there are no numbers. */
+/**
+ * Reads a diff as `git diff` and the CLIs write it. Without a line that says where it is, there are
+ * no numbers.
+ */
 export function readDiff(text: string): FileDiff {
   const rows: DiffRow[] = [];
   let old: number | undefined;
   let now: number | undefined;
-  // Lines that the current part still has, so that "--- a" in it is a removed line and not a file's name.
+  // Lines that the current part still has, so that "--- a" in it is a removed line and not a file's
+  // name.
   let left = { old: 0, now: 0 };
   for (const line of text.replace(/\n$/, "").split("\n")) {
     const place = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -108,7 +132,10 @@ export function readDiff(text: string): FileDiff {
       continue;
     }
     const outside = left.old <= 0 && left.now <= 0;
-    if (/^(?:@@|diff |index |new file|deleted file|similarity |rename |\\ )/.test(line) || (outside && /^(?:--- |\+\+\+ )/.test(line))) {
+    if (
+      /^(?:@@|diff |index |new file|deleted file|similarity |rename |\\ )/.test(line) ||
+      (outside && /^(?:--- |\+\+\+ )/.test(line))
+    ) {
       rows.push({ kind: "gap", text: line });
       continue;
     }

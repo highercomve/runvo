@@ -11,8 +11,14 @@ const folder = mkdtempSync(join(tmpdir(), "runvo-socket-"));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 const me = process.getuid?.() ?? -1;
 const execution = Bun.randomUUIDv7();
+
 const post = (path: string, request: string, body: unknown, signal?: AbortSignal) =>
-  fetch(`http://runner/${request}`, { unix: path, method: "POST", body: JSON.stringify(body), ...(signal && { signal }) });
+  fetch(`http://runner/${request}`, {
+    unix: path,
+    method: "POST",
+    body: JSON.stringify(body),
+    ...(signal && { signal }),
+  });
 
 test("only the user of the server gets an answer", async () => {
   const path = join(folder, "caller.sock");
@@ -24,10 +30,13 @@ test("only the user of the server gets an answer", async () => {
   expect(statSync(path).mode & 0o777).toBe(0o660);
   own.close();
 });
+
 test("requests are checked, problems are answered in words", async () => {
   const path = join(folder, "requests.sock");
   const socket = await serve(path, fakeBackend(), [me]);
-  expect(await (await post(path, "stop", [execution, "stopped"])).json()).toEqual({ confirmed: true });
+  expect(await (await post(path, "stop", [execution, "stopped"])).json()).toEqual({
+    confirmed: true,
+  });
   expect(await (await post(path, "inspect", [Bun.randomUUIDv7()])).json()).toBeNull();
   const wrong = await post(path, "launch", [{ image: "secret-looking-text" }]);
   expect(wrong.status).toBe(400);
@@ -36,7 +45,10 @@ test("requests are checked, problems are answered in words", async () => {
   expect((await fetch("http://runner/list", { unix: path })).status).toBe(404);
   const nobody = Bun.randomUUIDv7();
   const unknown = await post(path, "collect", [nobody]);
-  expect([unknown.status, await unknown.json()]).toEqual([500, { error: `unknown execution ${nobody}` }]);
+  expect([unknown.status, await unknown.json()]).toEqual([
+    500,
+    { error: `unknown execution ${nobody}` },
+  ]);
   socket.close();
 });
 
@@ -61,10 +73,16 @@ test("a launch streams one skill at a time and requires the final newline before
       files: { from: "none", siblings: {} },
       hosts: [],
       limits: { seconds: 30, cpu: 1, memoryMb: 128, diskMb: 128, logMb: 10 },
-    } satisfies Omit<LaunchSpec, "execution" | "login"> & { execution: string; login: { id: string; folder: string } };
+    } satisfies Omit<LaunchSpec, "execution" | "login"> & {
+      execution: string;
+      login: { id: string; folder: string };
+    };
     const hash = "a".repeat(64);
     const text = "é".repeat(MAX_SKILL_FILE_BYTES / 2);
-    const items = Array.from({ length: 6 }, (_, n) => ({ name: `skill-${n}`, files: Array.from({ length: 4 }, (_, i) => ({ path: `${i}.md`, text })) }));
+    const items = Array.from({ length: 6 }, (_, n) => ({
+      name: `skill-${n}`,
+      files: Array.from({ length: 4 }, (_, i) => ({ path: `${i}.md`, text })),
+    }));
     const launch = (lastNewline: boolean) => {
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -77,7 +95,12 @@ test("a launch streams one skill at a time and requires the final newline before
           controller.close();
         },
       });
-      return fetch("http://runner/launch", { unix: path, method: "POST", headers: { "content-type": SKILL_LAUNCH_TYPE }, body });
+      return fetch("http://runner/launch", {
+        unix: path,
+        method: "POST",
+        headers: { "content-type": SKILL_LAUNCH_TYPE },
+        body,
+      });
     };
     expect((await launch(false)).status).toBe(400);
     expect(runner.executions.size).toBe(0);
@@ -87,10 +110,16 @@ test("a launch streams one skill at a time and requires the final newline before
     socket.close();
   }
 });
+
 test("a stream has a line per value, breaks off on a problem, and ends when the reader leaves", async () => {
   const path = join(folder, "stream.sock");
   const { promise: left, resolve: leave } = Promise.withResolvers<string>();
-  const line = (position: number, text: string) => ({ at: 1, stream: "out" as const, text, position });
+  const line = (position: number, text: string) => ({
+    at: 1,
+    stream: "out" as const,
+    text,
+    position,
+  });
   const runner = {
     ...fakeBackend(),
     read_log: (_: unknown, from: number) => ({
@@ -100,7 +129,9 @@ test("a stream has a line per value, breaks off on a problem, and ends when the 
           async next() {
             if (from === 1 && position > 1) throw new Error("Docker is gone");
             if (from === 2 && position > 2) await Bun.sleep(60_000);
-            return position > 2 ? { done: true as const, value: undefined } : { done: false as const, value: line(position++, "a\nb") };
+            return position > 2
+              ? { done: true as const, value: undefined }
+              : { done: false as const, value: line(position++, "a\nb") };
           },
           async return() {
             leave("left");
@@ -110,7 +141,9 @@ test("a stream has a line per value, breaks off on a problem, and ends when the 
       },
     }),
   };
-  const socket = await serve(path, Object.assign(fakeBackend(), { read_log: runner.read_log }), [me]);
+  const socket = await serve(path, Object.assign(fakeBackend(), { read_log: runner.read_log }), [
+    me,
+  ]);
   const whole = await (await post(path, "read_log", [execution, 0])).text();
   expect(
     whole
@@ -118,7 +151,9 @@ test("a stream has a line per value, breaks off on a problem, and ends when the 
       .split("\n")
       .map((text) => JSON.parse(text)),
   ).toEqual([line(0, "a\nb"), line(1, "a\nb"), line(2, "a\nb")]);
-  await expect(post(path, "read_log", [execution, 1]).then((answer) => answer.text())).rejects.toThrow();
+  await expect(
+    post(path, "read_log", [execution, 1]).then((answer) => answer.text()),
+  ).rejects.toThrow();
   const reading = new AbortController();
   const answer = await post(path, "read_log", [execution, 2], reading.signal);
   await answer.body?.getReader().read();
@@ -155,9 +190,18 @@ test("sign-in output is streamed and keys and size go to the same execution", as
     const answer = await post(path, "open_terminal", [execution], reading.signal);
     const piece = await answer.body?.getReader().read();
     expect(Buffer.from(piece?.value ?? []).toString()).toBe("Sign in\r\n");
-    expect((await post(path, "terminal_input", [execution, { keys: Buffer.from("go\n").toString("base64") }])).status).toBe(200);
+    expect(
+      (
+        await post(path, "terminal_input", [
+          execution,
+          { keys: Buffer.from("go\n").toString("base64") },
+        ])
+      ).status,
+    ).toBe(200);
     expect(await keys.promise).toBe("go\n");
-    expect((await post(path, "terminal_input", [execution, { columns: 80, rows: 24 }])).status).toBe(200);
+    expect(
+      (await post(path, "terminal_input", [execution, { columns: 80, rows: 24 }])).status,
+    ).toBe(200);
     expect(await size.promise).toEqual([80, 24]);
   } finally {
     closed.resolve();

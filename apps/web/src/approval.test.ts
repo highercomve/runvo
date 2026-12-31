@@ -42,12 +42,29 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: project, name: "Website", paused: false, running: decided ? 0 : 1, asks: decided ? 0 : 1 }]);
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([
+            {
+              id: project,
+              name: "Website",
+              paused: false,
+              running: decided ? 0 : 1,
+              asks: decided ? 0 : 1,
+            },
+          ]);
         if (action === "run.list") {
           const state = decided ? "succeeded" : "waiting";
-          if (JSON.parse(url.searchParams.get("input") ?? "{}").state !== state) return ok({ items: [] });
+          if (JSON.parse(url.searchParams.get("input") ?? "{}").state !== state)
+            return ok({ items: [] });
           return ok({
             items: [
               {
@@ -59,12 +76,36 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
                 startedBy: "Sam",
                 begin: 1000,
                 trust: "trusted",
-                progress: [{ name: "approval", state: decided ? "succeeded" : "waiting_input", ...(!decided && { begin: 1000, ask: { id: ask, text: longMessage, since: 1000 } }) }],
+                progress: [
+                  {
+                    name: "approval",
+                    state: decided ? "succeeded" : "waiting_input",
+                    ...(!decided && {
+                      begin: 1000,
+                      ask: { id: ask, text: longMessage, since: 1000 },
+                    }),
+                  },
+                ],
               },
             ],
           });
         }
-        if (action === "inbox.list") return ok({ items: decided ? [] : [{ id: ask, run, step: "approval", kind: "approval", title: "approval", text: longMessage, basis: "shown-hash" }] });
+        if (action === "inbox.list")
+          return ok({
+            items: decided
+              ? []
+              : [
+                  {
+                    id: ask,
+                    run,
+                    step: "approval",
+                    kind: "approval",
+                    title: "approval",
+                    text: longMessage,
+                    basis: "shown-hash",
+                  },
+                ],
+          });
         if (action === "run.get") {
           const value = {
             id: run,
@@ -76,7 +117,11 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
             trust: "trusted",
             version: 1,
             compiled: {
-              pipeline: { version: 1, name: "Release", steps: [{ id: "approval", type: "approval", message: "Go on?" }] },
+              pipeline: {
+                version: 1,
+                name: "Release",
+                steps: [{ id: "approval", type: "approval", message: "Go on?" }],
+              },
               steps: [{ step: { id: "approval", type: "approval", message: "Go on?" }, after: [] }],
             },
             inputs: {},
@@ -103,7 +148,11 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
           lastRun = value;
           return ok(value);
         }
-        if (action === "inbox.get") return ok({ message: "Go on?", shown: [{ name: "files", value: "Release changes and rm -rf" }] });
+        if (action === "inbox.get")
+          return ok({
+            message: "Go on?",
+            shown: [{ name: "files", value: "Release changes and rm -rf" }],
+          });
         if (action === "inbox.approve") {
           const body = (await request.json()) as { input?: typeof sent };
           sent = body.input ?? {};
@@ -119,18 +168,42 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
               steps[0].approval.at = 2000;
               steps[0].approval.comment = "Ready";
             }
-            live.enqueue(new TextEncoder().encode(`id: 1\ndata: ${JSON.stringify({ number: 1, is: "run", run: updated })}\n\n`));
+            live.enqueue(
+              new TextEncoder().encode(
+                `id: 1\ndata: ${JSON.stringify({ number: 1, is: "run", run: updated })}\n\n`,
+              ),
+            );
             sentLive = true;
           }
           return ok(null);
         }
         if (action === "run.files") return ok([]);
-        if (action === "pipeline.get") return ok({ id: pipeline, project, name: "Release", on: true, version: 1, yaml: "", images: [], savedInputs: [] });
+        if (action === "pipeline.get")
+          return ok({
+            id: pipeline,
+            project,
+            name: "Release",
+            on: true,
+            version: 1,
+            yaml: "",
+            images: [],
+            savedInputs: [],
+          });
         return ok({ items: [] });
       }
-      const path = url.pathname.startsWith("/assets/") ? join(dist, url.pathname) : join(dist, "index.html");
+      const path = url.pathname.startsWith("/assets/")
+        ? join(dist, url.pathname)
+        : join(dist, "index.html");
       const file = Bun.file(path);
-      return new Response(file, { headers: { "content-type": path.endsWith(".js") ? "application/javascript" : path.endsWith(".css") ? "text/css" : "text/html; charset=utf-8" } });
+      return new Response(file, {
+        headers: {
+          "content-type": path.endsWith(".js")
+            ? "application/javascript"
+            : path.endsWith(".css")
+              ? "text/css"
+              : "text/html; charset=utf-8",
+        },
+      });
     },
   });
   const browser = await chromium.launch();
@@ -145,7 +218,9 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
       page.setDefaultTimeout(5000);
       await page.goto(`http://127.0.0.1:${server.port}`, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Waiting for you" }).waitFor();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
       await page.getByRole("button", { name: /^Review: Release/ }).click();
       await page.getByRole("button", { name: "Approve" }).waitFor();
       for (let i = 0; i < 50 && !live; i++) await Bun.sleep(100);
@@ -153,7 +228,9 @@ test("approval can be opened from home and decided at desktop and phone sizes", 
       await page.getByRole("button", { name: "Show everything" }).click();
       await page.getByText("Release changes and rm -rf").waitFor();
       await page.getByLabel("Comment (optional)").fill("Ready");
-      const answered = page.waitForResponse((response) => response.url().endsWith("/api/inbox.approve"));
+      const answered = page.waitForResponse((response) =>
+        response.url().endsWith("/api/inbox.approve"),
+      );
       await page.getByRole("button", { name: "Approve" }).click();
       await answered;
       expect(sent).toMatchObject({ id: ask, basis: "shown-hash", approve: true, comment: "Ready" });

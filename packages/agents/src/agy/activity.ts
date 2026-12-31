@@ -11,8 +11,20 @@ const KINDS: Record<string, ActivityKind> = {
   update_steps: "plan",
   call_mcp_tool: "mcp_call",
 };
+
 /** The field that says best what a call does. */
-const MAIN = ["CommandLine", "Path", "query", "Url", "Prompt", "ToolName", "Uri", "TaskId", "question"];
+const MAIN = [
+  "CommandLine",
+  "Path",
+  "query",
+  "Url",
+  "Prompt",
+  "ToolName",
+  "Uri",
+  "TaskId",
+  "question",
+];
+
 const fieldOf = (args: unknown): string | undefined => {
   if (typeof args !== "object" || args === null) return undefined;
   for (const name of MAIN) {
@@ -20,15 +32,25 @@ const fieldOf = (args: unknown): string | undefined => {
     if (typeof value === "string" && value) return value;
   }
 };
-export function describeCall(tool: string, args: unknown, heading = title): { kind: ActivityKind; title: string } {
+
+export function describeCall(
+  tool: string,
+  args: unknown,
+  heading = title,
+): { kind: ActivityKind; title: string } {
   const kind = KINDS[tool] ?? "tool_call";
   const main = fieldOf(args);
   if ((kind === "command" || tool === "question") && main) return { kind, title: heading(main) };
   return { kind, title: heading(main ? `${tool}: ${main}` : tool) };
 }
-/** The whole request, since you decide about exactly what you see. Nothing if it is too large to be shown whole. */
+
+/**
+ * The whole request, since you decide about exactly what you see. Nothing if it is too large to be
+ * shown whole.
+ */
 export function permissionText(tool: string, args: unknown): string | undefined {
-  if (tool !== "run_command" || typeof args !== "object" || args === null) return anyPermissionText(tool, args);
+  if (tool !== "run_command" || typeof args !== "object" || args === null)
+    return anyPermissionText(tool, args);
   const { CommandLine: command, ...others }: Record<string, unknown> = { ...args };
   return anyPermissionText("Bash", { command, ...others });
 }

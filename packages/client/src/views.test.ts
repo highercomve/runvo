@@ -8,7 +8,14 @@ import { box } from "./watched";
 
 test("a changed part of a reply is put into the open conversation; only a gap loads it again", async () => {
   const id = "01900000-0000-7000-8000-000000000001" as ConversationId;
-  const message: Message = { id: "one", from: "person", via: "app", at: 1, parts: [], reply: [{ is: "text", markdown: "Hel" }] };
+  const message: Message = {
+    id: "one",
+    from: "person",
+    via: "app",
+    at: 1,
+    parts: [],
+    reply: [{ is: "text", markdown: "Hel" }],
+  };
   const open: OpenConversation = {
     id,
     title: "t",
@@ -27,7 +34,12 @@ test("a changed part of a reply is put into the open conversation; only a gap lo
     asked.push(action);
     return ok(structuredClone(open));
   };
-  const live = { line: { state: box("connected") }, places: box(0), follow: () => () => {}, behind: () => false } as unknown as ReturnType<typeof makeLiveLine>;
+  const live = {
+    line: { state: box("connected") },
+    places: box(0),
+    follow: () => () => {},
+    behind: () => false,
+  } as unknown as ReturnType<typeof makeLiveLine>;
   const views = makeViews(call as unknown as Calls["call"], live);
   const list = views.watch("chat.list", {});
   const chat = views.watch("chat.get", { id });
@@ -35,12 +47,25 @@ test("a changed part of a reply is put into the open conversation; only a gap lo
     for (let i = 0; i < 100 && !done(); i++) await Bun.sleep(1);
     expect(done()).toBe(true);
   };
+
   const replies = () => {
     const now = chat.now();
-    return now.is === "ready" ? now.value.messages.map(({ reply }) => reply?.map((part) => (part.is === "text" ? part.markdown : part.is))) : [];
+    return now.is === "ready"
+      ? now.value.messages.map(({ reply }) =>
+          reply?.map((part) => (part.is === "text" ? part.markdown : part.is)),
+        )
+      : [];
   };
   await until(() => chat.now().is === "ready" && list.now().is === "ready");
-  const put = (index: number, markdown: string) => views.renew({ number: 1, is: "reply", conversation: id, message: "one", index, part: { is: "text", markdown } });
+  const put = (index: number, markdown: string) =>
+    views.renew({
+      number: 1,
+      is: "reply",
+      conversation: id,
+      message: "one",
+      index,
+      part: { is: "text", markdown },
+    });
   put(0, "Hello");
   put(1, "More");
   await until(() => replies()[1]?.length === 2);

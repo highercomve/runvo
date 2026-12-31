@@ -19,10 +19,16 @@ export function runEnding(row: Row<"runs">): RunTriggerEnding | undefined {
 }
 
 /** The attempt that ended the run like this: the one that did it just now, or else the last one. */
-export function causeOf(run: Row<"runs">, state: RunTriggerEnding, before?: Row<"runs">): Attempt | undefined {
+export function causeOf(
+  run: Row<"runs">,
+  state: RunTriggerEnding,
+  before?: Row<"runs">,
+): Attempt | undefined {
   const wanted = state === "unclear" ? "lost" : state;
   const previous = new Map(before?.facts.attempts.map((attempt) => [attempt.id, attempt.state]));
-  const current = [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt])).values()];
+  const current = [
+    ...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt])).values(),
+  ];
   const causes = current.filter((attempt) => attempt.state === wanted && !attempt.toleratedBy);
   return causes.findLast((attempt) => previous.get(attempt.id) !== attempt.state) ?? causes.at(-1);
 }

@@ -2,11 +2,24 @@ import type { Client } from "@runvo/client";
 import { box } from "./box";
 import type { DesktopNotificationDevice, DesktopNotificationState, Device } from "./interfaces";
 
-type State = { saved: boolean; enabled: boolean; busy: boolean; blocked?: string; problem?: string; notice?: string };
+type State = {
+  saved: boolean;
+  enabled: boolean;
+  busy: boolean;
+  blocked?: string;
+  problem?: string;
+  notice?: string;
+};
 
 export function openNotifications(client: Client, device: Device) {
   const push = device.push;
-  const state = box<State>({ saved: false, enabled: false, busy: Boolean(push), blocked: push?.blocked() ?? (push ? undefined : "This browser doesn't support push notifications.") });
+  const state = box<State>({
+    saved: false,
+    enabled: false,
+    busy: Boolean(push),
+    blocked:
+      push?.blocked() ?? (push ? undefined : "This browser doesn't support push notifications."),
+  });
   let closed = false;
   const update = (next: Partial<State>) => {
     if (!closed) state.set({ ...state.now(), ...next });
@@ -22,12 +35,18 @@ export function openNotifications(client: Client, device: Device) {
       update({ busy: false });
     }
   };
+
   const refresh = async () => {
     if (!push || !id) return;
     const result = await client.call("notification.status", { device: id });
     if (!result.ok) return update({ problem: result.problems[0]?.text });
-    const blocked = push.blocked() ?? (result.value.standby ? "Go live to turn on notifications." : undefined);
-    update({ saved: result.value.enabled, blocked, enabled: result.value.enabled && !blocked && (await push.subscribed()) });
+    const blocked =
+      push.blocked() ?? (result.value.standby ? "Go live to turn on notifications." : undefined);
+    update({
+      saved: result.value.enabled,
+      blocked,
+      enabled: result.value.enabled && !blocked && (await push.subscribed()),
+    });
   };
   if (push && id) void work(refresh);
   return {
@@ -39,7 +58,11 @@ export function openNotifications(client: Client, device: Device) {
     async enable() {
       if (!push || !id || state.now().busy || state.now().blocked) return;
       await work(async () => {
-        if (!(await push.askPermission())) return update({ blocked: push.blocked(), problem: "Permission to show notifications wasn't granted." });
+        if (!(await push.askPermission()))
+          return update({
+            blocked: push.blocked(),
+            problem: "Permission to show notifications wasn't granted.",
+          });
         const key = await client.call("notification.prepare", {});
         if (!key.ok) return update({ problem: key.problems[0]?.text });
         const subscription = await push.subscribe(key.value.publicKey);
@@ -75,7 +98,13 @@ export function openNotifications(client: Client, device: Device) {
   };
 }
 
-type DesktopCard = { text: string; enabled: boolean; canToggle: boolean; confirm: boolean; problem?: string };
+type DesktopCard = {
+  text: string;
+  enabled: boolean;
+  canToggle: boolean;
+  confirm: boolean;
+  problem?: string;
+};
 
 export function openDesktopNotifications(client: Client, device: DesktopNotificationDevice) {
   let desktop = device.now();
@@ -86,13 +115,24 @@ export function openDesktopNotifications(client: Client, device: DesktopNotifica
   let confirm = false;
   let closed = false;
   let checking: DesktopNotificationState | undefined;
-  const idOf = (value: DesktopNotificationState | undefined) => (value && "id" in value ? value.id : undefined);
-  const initial: DesktopCard = { text: "Checking this desktop…", enabled: false, canToggle: false, confirm: false };
+  const idOf = (value: DesktopNotificationState | undefined) =>
+    value && "id" in value ? value.id : undefined;
+  const initial: DesktopCard = {
+    text: "Checking this desktop…",
+    enabled: false,
+    canToggle: false,
+    confirm: false,
+  };
   const state = box(initial);
   function update() {
     if (closed) return;
     const enabled = status?.enabled ?? false;
-    const blocked = desktop && "blocked" in desktop ? desktop.blocked : status?.standby && !enabled ? "Go live to turn on notifications." : undefined;
+    const blocked =
+      desktop && "blocked" in desktop
+        ? desktop.blocked
+        : status?.standby && !enabled
+          ? "Go live to turn on notifications."
+          : undefined;
     const text =
       blocked ??
       (enabled
@@ -102,7 +142,13 @@ export function openDesktopNotifications(client: Client, device: DesktopNotifica
         : !desktop || (idOf(desktop) && !status && !statusProblem)
           ? initial.text
           : "Off for this desktop.");
-    state.set({ text, enabled, canToggle: !busy && !!idOf(desktop) && (enabled || (!blocked && !!status)), confirm, problem: problem ?? statusProblem });
+    state.set({
+      text,
+      enabled,
+      canToggle: !busy && !!idOf(desktop) && (enabled || (!blocked && !!status)),
+      confirm,
+      problem: problem ?? statusProblem,
+    });
   }
 
   async function refresh() {
@@ -150,7 +196,10 @@ export function openDesktopNotifications(client: Client, device: DesktopNotifica
         return;
       }
       if (closed || idOf(desktop) !== id) return;
-      const result = await client.call("notification.desktop_switch", on ? { id, on, fingerprint } : { id, on });
+      const result = await client.call(
+        "notification.desktop_switch",
+        on ? { id, on, fingerprint } : { id, on },
+      );
       if (closed || idOf(desktop) !== id) return;
       if (!result.ok) {
         if (result.problems[0]?.code === "changed_meanwhile") device.wake();

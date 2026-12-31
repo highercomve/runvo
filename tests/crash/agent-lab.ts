@@ -27,7 +27,10 @@ export class AgentLab extends WebLab {
   private login = "";
   private readonly line = join(this.env.RUNVO_RUN_DIR, "agent-lab.sock");
   private readonly door = this.terminalDoor();
-  /** The runner answers only its server's user, which is ours here. When the runner dies, the server sees the connection break. */
+  /**
+   * The runner answers only its server's user, which is ours here. When the runner dies, the server
+   * sees the connection break.
+   */
   private readonly toRunner = passOn(async () => this.socket);
 
   constructor() {
@@ -52,7 +55,10 @@ export class AgentLab extends WebLab {
     chmodSync(this.line, 0o666);
     this.reply = (request, forward) => {
       // A step with hosts needs the addresses of this computer. Here the reader sees only its own.
-      const body = request.path.startsWith("/containers/create") && request.body ? JSON.parse(request.body) : undefined;
+      const body =
+        request.path.startsWith("/containers/create") && request.body
+          ? JSON.parse(request.body)
+          : undefined;
       if (body?.Labels?.["runvo-address-reader"] === "true") {
         body.HostConfig.NetworkMode = "none";
         request.body = JSON.stringify(body);
@@ -66,15 +72,54 @@ export class AgentLab extends WebLab {
       ["agent-home-claude", this.home],
       ["agent-home-codex", this.codexHome],
     ])
-      await docker("volume", "create", ...this.labels, "--label", `runvo.volume=${name}`, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${folder}`, `${this.installation}-${name}`);
+      await docker(
+        "volume",
+        "create",
+        ...this.labels,
+        "--label",
+        `runvo.volume=${name}`,
+        "--opt",
+        "type=none",
+        "--opt",
+        "o=bind",
+        "--opt",
+        `device=${folder}`,
+        `${this.installation}-${name}`,
+      );
     await this.buildImage();
-    // What root and the server own is out of our reach, so somebody else reads it and gives it back at the end.
-    await docker("run", "-d", "--pull=never", "--network", "none", "--user", "0:0", ...this.labels, "--name", this.helper, "--mount", this.rootMount, HELPER, "sleep", "infinity");
-    await docker("exec", this.helper, "chown", "-R", `${SERVER_USER}:${this.group}`, this.env.RUNVO_APP_DIR, this.env.RUNVO_KEYS_DIR);
+    // What root and the server own is out of our reach, so somebody else reads it and gives it back
+    // at the end.
+    await docker(
+      "run",
+      "-d",
+      "--pull=never",
+      "--network",
+      "none",
+      "--user",
+      "0:0",
+      ...this.labels,
+      "--name",
+      this.helper,
+      "--mount",
+      this.rootMount,
+      HELPER,
+      "sleep",
+      "infinity",
+    );
+    await docker(
+      "exec",
+      this.helper,
+      "chown",
+      "-R",
+      `${SERVER_USER}:${this.group}`,
+      this.env.RUNVO_APP_DIR,
+      this.env.RUNVO_KEYS_DIR,
+    );
     chmodSync(this.root, 0o770);
     // The runner's socket gets our group, so that the lab may ask it too.
     chmodSync(this.env.RUNVO_RUN_DIR, 0o2770);
   }
+
   private get rootMount() {
     return `type=bind,src=${this.root},dst=${this.root}`;
   }
@@ -97,9 +142,13 @@ export class AgentLab extends WebLab {
     if (!built.success) throw new Error(built.logs.join("\n"));
     renameSync(join(out, "models.js"), join(out, "claude-models.js"));
     const claude = join(this.root, "claude.sh");
-    writeFileSync(claude, '#!/bin/sh\nif [ "$1" = -p ] && [ "$2" = /usage ]; then echo "Current session: 5% used"; exit 0; fi\nexec /usr/local/bin/bun /opt/runvo/fake-claude.js "$@"\n', {
-      mode: 0o755,
-    });
+    writeFileSync(
+      claude,
+      '#!/bin/sh\nif [ "$1" = -p ] && [ "$2" = /usage ]; then echo "Current session: 5% used"; exit 0; fi\nexec /usr/local/bin/bun /opt/runvo/fake-claude.js "$@"\n',
+      {
+        mode: 0o755,
+      },
+    );
     const shim = join(this.root, "shim.sh");
     writeFileSync(
       shim,
@@ -107,7 +156,11 @@ export class AgentLab extends WebLab {
       { mode: 0o755 },
     );
     const codex = join(this.root, "codex.sh");
-    writeFileSync(codex, '#!/bin/sh\nif [ "$1" = login ]; then exit 0; fi\nif [ -f /workspace/quota-old ]; then exit 9; fi\nexec /usr/local/bin/bun /opt/runvo/fake-codex.js "$@"\n', { mode: 0o755 });
+    writeFileSync(
+      codex,
+      '#!/bin/sh\nif [ "$1" = login ]; then exit 0; fi\nif [ -f /workspace/quota-old ]; then exit 9; fi\nexec /usr/local/bin/bun /opt/runvo/fake-codex.js "$@"\n',
+      { mode: 0o755 },
+    );
     writeFileSync(
       join(out, "codex-catalog.js"),
       `
@@ -119,7 +172,15 @@ const answer = {
 console.log(JSON.stringify(answer[process.argv[2]]));
 `,
     );
-    const base = await docker("create", "--pull=never", "--network", "none", ...this.labels, HELPER, "true");
+    const base = await docker(
+      "create",
+      "--pull=never",
+      "--network",
+      "none",
+      ...this.labels,
+      HELPER,
+      "true",
+    );
     try {
       await docker("cp", "-L", process.execPath, `${base}:/usr/local/bin/bun`);
       await docker("cp", out, `${base}:/opt/`);
@@ -140,13 +201,51 @@ console.log(JSON.stringify(answer[process.argv[2]]));
     const { PATH: _, ...known } = env;
     const { RUNVO_PORT: port } = known;
     const server = program === "server";
-    const more = server ? { RUNVO_BIND: "0.0.0.0", RUNVO_RUNNER_SOCKET: this.line, CRASH_BEFORE_DECISION: this.cut, CRASH_CLOCK: this.clock } : { RUNVO_DOCKER_SOCKET: this.front };
+    const more = server
+      ? {
+          RUNVO_BIND: "0.0.0.0",
+          RUNVO_RUNNER_SOCKET: this.line,
+          CRASH_BEFORE_DECISION: this.cut,
+          CRASH_CLOCK: this.clock,
+        }
+      : { RUNVO_DOCKER_SOCKET: this.front };
     return [
-      ...["docker", "--host", `unix://${DOCKER}`, "run", "--rm", "--init", "--pull=never", ...this.labels, "--name", name],
-      ...(server ? ["--user", `${SERVER_USER}:${this.user}`, "--group-add", String(this.group), "--publish", `127.0.0.1:${port}:${port}`] : ["--user", "0:0", "--network", "none"]),
+      ...[
+        "docker",
+        "--host",
+        `unix://${DOCKER}`,
+        "run",
+        "--rm",
+        "--init",
+        "--pull=never",
+        ...this.labels,
+        "--name",
+        name,
+      ],
+      ...(server
+        ? [
+            "--user",
+            `${SERVER_USER}:${this.user}`,
+            "--group-add",
+            String(this.group),
+            "--publish",
+            `127.0.0.1:${port}:${port}`,
+          ]
+        : ["--user", "0:0", "--network", "none"]),
       ...["--mount", `type=bind,src=${repo},dst=${repo},readonly`, "--mount", this.rootMount],
-      ...Object.entries({ ...known, ...more }).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-      ...[HELPER, "bun", ...args.map((arg) => (arg === join(repo, "tests/crash/server.ts") ? join(repo, "tests/crash/agent-server.ts") : arg))],
+      ...Object.entries({ ...known, ...more }).flatMap(([key, value]) => [
+        "--env",
+        `${key}=${value}`,
+      ]),
+      ...[
+        HELPER,
+        "bun",
+        ...args.map((arg) =>
+          arg === join(repo, "tests/crash/server.ts")
+            ? join(repo, "tests/crash/agent-server.ts")
+            : arg,
+        ),
+      ],
     ];
   }
 
@@ -165,10 +264,19 @@ console.log(JSON.stringify(answer[process.argv[2]]));
       // First they end: afterwards nobody makes files of root any more.
       await this.kill("server");
       await this.kill("runner");
-      await docker("exec", this.helper, "chown", "-R", `${this.user}:${this.group}`, this.root).catch(() => {});
+      await docker(
+        "exec",
+        this.helper,
+        "chown",
+        "-R",
+        `${this.user}:${this.group}`,
+        this.root,
+      ).catch(() => {});
       await super.close();
     } finally {
-      const images = (await docker("image", "ls", "-q", ...this.filters)).split("\n").filter(Boolean);
+      const images = (await docker("image", "ls", "-q", ...this.filters))
+        .split("\n")
+        .filter(Boolean);
       if (images.length) await docker("image", "rm", ...images);
     }
   }
@@ -189,21 +297,39 @@ console.log(JSON.stringify(answer[process.argv[2]]));
 
   /** What the stand-in wrote down that it was given, in every container of this scenario. */
   private async heard(scenario: string) {
-    const text = await docker("exec", this.helper, "sh", "-c", 'if [ -f "$0" ]; then cat "$0"; fi', join(this.login, `heard-${scenario}`));
+    const text = await docker(
+      "exec",
+      this.helper,
+      "sh",
+      "-c",
+      'if [ -f "$0" ]; then cat "$0"; fi',
+      join(this.login, `heard-${scenario}`),
+    );
     return text
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
   }
+
   async messages(scenario: string): Promise<string[]> {
-    return (await this.heard(scenario)).flatMap((line) => (line.type === "user" ? [line.message.content[0].text] : []));
+    return (await this.heard(scenario)).flatMap((line) =>
+      line.type === "user" ? [line.message.content[0].text] : [],
+    );
   }
+
   async decisions(scenario: string): Promise<string[]> {
-    return (await this.heard(scenario)).flatMap((line) => (line.type === "control_response" ? [line.response.response.behavior] : []));
+    return (await this.heard(scenario)).flatMap((line) =>
+      line.type === "control_response" ? [line.response.response.behavior] : [],
+    );
   }
 
   /** Starts an agent that plays these turns, one for each message that it gets. */
-  async start(scenario: string, turns: string[], prompt = `Do ${scenario}.`, model = "agent: claude"): Promise<RunId> {
+  async start(
+    scenario: string,
+    turns: string[],
+    prompt = `Do ${scenario}.`,
+    model = "agent: claude",
+  ): Promise<RunId> {
     const { id: project } = await this.call("project.save", { name: `Crash ${scenario}` });
     const { id: pipeline } = await this.call("pipeline.save", {
       project,
@@ -219,7 +345,10 @@ steps:
 `,
     });
     const { run } = await this.call("start.now", { pipeline, inputs: {} });
-    return run ?? until("the run", async () => (await this.call("run.list", { pipeline })).items[0]?.id, WAIT);
+    return (
+      run ??
+      until("the run", async () => (await this.call("run.list", { pipeline })).items[0]?.id, WAIT)
+    );
   }
 
   async state(run: RunId, state: string) {
@@ -238,37 +367,70 @@ steps:
   }
 
   async container(execution: string | undefined) {
-    const [container] = await this.detached("container", ["--filter", `label=runvo.execution=${execution}`]);
+    const [container] = await this.detached("container", [
+      "--filter",
+      `label=runvo.execution=${execution}`,
+    ]);
     if (!execution || !container) throw new Error("The agent has no container.");
     return container;
   }
 
   async isOver(execution: ExecutionId | undefined) {
     if (!execution) throw new Error("The agent has no execution.");
-    await until("the runner to see the end", async () => ((await this.ask("inspect", execution))?.state === "over" ? true : undefined), WAIT);
+    await until(
+      "the runner to see the end",
+      async () => ((await this.ask("inspect", execution))?.state === "over" ? true : undefined),
+      WAIT,
+    );
   }
 
   private conversationsOf(execution: string) {
     return join(this.home, "steps/private", execution, "projects/-w");
   }
+
   /** The messages in each conversation that the stand-in keeps for the agent of this execution. */
   async conversations(execution: string): Promise<string[][]> {
-    const files = await docker("exec", this.helper, "sh", "-c", 'for file in "$0"/*.jsonl; do tr "\\n" "," < "$file"; echo; done', this.conversationsOf(execution));
-    const read = (text: string): { type: string; message: { content: string } }[] => JSON.parse(`[${text.replace(/,$/, "")}]`);
-    return files.split("\n").map((file) => read(file).flatMap(({ type, message }) => (type === "user" && typeof message.content === "string" ? [message.content] : [])));
+    const files = await docker(
+      "exec",
+      this.helper,
+      "sh",
+      "-c",
+      'for file in "$0"/*.jsonl; do tr "\\n" "," < "$file"; echo; done',
+      this.conversationsOf(execution),
+    );
+    const read = (text: string): { type: string; message: { content: string } }[] =>
+      JSON.parse(`[${text.replace(/,$/, "")}]`);
+    return files
+      .split("\n")
+      .map((file) =>
+        read(file).flatMap(({ type, message }) =>
+          type === "user" && typeof message.content === "string" ? [message.content] : [],
+        ),
+      );
   }
+
   /** Power can fail before the conversation is on the disk. */
   async loseConversation(execution: string) {
-    await docker("exec", this.helper, "sh", "-c", 'rm "$0"/*.jsonl', this.conversationsOf(execution));
+    await docker(
+      "exec",
+      this.helper,
+      "sh",
+      "-c",
+      'rm "$0"/*.jsonl',
+      this.conversationsOf(execution),
+    );
   }
+
   dieBeforeDecision() {
     writeFileSync(this.cut, "");
   }
+
   /** The server's clock goes on by this much more than time does. */
   skip(minutes: number) {
     const before = existsSync(this.clock) ? Number(readFileSync(this.clock, "utf8")) : 0;
     writeFileSync(this.clock, String(before + minutes * 60_000));
   }
+
   /** A server that has the same time as the containers again. */
   async realTime() {
     writeFileSync(this.clock, "0");

@@ -1,15 +1,32 @@
 // How an attempt ends: retry, tolerated failure, kept files, and what it means for the steps beside it.
-// A step that ran and failed, stopped or became unclear goes through `finish`. `updateAgent` takes every event of an agent, because any of them can end it; agents.ts has the rest.
+// A step that ran and failed, stopped or became unclear goes through `finish`. `updateAgent` takes
+// every event of an agent, because any of them can end it; agents.ts has the rest.
 import { agentRules, STEP_TIMEOUT } from "../agents";
 import { parseDuration } from "../pipeline";
-import type { AgentEvent, AgentSettings, AgentStep, Attempt, Given, RunFacts, RunJob, ScriptStep } from "../types";
+import type {
+  AgentEvent,
+  AgentSettings,
+  AgentStep,
+  Attempt,
+  Given,
+  RunFacts,
+  RunJob,
+  ScriptStep,
+} from "../types";
 import { keep, release, releaseDeferred, releaseSource } from "./files";
 import { automaticQuotaPick } from "./limits";
 import { active, current, entryOf, fresh, good, groupOf, membersOf, willBeReplaced } from "./steps";
 
-export const tryLimit = (step: ScriptStep | undefined) => step?.retry ?? (step?.replay_safe ? 2 : 0);
+export const tryLimit = (step: ScriptStep | undefined) =>
+  step?.retry ?? (step?.replay_safe ? 2 : 0);
 
-export function stopSiblings(facts: RunFacts, attempt: Attempt, groupId: string, given: Given, jobs: RunJob[]) {
+export function stopSiblings(
+  facts: RunFacts,
+  attempt: Attempt,
+  groupId: string,
+  given: Given,
+  jobs: RunJob[],
+) {
   const group = groupOf(facts, groupId);
   if (!group?.fail_fast) return;
   const members = new Set(membersOf(facts, groupId));
@@ -36,10 +53,25 @@ export function failQuotaGroup(facts: RunFacts, attempt: Attempt, given: Given, 
   if (!quota?.groupPending) return;
   attempt.quotaReached = { ...quota, groupPending: undefined };
   const group = entryOf(facts, attempt.step)?.group;
-  if (group && attempt.state === "lost" && !good(attempt) && !facts.wantStop && !willBeReplaced(facts, attempt)) stopSiblings(facts, attempt, group, given, jobs);
+  if (
+    group &&
+    attempt.state === "lost" &&
+    !good(attempt) &&
+    !facts.wantStop &&
+    !willBeReplaced(facts, attempt)
+  )
+    stopSiblings(facts, attempt, group, given, jobs);
 }
 
-export function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "lost" | "stopped", reason: string, given: Given, jobs: RunJob[], filesUnsafe = false) {
+export function finish(
+  facts: RunFacts,
+  attempt: Attempt,
+  outcome: "failed" | "lost" | "stopped",
+  reason: string,
+  given: Given,
+  jobs: RunJob[],
+  filesUnsafe = false,
+) {
   attempt.state = outcome;
   attempt.reason = attempt.failedAfterPublish ?? reason;
   delete attempt.failedAfterPublish;
@@ -49,8 +81,16 @@ export function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "l
   const entry = entryOf(facts, attempt.step);
   const step = entry?.step;
   const replaySafe = step?.type === "script" && step.replay_safe;
-  const limit = step?.type === "agent" && attempt.agent?.ending?.retry ? (step.retry ?? 0) : tryLimit(step?.type === "script" ? step : undefined);
-  if (!facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome === "failed" || (outcome === "lost" && replaySafe)) && attempt.tries < limit) {
+  const limit =
+    step?.type === "agent" && attempt.agent?.ending?.retry
+      ? (step.retry ?? 0)
+      : tryLimit(step?.type === "script" ? step : undefined);
+  if (
+    // biome-ignore format: tests/models look for this exact text
+    !facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome === "failed" ||
+      (outcome === "lost" && replaySafe)) &&
+    attempt.tries < limit
+  ) {
     release(attempt, jobs);
     const next = fresh(attempt.step, given, attempt.epoch, attempt.tries + 1);
     if (step?.type === "agent") releaseSource(facts, attempt, jobs);
@@ -60,14 +100,26 @@ export function finish(facts: RunFacts, attempt: Attempt, outcome: "failed" | "l
     delete attempt.resumeFrom;
     facts.attempts.push(next);
   } else {
-    if (outcome === "failed" && step && step.type !== "approval" && step.continue_on_error && !willBeReplaced(facts, attempt)) {
+    if (
+      outcome === "failed" &&
+      step &&
+      step.type !== "approval" &&
+      step.continue_on_error &&
+      !willBeReplaced(facts, attempt)
+    ) {
       attempt.toleratedBy = { service: "app", id: "continue_on_error" };
     }
     // A script begins again on the files it got; an agent goes on with its own.
-    if (attempt.mayHaveRun && (outcome !== "lost" || filesUnsafe || attempt.agent)) releaseSource(facts, attempt, jobs);
+    if (attempt.mayHaveRun && (outcome !== "lost" || filesUnsafe || attempt.agent))
+      releaseSource(facts, attempt, jobs);
     if (filesUnsafe) release(attempt, jobs);
     else if (attempt.mayHaveRun || attempt.resumeFrom) keep(attempt, given.now, jobs);
-    const mayFail = outcome === "failed" && step !== undefined && step.type !== "approval" && Boolean(step.continue_on_error);
+    const mayFail =
+      outcome === "failed" &&
+      step !== undefined &&
+      step.type !== "approval" &&
+      Boolean(step.continue_on_error);
+    // biome-ignore format: tests/models look for this exact text
     if (entry?.group && !good(attempt) && !mayFail && (outcome === "failed" || outcome === "lost")) {
       const quota = attempt.quotaReached;
       if (outcome === "lost" && quota && groupOf(facts, entry.group)?.fail_fast && automaticQuotaPick(facts, attempt, given.now)) {
@@ -92,24 +144,50 @@ export function agentSettings(step: AgentStep): AgentSettings {
 }
 
 export function stopAgent(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
-  updateAgent(facts, attempt, { is: "end", ending: { state: "stopped", reason: "Stopped." } }, given, jobs);
+  updateAgent(
+    facts,
+    attempt,
+    { is: "end", ending: { state: "stopped", reason: "Stopped." } },
+    given,
+    jobs,
+  );
 }
 
-export function updateAgent(facts: RunFacts, attempt: Attempt, event: AgentEvent, given: Given, jobs: RunJob[]) {
+export function updateAgent(
+  facts: RunFacts,
+  attempt: Attempt,
+  event: AgentEvent,
+  given: Given,
+  jobs: RunJob[],
+) {
   const step = entryOf(facts, attempt.step)?.step;
-  if (!attempt.agent || step?.type !== "agent" || attempt.state === "collecting" || good(attempt)) return;
+  if (!attempt.agent || step?.type !== "agent" || attempt.state === "collecting" || good(attempt))
+    return;
   const before = attempt.state;
   const changed = agentRules.next(attempt.agent, event, agentSettings(step), given);
   attempt.agent = changed.facts;
-  for (const job of changed.jobs) jobs.push({ ...job, attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0 });
+  for (const job of changed.jobs)
+    jobs.push({ ...job, attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0 });
   attempt.quiet = changed.facts.box === "off";
   attempt.state = agentRules.state(changed.facts);
   if (attempt.state === "collecting" && changed.facts.result) {
     attempt.output = changed.facts.result.output;
     jobs.push({ do: "collect", attempt: attempt.id });
   }
-  if ((attempt.state === "lost" || attempt.state === "failed" || attempt.state === "stopped") && before !== attempt.state) {
-    finish(facts, attempt, attempt.state, changed.facts.ending?.reason ?? "The agent could not go on.", given, jobs, event.is === "gone" && event.filesUnsafe === true);
+  if (
+    (attempt.state === "lost" || attempt.state === "failed" || attempt.state === "stopped") &&
+    before !== attempt.state
+  ) {
+    finish(
+      facts,
+      attempt,
+      attempt.state,
+      changed.facts.ending?.reason ?? "The agent could not go on.",
+      given,
+      jobs,
+      event.is === "gone" && event.filesUnsafe === true,
+    );
   }
-  if (attempt.state === "replaced" && event.is === "gone") jobs.push({ do: "cleanup", attempt: attempt.id });
+  if (attempt.state === "replaced" && event.is === "gone")
+    jobs.push({ do: "cleanup", attempt: attempt.id });
 }

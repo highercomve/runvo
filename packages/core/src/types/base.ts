@@ -25,16 +25,37 @@ export type Time = number;
 export type Given = { now: Time; newId: () => string };
 
 export const problem = z.object({
-  code: z.enum(["invalid", "not_found", "not_allowed", "signed_out", "changed_meanwhile", "paused", "locked", "unavailable"]),
+  code: z.enum([
+    "invalid",
+    "not_found",
+    "not_allowed",
+    "signed_out",
+    "changed_meanwhile",
+    "paused",
+    "locked",
+    "unavailable",
+  ]),
   text: z.string(),
   url: z.string().optional(),
-  at: z.object({ step: z.string().optional(), field: z.string().optional(), line: z.number().optional() }).optional(),
+  at: z
+    .object({
+      step: z.string().optional(),
+      field: z.string().optional(),
+      line: z.number().optional(),
+    })
+    .optional(),
 });
+
 /** What went wrong, in words for a person. Expected problems are values, never exceptions. */
 export type Problem = z.infer<typeof problem>;
 export type Result<T> = { ok: true; value: T } | { ok: false; problems: Problem[] };
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-export const refuse = (code: Problem["code"], text: string, at?: Problem["at"]): { ok: false; problems: Problem[] } => ({
+
+export const refuse = (
+  code: Problem["code"],
+  text: string,
+  at?: Problem["at"],
+): { ok: false; problems: Problem[] } => ({
   ok: false,
   problems: [{ code, text, ...(at && { at }) }],
 });

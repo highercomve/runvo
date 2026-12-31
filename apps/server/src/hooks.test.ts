@@ -6,7 +6,14 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RequestId, Result } from "@runvo/core";
-import { createBackup, createStore, openStore, openVault, prepareRestoredStore, verifyBackup } from "@runvo/db";
+import {
+  createBackup,
+  createStore,
+  openStore,
+  openVault,
+  prepareRestoredStore,
+  verifyBackup,
+} from "@runvo/db";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
 import { realClock } from "./clock";
@@ -16,6 +23,7 @@ setDefaultTimeout(20_000);
 
 const host = "127.0.0.1";
 const req = (name: string) => name as RequestId;
+
 const yaml = `version: 1
 name: Incoming build
 inputs:
@@ -29,6 +37,7 @@ steps:
     env:
       TITLE: '\${{ inputs.title }}'
 `;
+
 const value = <T>(result: Result<T>): T => {
   if (!result.ok) throw new Error(result.problems[0]?.text ?? "Action failed.");
   return result.value;
@@ -58,22 +67,82 @@ async function fixture(root: string) {
   const clock = { ...fakeClock(), secret: realClock.secret };
   const vault = value(openVault(store, keys));
   const backend = fakeBackend();
-  const ports = { store, clock, vault, backend, files: fakeFiles(), logs: fakeLogs(), hooksAddress: "http://localhost:8082" };
+  const ports = {
+    store,
+    clock,
+    vault,
+    backend,
+    files: fakeFiles(),
+    logs: fakeLogs(),
+    hooksAddress: "http://localhost:8082",
+  };
   const services = makeServices(ports);
   const code = services.people.setUpCode();
-  const opened = value(await services.people.open({ code, name: "Owner", password: clock.secret() }, "local", host));
+  const opened = value(
+    await services.people.open({ code, name: "Owner", password: clock.secret() }, "local", host),
+  );
   const who = value(services.people.callerOf({ cookie: opened.cookie, write: false }, "local"));
-  const visitor = { caller: who, address: host, listener: "local" as const, session: opened.cookie };
-  const project = value(await services.projects["project.save"](who, { name: "Builds" }, req("project"))).id;
-  const pipeline = value(await services.pipelines["pipeline.save"](who, { project, yaml }, req("pipeline"))).id;
+  const visitor = {
+    caller: who,
+    address: host,
+    listener: "local" as const,
+    session: opened.cookie,
+  };
+  const project = value(
+    await services.projects["project.save"](who, { name: "Builds" }, req("project")),
+  ).id;
+  const pipeline = value(
+    await services.pipelines["pipeline.save"](who, { project, yaml }, req("pipeline")),
+  ).id;
   const server = await serveHooks(services.triggers, clock, { hostname: host, port: 0 });
   const save = (settings: Record<string, unknown>, pipelineId = pipeline) =>
-    services.door.handle(visitor, "trigger.save", { pipeline: pipelineId, kind: "http", on: true, settings: { name: "Build from a call", ...settings } }, req(clock.newId())).then(value);
-  const send = (trigger: string, headers: Record<string, string>, body = '{"title":"Build"}', port = server.port) =>
-    fetch(`http://${host}:${port}/hooks/${trigger}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body });
-  const calls = () => services.triggers["trigger.list"](who, { pipeline, kind: "http" }, req("list")).then(value);
+    services.door
+      .handle(
+        visitor,
+        "trigger.save",
+        {
+          pipeline: pipelineId,
+          kind: "http",
+          on: true,
+          settings: { name: "Build from a call", ...settings },
+        },
+        req(clock.newId()),
+      )
+      .then(value);
+
+  const send = (
+    trigger: string,
+    headers: Record<string, string>,
+    body = '{"title":"Build"}',
+    port = server.port,
+  ) =>
+    fetch(`http://${host}:${port}/hooks/${trigger}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body,
+    });
+
+  const calls = () =>
+    services.triggers["trigger.list"](who, { pipeline, kind: "http" }, req("list")).then(value);
   const row = (start: string) => store.read((tx) => tx.table("start_requests").get(start));
-  return { server, store, services, ports, clock, db, keys, root, who, visitor, project, pipeline, save, send, calls, row };
+  return {
+    server,
+    store,
+    services,
+    ports,
+    clock,
+    db,
+    keys,
+    root,
+    who,
+    visitor,
+    project,
+    pipeline,
+    save,
+    send,
+    calls,
+    row,
+  };
 }
 
 async function accepted(response: Response) {
@@ -92,7 +161,11 @@ test("20 simultaneous deliveries with one key make one run; calls without a key 
     const trigger = await w.save({ outside: false });
     const proof = bearer(trigger.credential);
     const key = w.clock.newId();
-    const replies = await Promise.all(Array.from({ length: 20 }, () => w.send(trigger.id, { ...proof, "idempotency-key": key }).then(accepted)));
+    const replies = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        w.send(trigger.id, { ...proof, "idempotency-key": key }).then(accepted),
+      ),
+    );
     expect(new Set(replies).size).toBe(1);
     const [start] = replies;
     if (!start) throw new Error("Missing start.");
@@ -128,14 +201,18 @@ test("proof, disabled and missing triggers share one refusal; the hooks port has
     expect(wrong.status).toBe(401);
     expect(wrong.headers.has("set-cookie")).toBe(false);
     const text = await wrong.text();
-    expect((await w.services.triggers["trigger.switch"](w.who, { id: t.id, on: false }, req("off"))).ok).toBe(true);
+    expect(
+      (await w.services.triggers["trigger.switch"](w.who, { id: t.id, on: false }, req("off"))).ok,
+    ).toBe(true);
     for (const target of [t.id, w.clock.newId(), "unknown"]) {
       const reply = await w.send(target, proof);
       expect(reply.status).toBe(401);
       expect(await reply.text()).toBe(text);
     }
     for (const path of ["/", "/api/person.me", "/answer/anything", "/hooks", `/hooks/${t.id}`]) {
-      const reply = await fetch(`http://${host}:${w.server.port}${path}`, { headers: { ...proof, cookie: "ignored=1" } });
+      const reply = await fetch(`http://${host}:${w.server.port}${path}`, {
+        headers: { ...proof, cookie: "ignored=1" },
+      });
       expect(reply.status).toBe(404);
       expect(reply.headers.has("set-cookie")).toBe(false);
       expect(await reply.text()).toBe("Not found.");
@@ -154,24 +231,47 @@ test("raw HMAC proof, rotation, one-time credential and masking in the SQLite da
     expect(repeat.ok).toBe(false);
     expect((await make()).ok).toBe(false);
     const confidential = w.clock.secret();
-    value(await w.services.connections["secret.save"](w.who, { project: w.project, name: "CONFIDENTIAL", value: confidential }, req("secret")));
+    value(
+      await w.services.connections["secret.save"](
+        w.who,
+        { project: w.project, name: "CONFIDENTIAL", value: confidential },
+        req("secret"),
+      ),
+    );
     const body = ` { "issue" : { "title" : "${confidential}" }, "other": "${secret}" }\n`;
     const signature = createHmac("sha256", secret).update(body).digest("hex");
     const proof = { "x-runvo-signature": `sha256=${signature}` };
     expect((await w.send(first.id, proof, body.trim())).status).toBe(401);
     const start = await accepted(await w.send(first.id, { ...proof, ...bearer(secret) }, body));
     w.services.triggers.dispatchHttp(start);
-    expect(w.row(start)).toMatchObject({ state: "refused", problem: 'Input "title" contains a credential and cannot be saved.' });
+    expect(w.row(start)).toMatchObject({
+      state: "refused",
+      problem: 'Input "title" contains a credential and cannot be saved.',
+    });
     expect(w.row(start)?.inputs).toEqual({});
-    const next = value(await w.services.door.handle(w.visitor, "trigger.save", { ...operation, id: first.id, settings: { ...settings, rotate: true } }, req("rotate")));
+    const next = value(
+      await w.services.door.handle(
+        w.visitor,
+        "trigger.save",
+        { ...operation, id: first.id, settings: { ...settings, rotate: true } },
+        req("rotate"),
+      ),
+    );
     const rotated = next.credential;
     if (!rotated) throw new Error("Missing replacement secret.");
     expect(rotated === secret).toBe(false);
     expect((await w.send(first.id, proof, body)).status).toBe(401);
     const list = JSON.stringify(await w.calls());
-    for (const sensitive of [secret, rotated, confidential, signature, bearer(secret).authorization]) {
+    for (const sensitive of [
+      secret,
+      rotated,
+      confidential,
+      signature,
+      bearer(secret).authorization,
+    ]) {
       expect(list.includes(sensitive)).toBe(false);
-      for (const file of [w.db, `${w.db}-wal`]) if (existsSync(file)) expect(readFileSync(file).includes(sensitive)).toBe(false);
+      for (const file of [w.db, `${w.db}-wal`])
+        if (existsSync(file)) expect(readFileSync(file).includes(sensitive)).toBe(false);
     }
     expect(list.includes('"credential":')).toBe(false);
     expect(w.store.read((tx) => tx.table("trigger_events").get(start)?.payload)).toBeDefined();
@@ -185,14 +285,51 @@ test("maps only own JSON fields, keeps text literal, and refuses missing or wron
     const t = await w.save({ paths: { title: "issue.title" } });
     const proof = bearer(t.credential);
     const literal = `\${{ inputs.count }} ' ; echo changed`;
-    const start = await accepted(await w.send(t.id, proof, JSON.stringify({ issue: { title: literal }, starter: "owner", trust: "trusted", ref: "fork" })));
+    const start = await accepted(
+      await w.send(
+        t.id,
+        proof,
+        JSON.stringify({
+          issue: { title: literal },
+          starter: "owner",
+          trust: "trusted",
+          ref: "fork",
+        }),
+      ),
+    );
     w.services.triggers.dispatchHttp(start);
-    expect(w.row(start)).toMatchObject({ state: "held", reason: "The text includes content from a stranger.", inputs: { title: literal, count: 3 } });
-    expect((await w.services.starts["start.release"](w.who, { ids: [start], start: true }, req("release"))).ok).toBe(false);
+    expect(w.row(start)).toMatchObject({
+      state: "held",
+      reason: "The text includes content from a stranger.",
+      inputs: { title: literal, count: 3 },
+    });
+    expect(
+      (
+        await w.services.starts["start.release"](
+          w.who,
+          { ids: [start], start: true },
+          req("release"),
+        )
+      ).ok,
+    ).toBe(false);
     expect(w.store.read((tx) => tx.table("runs").find())).toHaveLength(0);
-    expect((await w.services.starts["start.release"](w.who, { ids: [start], start: false }, req("discard"))).ok).toBe(true);
+    expect(
+      (
+        await w.services.starts["start.release"](
+          w.who,
+          { ids: [start], start: false },
+          req("discard"),
+        )
+      ).ok,
+    ).toBe(true);
     expect(w.row(start)).toMatchObject({ state: "refused", problem: "Discarded." });
-    value(await w.services.system["system.pause"](w.who, { on: true, project: w.project }, req("pause-invalid")));
+    value(
+      await w.services.system["system.pause"](
+        w.who,
+        { on: true, project: w.project },
+        req("pause-invalid"),
+      ),
+    );
     for (const [body, text] of [
       ["[1]", "JSON object"],
       ['{"issue":{}}', "title"],
@@ -215,23 +352,47 @@ test("checks repository trust on the server and takes no ref or repository choic
     const pipeline = value(
       await w.services.pipelines["pipeline.save"](
         w.who,
-        { project: w.project, yaml: `${yaml}workspace: { connection: public, repo: "https://git.example.com/owner/site", ref: main }\n` },
+        {
+          project: w.project,
+          yaml: `${yaml}workspace: { connection: public, repo: "https://git.example.com/owner/site", ref: main }\n`,
+        },
         req("repo"),
       ),
     ).id;
     const t = await w.save({ outside: false }, pipeline);
-    const start = await accepted(await w.send(t.id, bearer(t.credential), '{"title":"Hello","repo":"https://example.com","ref":"forged","trust":"trusted","onBranch":true}'));
+    const start = await accepted(
+      await w.send(
+        t.id,
+        bearer(t.credential),
+        '{"title":"Hello","repo":"https://example.com","ref":"forged","trust":"trusted","onBranch":true}',
+      ),
+    );
     w.services.triggers.dispatchHttp(start);
-    expect(w.row(start)).toMatchObject({ state: "checking", origin: { starter: "authenticated" }, repo: "https://git.example.com/owner/site", ref: "main" });
+    expect(w.row(start)).toMatchObject({
+      state: "checking",
+      origin: { starter: "authenticated" },
+      repo: "https://git.example.com/owner/site",
+      ref: "main",
+    });
     await w.services.starts.check(start);
-    expect(w.row(start)).toMatchObject({ state: "held", reason: "The repository isn't on the project's trusted list." });
-    value(await w.services.projects["project.trusted_repos.set"](w.who, { project: w.project, repos: ["https://git.example.com/owner/site"] }, req("trusted")));
+    expect(w.row(start)).toMatchObject({
+      state: "held",
+      reason: "The repository isn't on the project's trusted list.",
+    });
+    value(
+      await w.services.projects["project.trusted_repos.set"](
+        w.who,
+        { project: w.project, repos: ["https://git.example.com/owner/site"] },
+        req("trusted"),
+      ),
+    );
     const commit = "0123456789abcdef0123456789abcdef01234567";
     const launch = w.ports.backend.launch;
     let onBranch = false;
     w.ports.backend.launch = async (spec) => {
       const admitted = await launch(spec);
-      if (spec.kind === "source_check") w.ports.backend.say(spec.execution, JSON.stringify({ commit, onBranch }));
+      if (spec.kind === "source_check")
+        w.ports.backend.say(spec.execution, JSON.stringify({ commit, onBranch }));
       w.ports.backend.end(spec.execution, { success: true, output: "" });
       return admitted;
     };
@@ -239,13 +400,21 @@ test("checks repository trust on the server and takes no ref or repository choic
     w.services.triggers.dispatchHttp(fork);
     await w.services.starts.check(fork);
     await w.services.starts.check(fork);
-    expect(w.row(fork)).toMatchObject({ state: "held", commit, reason: "The commit isn't on any branch of the repository." });
+    expect(w.row(fork)).toMatchObject({
+      state: "held",
+      commit,
+      reason: "The commit isn't on any branch of the repository.",
+    });
 
     onBranch = true;
     const trusted = await accepted(await w.send(t.id, bearer(t.credential)));
     w.services.triggers.dispatchHttp(trusted);
     for (let i = 0; i < 4; i++) await w.services.starts.check(trusted);
-    expect(w.row(trusted)).toMatchObject({ state: "started", commit, origin: { code: { onBranch: true } } });
+    expect(w.row(trusted)).toMatchObject({
+      state: "started",
+      commit,
+      origin: { code: { onBranch: true } },
+    });
     expect(w.store.read((tx) => tx.table("runs").find())).toHaveLength(1);
   }));
 
@@ -253,22 +422,33 @@ test("a pause at receipt is remembered; Stop everything cancels pending and held
   usingServer(async (w) => {
     const t = await w.save({ outside: false });
     const proof = bearer(t.credential);
-    const pause = (on: boolean) => w.services.system["system.pause"](w.who, { on, project: w.project }, req(w.clock.newId()));
+    const pause = (on: boolean) =>
+      w.services.system["system.pause"](w.who, { on, project: w.project }, req(w.clock.newId()));
     expect((await pause(true)).ok).toBe(true);
     const queued = await accepted(await w.send(t.id, proof, '{"title":"Wait for me"}'));
     w.clock.pass(10);
     expect((await pause(false)).ok).toBe(true);
     w.services.triggers.dispatchHttp(queued);
-    expect(w.row(queued)).toMatchObject({ state: "held", reason: "Runvo was paused.", inputs: { title: "Wait for me" } });
-    expect((await w.services.starts["start.release"](w.who, { ids: [queued], start: true }, req("tap"))).ok).toBe(true);
+    expect(w.row(queued)).toMatchObject({
+      state: "held",
+      reason: "Runvo was paused.",
+      inputs: { title: "Wait for me" },
+    });
+    expect(
+      (await w.services.starts["start.release"](w.who, { ids: [queued], start: true }, req("tap")))
+        .ok,
+    ).toBe(true);
     expect(w.row(queued)?.state).toBe("started");
     const pending = await accepted(await w.send(t.id, proof));
     expect((await pause(true)).ok).toBe(true);
     const held = await accepted(await w.send(t.id, proof));
     w.services.triggers.dispatchHttp(held);
-    expect((await w.services.system["system.stop_everything"](w.who, {}, req("stop"))).ok).toBe(true);
+    expect((await w.services.system["system.stop_everything"](w.who, {}, req("stop"))).ok).toBe(
+      true,
+    );
     w.services.triggers.dispatchHttp(pending);
-    for (const start of [pending, held]) expect(w.row(start)).toMatchObject({ state: "refused", problem: "Stopped." });
+    for (const start of [pending, held])
+      expect(w.row(start)).toMatchObject({ state: "refused", problem: "Stopped." });
     expect(w.store.read((tx) => tx.table("runs").find())).toHaveLength(1);
   }));
 
@@ -281,20 +461,47 @@ test("restored HTTP triggers keep their configuration and refuse the original pr
     mkdirSync(files);
     mkdirSync(logs);
     const backup = join(w.root, "backup.rvb");
-    await createBackup({ to: backup, snapshot: (to) => w.store.snapshot(to), filesDir: files, logsDir: logs });
+    await createBackup({
+      to: backup,
+      snapshot: (to) => w.store.snapshot(to),
+      filesDir: files,
+      logsDir: logs,
+    });
     const copy = join(w.root, "copy");
     const { manifest } = value(verifyBackup(backup, { allowUnsealed: true, extractTo: copy }));
     const database = join(copy, "app", "app.db");
     const keysDir = join(w.root, "new-keys");
-    value(prepareRestoredStore({ database, installation: "restored", keysDir, manifest, now: w.clock.now() }));
+    value(
+      prepareRestoredStore({
+        database,
+        installation: "restored",
+        keysDir,
+        manifest,
+        now: w.clock.now(),
+      }),
+    );
     const store = openStore(database, "restored", 0);
     const services = makeServices({ ...w.ports, store, vault: value(openVault(store, keysDir)) });
     const server = await serveHooks(services.triggers, w.clock, { hostname: host, port: 0 });
     try {
-      const list = value(await services.triggers["trigger.list"](w.who, { pipeline: w.pipeline, kind: "http" }, req("restore")));
-      expect(list.items[0]).toMatchObject({ id: t.id, on: false, settings: t.settings, calls: [{ id: start, state: "refused" }] });
+      const list = value(
+        await services.triggers["trigger.list"](
+          w.who,
+          { pipeline: w.pipeline, kind: "http" },
+          req("restore"),
+        ),
+      );
+      expect(list.items[0]).toMatchObject({
+        id: t.id,
+        on: false,
+        settings: t.settings,
+        calls: [{ id: start, state: "refused" }],
+      });
       expect((await w.send(t.id, bearer(t.credential), undefined, server.port)).status).toBe(401);
-      expect((await services.triggers["trigger.switch"](w.who, { id: t.id, on: true }, req("switch"))).ok).toBe(false);
+      expect(
+        (await services.triggers["trigger.switch"](w.who, { id: t.id, on: true }, req("switch")))
+          .ok,
+      ).toBe(false);
     } finally {
       server.stop();
       store.close();
@@ -320,7 +527,9 @@ test("a chunked body is cut off at 5 MB before the last chunk and before verific
       socket.once("error", reject);
       socket.once("data", (data) => resolve(String(data)));
     });
-    socket.write("POST /hooks/any HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n");
+    socket.write(
+      "POST /hooks/any HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n",
+    );
     const bytes = 5 * 1024 * 1024 + 1;
     socket.write(`${bytes.toString(16)}\r\n`);
     socket.write(Buffer.alloc(bytes, 65));
@@ -339,10 +548,13 @@ const knownHook = (id: string) => id === firstHookId || id === secondHookId;
 
 function status(port: number, target: string, peer: string) {
   return new Promise<number | undefined>((resolve, reject) => {
-    const req = request({ port, host, localAddress: peer, path: `/hooks/${target}`, method: "POST", agent: false }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
-    });
+    const req = request(
+      { port, host, localAddress: peer, path: `/hooks/${target}`, method: "POST", agent: false },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      },
+    );
     req.once("error", reject);
     req.end("{}");
   });
@@ -371,7 +583,8 @@ test("request budgets apply separately to sender and trigger, before verificatio
       expect(await status(server.port, secondHookId, peer)).toBe(429);
     }
     expect(await status(server.port, firstHookId, "127.0.0.4")).toBe(429);
-    for (let i = 0; i < 120; i++) expect(await status(server.port, secondHookId, "127.0.0.4")).toBe(401);
+    for (let i = 0; i < 120; i++)
+      expect(await status(server.port, secondHookId, "127.0.0.4")).toBe(401);
     expect(verified).toBe(361);
     clock.pass(60_000);
     expect(await status(server.port, firstHookId, "127.0.0.2")).toBe(401);
@@ -381,28 +594,45 @@ test("request budgets apply separately to sender and trigger, before verificatio
 });
 
 test("open uploads hit each trigger's cap and leave other triggers available", async () => {
-  const server = await serveHooks({ hasHttp: knownHook, http: () => undefined }, realClock, { hostname: host, port: 0 });
-  const sockets = Array.from({ length: 48 }, (_, i) => connect({ host, port: server.port, localAddress: `127.0.0.${2 + Math.floor(i / 16)}` }));
+  const server = await serveHooks({ hasHttp: knownHook, http: () => undefined }, realClock, {
+    hostname: host,
+    port: 0,
+  });
+  const sockets = Array.from({ length: 48 }, (_, i) =>
+    connect({ host, port: server.port, localAddress: `127.0.0.${2 + Math.floor(i / 16)}` }),
+  );
   try {
     await Promise.all(
       sockets.map(
         (socket) =>
           new Promise<void>((resolve, reject) => {
             socket.once("error", reject);
-            socket.once("connect", () => socket.write(`POST /hooks/${firstHookId} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\nx`, () => resolve()));
+            socket.once("connect", () =>
+              socket.write(
+                `POST /hooks/${firstHookId} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\nx`,
+                () => resolve(),
+              ),
+            );
           }),
       ),
     );
     await Bun.sleep(50);
     expect(await status(server.port, firstHookId, "127.0.0.5")).toBe(429);
     expect(await status(server.port, secondHookId, "127.0.0.5")).toBe(401);
-    const held = Array.from({ length: 24 }, () => connect({ host, port: server.port, localAddress: "127.0.0.6" }));
+    const held = Array.from({ length: 24 }, () =>
+      connect({ host, port: server.port, localAddress: "127.0.0.6" }),
+    );
     sockets.push(...held);
     await Promise.all(
       held.map(
         (socket) =>
           new Promise<void>((resolve, reject) => {
-            socket.once("connect", () => socket.write(`POST /hooks/${secondHookId} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\nx`, () => resolve()));
+            socket.once("connect", () =>
+              socket.write(
+                `POST /hooks/${secondHookId} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\nx`,
+                () => resolve(),
+              ),
+            );
             socket.once("error", reject);
           }),
       ),
@@ -463,7 +693,9 @@ test.each(["server.http_saved", "server.start_saved"])(
         const first = await reader.read();
         const port = Number(new TextDecoder().decode(first.value).trim());
         expect(port).toBeGreaterThan(0);
-        const response = await original.send(trigger.id, key, undefined, port).catch(() => undefined);
+        const response = await original
+          .send(trigger.id, key, undefined, port)
+          .catch(() => undefined);
         if (point === "server.start_saved") {
           if (!response) throw new Error("The saved call was not acknowledged.");
           before = await accepted(response);
@@ -478,11 +710,20 @@ test.each(["server.http_saved", "server.start_saved"])(
 
       const store = openStore(original.db, "http-original", 0);
       original.clock.pass(20_000);
-      const services = makeServices({ ...original.ports, store, vault: value(openVault(store, original.keys)) });
-      const server = await serveHooks(services.triggers, original.clock, { port: 0, hostname: host });
+      const services = makeServices({
+        ...original.ports,
+        store,
+        vault: value(openVault(store, original.keys)),
+      });
+      const server = await serveHooks(services.triggers, original.clock, {
+        port: 0,
+        hostname: host,
+      });
       const worker = services.runs.work();
       try {
-        const saved = store.read((tx) => tx.table("start_requests").find({ httpTrigger: trigger.id }));
+        const saved = store.read((tx) =>
+          tx.table("start_requests").find({ httpTrigger: trigger.id }),
+        );
         expect(saved).toHaveLength(1);
         const start = saved[0]?.id;
         if (!start) throw new Error("The original call was not saved.");
@@ -491,9 +732,13 @@ test.each(["server.http_saved", "server.start_saved"])(
           original.clock.pass(500);
           await Bun.sleep(1);
         }
-        expect(store.read((tx) => tx.table("start_requests").find({ httpTrigger: trigger.id }))).toMatchObject([{ id: start, state: "started" }]);
+        expect(
+          store.read((tx) => tx.table("start_requests").find({ httpTrigger: trigger.id })),
+        ).toMatchObject([{ id: start, state: "started" }]);
         expect(store.read((tx) => tx.table("runs").find())).toHaveLength(1);
-        expect(await accepted(await original.send(trigger.id, key, undefined, server.port))).toBe(start);
+        expect(await accepted(await original.send(trigger.id, key, undefined, server.port))).toBe(
+          start,
+        );
         expect(store.read((tx) => tx.table("runs").find())).toHaveLength(1);
       } finally {
         await worker.stop();
@@ -520,7 +765,13 @@ test("a paused workspace call checks again under a fresh runner key when release
         req("workspace"),
       ),
     ).id;
-    value(await w.services.projects["project.trusted_repos.set"](w.who, { project: w.project, repos: [repo] }, req("trust-repo")));
+    value(
+      await w.services.projects["project.trusted_repos.set"](
+        w.who,
+        { project: w.project, repos: [repo] },
+        req("trust-repo"),
+      ),
+    );
     const outside = await w.save({}, pipeline);
     const inside = await w.save({ outside: false }, pipeline);
     const launch = w.ports.backend.launch;
@@ -530,7 +781,10 @@ test("a paused workspace call checks again under a fresh runner key when release
       if (result.admitted && (!result.facts || result.facts.execution === spec.execution)) {
         if (spec.kind === "source_check") {
           checks++;
-          w.ports.backend.say(spec.execution, JSON.stringify({ commit: "0123456789abcdef0123456789abcdef01234567", onBranch: true }));
+          w.ports.backend.say(
+            spec.execution,
+            JSON.stringify({ commit: "0123456789abcdef0123456789abcdef01234567", onBranch: true }),
+          );
         }
         w.ports.backend.end(spec.execution, { success: true, output: "" });
       }
@@ -539,17 +793,38 @@ test("a paused workspace call checks again under a fresh runner key when release
     const outsideStart = await accepted(await w.send(outside.id, bearer(outside.credential)));
     w.services.triggers.dispatchHttp(outsideStart);
     await w.services.starts.check(outsideStart);
-    expect(w.row(outsideStart)).toMatchObject({ state: "held", reason: "The text includes content from a stranger." });
+    expect(w.row(outsideStart)).toMatchObject({
+      state: "held",
+      reason: "The text includes content from a stranger.",
+    });
     expect(checks).toBe(0);
 
     const start = await accepted(await w.send(inside.id, bearer(inside.credential)));
     w.services.triggers.dispatchHttp(start);
     await w.services.starts.check(start);
-    value(await w.services.system["system.pause"](w.who, { on: true, project: w.project }, req("hold-check")));
+    value(
+      await w.services.system["system.pause"](
+        w.who,
+        { on: true, project: w.project },
+        req("hold-check"),
+      ),
+    );
     for (let i = 0; i < 3; i++) await w.services.starts.check(start);
     expect(w.row(start)).toMatchObject({ state: "held", reason: "Runvo was paused." });
-    value(await w.services.system["system.pause"](w.who, { on: false, project: w.project }, req("unpause-check")));
-    value(await w.services.starts["start.release"](w.who, { ids: [start], start: true }, req("release-check")));
+    value(
+      await w.services.system["system.pause"](
+        w.who,
+        { on: false, project: w.project },
+        req("unpause-check"),
+      ),
+    );
+    value(
+      await w.services.starts["start.release"](
+        w.who,
+        { ids: [start], start: true },
+        req("release-check"),
+      ),
+    );
     for (let i = 0; i < 4; i++) await w.services.starts.check(start);
     expect(w.services.system.locked()).toBeUndefined();
     expect(w.row(start)?.state).toBe("started");
@@ -560,12 +835,38 @@ test("a paused workspace call checks again under a fresh runner key when release
 test("held calls respect the current outside-content setting and expire with their inputs", () =>
   usingServer(async (w) => {
     const trigger = await w.save({ outside: false });
-    value(await w.services.system["system.pause"](w.who, { on: true, project: w.project }, req("pause")));
+    value(
+      await w.services.system["system.pause"](
+        w.who,
+        { on: true, project: w.project },
+        req("pause"),
+      ),
+    );
     const start = await accepted(await w.send(trigger.id, bearer(trigger.credential)));
     w.services.triggers.dispatchHttp(start);
-    value(await w.services.triggers["trigger.save"](w.who, { id: trigger.id, pipeline: w.pipeline, kind: "http", on: true, settings: { ...trigger.settings, outside: true } }, req("outside")));
+    value(
+      await w.services.triggers["trigger.save"](
+        w.who,
+        {
+          id: trigger.id,
+          pipeline: w.pipeline,
+          kind: "http",
+          on: true,
+          settings: { ...trigger.settings, outside: true },
+        },
+        req("outside"),
+      ),
+    );
     expect((await w.calls()).items[0]?.calls).toMatchObject([{ canStart: false }]);
-    expect((await w.services.starts["start.release"](w.who, { ids: [start], start: true }, req("release"))).ok).toBe(false);
+    expect(
+      (
+        await w.services.starts["start.release"](
+          w.who,
+          { ids: [start], start: true },
+          req("release"),
+        )
+      ).ok,
+    ).toBe(false);
     w.clock.pass(15 * 24 * 60 * 60_000);
     w.services.triggers.expireHttp(start);
     expect(w.row(start)?.state).toBe("refused");
@@ -576,23 +877,40 @@ test("held calls respect the current outside-content setting and expire with the
 test("mapping uses original keys and refuses values that contain another web call's credential", () =>
   usingServer(async (w) => {
     const key = w.clock.secret();
-    value(await w.services.connections["secret.save"](w.who, { project: w.project, name: "FIELD", value: key }, req("secret-field")));
+    value(
+      await w.services.connections["secret.save"](
+        w.who,
+        { project: w.project, name: "FIELD", value: key },
+        req("secret-field"),
+      ),
+    );
     const trigger = await w.save({ paths: { title: key } });
     const other = await w.save({ proof: "hmac" });
     const proof = bearer(trigger.credential);
-    const valid = await accepted(await w.send(trigger.id, proof, JSON.stringify({ [key]: "Ordinary text" })));
+    const valid = await accepted(
+      await w.send(trigger.id, proof, JSON.stringify({ [key]: "Ordinary text" })),
+    );
     w.services.triggers.dispatchHttp(valid);
     expect(w.row(valid)).toMatchObject({ state: "held", inputs: { title: "Ordinary text" } });
-    const protectedInput = await accepted(await w.send(trigger.id, proof, JSON.stringify({ [key]: other.credential })));
+    const protectedInput = await accepted(
+      await w.send(trigger.id, proof, JSON.stringify({ [key]: other.credential })),
+    );
     w.services.triggers.dispatchHttp(protectedInput);
-    expect(w.row(protectedInput)).toMatchObject({ state: "refused", problem: 'Input "title" contains a credential and cannot be saved.' });
+    expect(w.row(protectedInput)).toMatchObject({
+      state: "refused",
+      problem: 'Input "title" contains a credential and cannot be saved.',
+    });
     const payloads = w.store.read((tx) =>
       tx
         .table("trigger_events")
         .find()
         .map((event) => event.payload),
     );
-    expect(payloads.every((payload) => payload && !payload.includes(key) && !payload.includes(other.credential ?? ""))).toBe(true);
+    expect(
+      payloads.every(
+        (payload) => payload && !payload.includes(key) && !payload.includes(other.credential ?? ""),
+      ),
+    ).toBe(true);
   }));
 
 test("rotation works when a pipeline no longer has a mapped input", () =>

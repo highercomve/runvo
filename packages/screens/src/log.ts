@@ -6,10 +6,16 @@ import type { LogScreen, OpenScreen } from "./interfaces";
 const PAGE = 500;
 const MAX_LINES = 20_000;
 
-export function logLineTone(stream: c.LogLine["stream"], step: Pick<StepView, "state" | "begin">, isMatch: boolean): "normal" | "error" | "match" {
+export function logLineTone(
+  stream: c.LogLine["stream"],
+  step: Pick<StepView, "state" | "begin">,
+  isMatch: boolean,
+): "normal" | "error" | "match" {
   if (isMatch) return "match";
   // A new attempt without an execution can still show the previous attempt's log.
-  return stream === "err" && step.state === "failed" && step.begin !== undefined ? "error" : "normal";
+  return stream === "err" && step.state === "failed" && step.begin !== undefined
+    ? "error"
+    : "normal";
 }
 
 function findMatches(lines: c.LogLine[], query: string): number[] {
@@ -23,13 +29,19 @@ function findMatches(lines: c.LogLine[], query: string): number[] {
   return found;
 }
 
-function mergeLines(existing: c.LogLine[], incoming: c.LogLine[], trimFrom: "head" | "tail" | "none"): c.LogLine[] {
+function mergeLines(
+  existing: c.LogLine[],
+  incoming: c.LogLine[],
+  trimFrom: "head" | "tail" | "none",
+): c.LogLine[] {
   const byPosition = new Map<number, c.LogLine>();
   for (const line of existing) byPosition.set(line.position, line);
   for (const line of incoming) byPosition.set(line.position, line);
   const sorted = [...byPosition.values()].sort((a, b) => a.position - b.position);
   if (sorted.length > MAX_LINES && trimFrom !== "none") {
-    return trimFrom === "head" ? sorted.slice(sorted.length - MAX_LINES) : sorted.slice(0, MAX_LINES);
+    return trimFrom === "head"
+      ? sorted.slice(sorted.length - MAX_LINES)
+      : sorted.slice(0, MAX_LINES);
   }
   return sorted;
 }
@@ -56,7 +68,15 @@ export const openLog: OpenScreen<c.ExecutionId, LogScreen> = (client, _device, e
     else if (matchIndex >= found.length) matchIndex = found.length - 1;
   };
 
-  const state = box({ lines, follow, over, ...(missing !== undefined && { missing }), found, matchIndex, loadedTail });
+  const state = box({
+    lines,
+    follow,
+    over,
+    ...(missing !== undefined && { missing }),
+    found,
+    matchIndex,
+    loadedTail,
+  });
   const update = () => {
     if (closed) return;
     state.set({
@@ -113,7 +133,10 @@ export const openLog: OpenScreen<c.ExecutionId, LogScreen> = (client, _device, e
           if (!result.ok) {
             missing = result.problems.map((p) => p.text).join(" ");
             // Put the unfinished range back so start_over or the next event retries it.
-            pendingGaps.unshift({ from: cursor, ...(gap.stopAt !== undefined && { stopAt: gap.stopAt }) });
+            pendingGaps.unshift({
+              from: cursor,
+              ...(gap.stopAt !== undefined && { stopAt: gap.stopAt }),
+            });
             update();
             return;
           }
@@ -122,7 +145,12 @@ export const openLog: OpenScreen<c.ExecutionId, LogScreen> = (client, _device, e
           over = result.value.over;
           update();
           const next = result.value.next;
-          if (result.value.lines.length === 0 || next <= cursor || (gap.stopAt !== undefined && next >= gap.stopAt) || result.value.over) {
+          if (
+            result.value.lines.length === 0 ||
+            next <= cursor ||
+            (gap.stopAt !== undefined && next >= gap.stopAt) ||
+            result.value.over
+          ) {
             break;
           }
           cursor = next;
@@ -148,7 +176,8 @@ export const openLog: OpenScreen<c.ExecutionId, LogScreen> = (client, _device, e
       const sortedIncoming = [...event.lines].sort((a, b) => a.position - b.position);
       const firstIncoming = sortedIncoming[0]?.position;
       const prevLast = lastPosition;
-      const hasGap = prevLast !== undefined && firstIncoming !== undefined && firstIncoming > prevLast + 1;
+      const hasGap =
+        prevLast !== undefined && firstIncoming !== undefined && firstIncoming > prevLast + 1;
       applyLines(sortedIncoming, follow ? "head" : "tail");
       update();
       if (hasGap && prevLast !== undefined && firstIncoming !== undefined) {

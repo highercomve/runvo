@@ -7,7 +7,8 @@ import { makeClient } from "../packages/client/src/client";
 
 export const repo = "highercomve/runvo";
 export const github = `https://github.com/${repo}`;
-export const isSha = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+export const isSha = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 export const short = (commit: string) => commit.slice(0, 12);
 
 export function envOf(root: string) {
@@ -23,13 +24,17 @@ export function envOf(root: string) {
 
 export function address(root: string) {
   const port = envOf(root).RUNVO_PORT;
-  if (!port || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw Error("Run ./setup to configure a local Runvo port.");
+  if (!port || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)
+    throw Error("Run ./setup to configure a local Runvo port.");
   return `http://localhost:${port}`;
 }
 
 export type Settings = { key: string; pipeline: PipelineId };
 
-export function clientAt(server: string, options: { key?: string; localSession?: boolean; signal?: AbortSignal }) {
+export function clientAt(
+  server: string,
+  options: { key?: string; localSession?: boolean; signal?: AbortSignal },
+) {
   const client = makeClient(server, bunPlatform({ server, ...options }));
   return async <A extends keyof Operations>(name: A, input: Operations[A]["in"]) => {
     const answer = await client.call(name, input);
@@ -41,15 +46,22 @@ export function clientAt(server: string, options: { key?: string; localSession?:
 export async function reader(root: string, settings: Settings) {
   const call = clientAt(address(root), { key: settings.key, signal: AbortSignal.timeout(90_000) });
   const me = await call("person.me", {});
-  if (me.keyMay !== "read" || me.keyPropose || !me.id) throw Error('Use a Runvo key with may: "read" and pipeline proposals off.');
+  if (me.keyMay !== "read" || me.keyPropose || !me.id)
+    throw Error('Use a Runvo key with may: "read" and pipeline proposals off.');
   return { call };
 }
 
 export function sameBuild(parts: About["parts"], commit: string) {
-  return [parts.server, parts.runner, parts.proxy].every((part) => "commit" in part && part.commit === commit && !part.modified);
+  return [parts.server, parts.runner, parts.proxy].every(
+    (part) => "commit" in part && part.commit === commit && !part.modified,
+  );
 }
 
-export async function command(root: string, args: string[], options: { show?: boolean; env?: Record<string, string | undefined>; signal?: AbortSignal } = {}) {
+export async function command(
+  root: string,
+  args: string[],
+  options: { show?: boolean; env?: Record<string, string | undefined>; signal?: AbortSignal } = {},
+) {
   const { signal } = options;
   signal?.throwIfAborted();
   const child = Bun.spawn(args, {
@@ -69,7 +81,10 @@ export async function command(root: string, args: string[], options: { show?: bo
   };
   signal?.addEventListener("abort", stop, { once: true });
   try {
-    const [code, out] = await Promise.all([child.exited, options.show ? "" : new Response(child.stdout).text()]);
+    const [code, out] = await Promise.all([
+      child.exited,
+      options.show ? "" : new Response(child.stdout).text(),
+    ]);
     signal?.throwIfAborted();
     return { code, out: out.trim() };
   } finally {
@@ -77,7 +92,12 @@ export async function command(root: string, args: string[], options: { show?: bo
   }
 }
 
-export async function run(root: string, args: string[], problem: string, options?: Parameters<typeof command>[2]) {
+export async function run(
+  root: string,
+  args: string[],
+  problem: string,
+  options?: Parameters<typeof command>[2],
+) {
   const done = await command(root, args, options);
   if (done.code !== 0) throw Error(problem);
   return done.out;
@@ -102,7 +122,9 @@ export function save(file: string, value: unknown) {
 
 export function updateEnv(root: string) {
   return {
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("RUNVO_"))),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !name.startsWith("RUNVO_")),
+    ),
     RUNVO_ENV_FILE: `${root}/.runvo.env`,
     RUNVO_STATE_DIR: `${root}/.runvo`,
   };

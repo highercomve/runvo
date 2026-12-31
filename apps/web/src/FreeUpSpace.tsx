@@ -46,7 +46,8 @@ export function FreeUpSpace({
   useLayoutEffect(() => {
     if (!restoreFocus.current) return;
     if (cleanup && notice.current) {
-      if (document.activeElement === document.body || document.activeElement === trigger.current) notice.current.focus();
+      if (document.activeElement === document.body || document.activeElement === trigger.current)
+        notice.current.focus();
       restoreFocus.current = false;
     } else if (!busy && !preview && trigger.current) {
       if (document.activeElement === document.body) trigger.current.focus();
@@ -58,6 +59,7 @@ export function FreeUpSpace({
     setPreview(undefined);
     trigger.current?.focus();
   };
+
   const act = async (confirmed?: Preview) => {
     if (working.current) return;
     working.current = true;
@@ -70,7 +72,12 @@ export function FreeUpSpace({
         const result = await client.call("system.free_up_space", { id, basis: confirmed.basis });
         setPreview(undefined);
         if (!result.ok) setProblems(result.problems);
-        else setStatus(result.value.runs ? `Cleanup queued for ${runs(result.value.runs)}.` : "There are no saved run files to release.");
+        else
+          setStatus(
+            result.value.runs
+              ? `Cleanup queued for ${runs(result.value.runs)}.`
+              : "There are no saved run files to release.",
+          );
       } else {
         const result = await client.call("system.space_to_free", { id });
         if (!result.ok) setProblems(result.problems);
@@ -92,7 +99,14 @@ export function FreeUpSpace({
           ) : (
             <>
               Its files were deleted to free up space on{" "}
-              <time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</time>.
+              <time dateTime={new Date(at).toISOString()}>
+                {new Date(at).toLocaleDateString("en-GB", {
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                })}
+              </time>
+              .
             </>
           )}
         </p>
@@ -109,7 +123,13 @@ export function FreeUpSpace({
   const estimate = preview?.bytes === undefined ? "" : ` (${size(preview.bytes)})`;
   return (
     <div className="space-y-2 min-w-0">
-      <button ref={trigger} type="button" className="btn min-h-[44px]" disabled={disabled || busy} onClick={() => void act()}>
+      <button
+        ref={trigger}
+        type="button"
+        className="btn min-h-[44px]"
+        disabled={disabled || busy}
+        onClick={() => void act()}
+      >
         {label}
         {id && bytes !== undefined ? ` (${size(bytes)})` : ""}
       </button>

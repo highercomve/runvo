@@ -2,7 +2,9 @@ import { refuse } from "@runvo/core";
 import { makeMask } from "@runvo/db";
 import type { Vault } from "@runvo/ports";
 
-/** Keeps the values in memory and masks like the real one. `damage`: nothing can be opened any more. */
+/**
+ * Keeps the values in memory and masks like the real one. `damage`: nothing can be opened any more.
+ */
 export function fakeVault(): Vault & { damage(): void } {
   const boxes = new Map<string, string>();
   let damaged = false;
@@ -17,7 +19,8 @@ export function fakeVault(): Vault & { damage(): void } {
     },
     open(box, id, version) {
       const value = boxes.get(box);
-      if (damaged || value === undefined || !box.endsWith(` of ${id}/${version}`)) throw new Error("This box can't be opened.");
+      if (damaged || value === undefined || !box.endsWith(` of ${id}/${version}`))
+        throw new Error("This box can't be opened.");
       return value;
     },
     mask: makeMask,

@@ -7,7 +7,9 @@ export function activeBot({ telegram, store }: Ports) {
   if (!telegram || telegram.development) return;
   return store.read((tx) => {
     const row = botOf(tx);
-    return row?.on && row.sealed && !standby(tx) && !tx.table("settings").get("locked") ? row : undefined;
+    return row?.on && row.sealed && !standby(tx) && !tx.table("settings").get("locked")
+      ? row
+      : undefined;
   });
 }
 
@@ -17,21 +19,45 @@ export function saveMessage(tx: Tx, row: Row<"telegram_messages">, notBefore = r
 }
 
 export function requeueMessage(tx: Tx, message: string, notBefore: number) {
-  tx.jobs.add({ key: `telegram:message:${message}`, notBefore, job: { do: "telegram_message", message } });
+  tx.jobs.add({
+    key: `telegram:message:${message}`,
+    notBefore,
+    job: { do: "telegram_message", message },
+  });
 }
 
-function receive({ store, clock, vault }: Ports, row: Row<"telegram_bot">, updates: TelegramUpdate[], token: string, oldOffset?: number) {
+function receive(
+  { store, clock, vault }: Ports,
+  row: Row<"telegram_bot">,
+  updates: TelegramUpdate[],
+  token: string,
+  oldOffset?: number,
+) {
   let offset = oldOffset;
   for (const { id: remote, direct } of updates.sort((a, b) => a.id - b.id)) {
     if (offset !== undefined && remote < offset) continue;
     offset = remote + 1;
     if (!direct) continue;
     const current = store.read(botOf);
-    if (!current?.on || current.generation !== row.generation || (current.offset !== undefined && current.offsetAt !== undefined && clock.now() - current.offsetAt < DAY && remote < current.offset))
+    if (
+      !current?.on ||
+      current.generation !== row.generation ||
+      (current.offset !== undefined &&
+        current.offsetAt !== undefined &&
+        clock.now() - current.offsetAt < DAY &&
+        remote < current.offset)
+    )
       continue;
     const pairing = current.pairing;
     const at = clock.now();
-    const isPairing = !current.account && pairing && pairing.until > at && pairing.tries < 5 && !!direct.text && !direct.text.startsWith("/") && !direct.callback;
+    const isPairing =
+      !current.account &&
+      pairing &&
+      pairing.until > at &&
+      pairing.tries < 5 &&
+      !!direct.text &&
+      !direct.text.startsWith("/") &&
+      !direct.callback;
     if (!isPairing && current.account?.id !== direct.account) continue;
     const name = isPairing
       ? store
@@ -51,11 +77,18 @@ function receive({ store, clock, vault }: Ports, row: Row<"telegram_bot">, updat
           offset,
           offsetAt: at,
           pairing: linked ? undefined : { ...pairing, tries: pairing.tries + 1 },
-          ...(linked && { account: { id: direct.account, name: name || direct.account, user: pairing.user } }),
+          ...(linked && {
+            account: { id: direct.account, name: name || direct.account, user: pairing.user },
+          }),
         });
         if (linked) {
           table.add({ id: request, at, remote, generation: fresh.generation });
-          saveMessage(tx, { id: request, at, generation: fresh.generation, text: "Telegram is linked to Runvo. Send /help for commands." });
+          saveMessage(tx, {
+            id: request,
+            at,
+            generation: fresh.generation,
+            text: "Telegram is linked to Runvo. Send /help for commands.",
+          });
           wake(tx, at);
         }
       } else {
@@ -68,7 +101,12 @@ function receive({ store, clock, vault }: Ports, row: Row<"telegram_bot">, updat
             .some(({ items }) => items?.some((item) => "secretRequest" in item));
         const typed = direct.text;
         if (secretNotice || direct.secretReply || (typed && credentialInText(typed))) {
-          saveMessage(tx, { id: request, at, generation: fresh.generation, text: "Open Runvo to give a secret. Telegram cannot receive secret answers." });
+          saveMessage(tx, {
+            id: request,
+            at,
+            generation: fresh.generation,
+            text: "Open Runvo to give a secret. Telegram cannot receive secret answers.",
+          });
           return true;
         }
         table.add({
@@ -81,7 +119,10 @@ function receive({ store, clock, vault }: Ports, row: Row<"telegram_bot">, updat
           replyRef: direct.replyRef,
           callback: direct.callback,
         });
-        tx.jobs.add({ key: `telegram:update:${request}`, job: { do: "telegram_update", update: request } });
+        tx.jobs.add({
+          key: `telegram:update:${request}`,
+          job: { do: "telegram_update", update: request },
+        });
       }
       return true;
     });
@@ -122,6 +163,7 @@ export function pollTelegram(ports: Ports, locked: () => boolean) {
       };
     });
   }
+
   function status(row: Row<"telegram_bot">, problem?: string) {
     const observed = store.read(botOf);
     if (observed?.generation !== row.generation || observed.problem === problem) return;

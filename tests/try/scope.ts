@@ -22,22 +22,42 @@ export function fittingMap(map: string, files: string[]) {
       const route = entry.split("`")[1];
       if (route === "/") return name.join(" ") === "home";
       const address = words(route ?? "");
-      return name.length > 0 && name.every((word) => address.includes(word) || address.includes(`${word}s`));
+      return (
+        name.length > 0 &&
+        name.every((word) => address.includes(word) || address.includes(`${word}s`))
+      );
     });
   });
-  return (related.some((matches) => matches.length === 0) ? entries : [...new Set(related.flat())]).join("\n\n");
+  return (
+    related.some((matches) => matches.length === 0) ? entries : [...new Set(related.flat())]
+  ).join("\n\n");
 }
 
 function canChangePage(file: string) {
   if (!/\.[cm]?[jt]sx?$/.test(file)) return true;
-  const read = (commit: string) => spawnSync("git", ["show", `${commit}:${file}`], { encoding: "utf8" });
+  const read = (commit: string) =>
+    spawnSync("git", ["show", `${commit}:${file}`], { encoding: "utf8" });
   const before = read("pr-base");
   const after = read("pr-head");
   if (before.status !== 0 || after.status !== 0) return true;
   // Compiler and bundler directives can have effects even when the code prints the same.
-  if ([before.stdout, after.stdout].some((text) => /\/\/[/#@]|\/\*[!#]|@(?:jsx|ts-|vite|__|license)|webpack|sourceMappingURL/.test(text))) return true;
-  const lang = file.endsWith(".tsx") ? "tsx" : file.endsWith(".jsx") ? "jsx" : file.endsWith(".ts") ? "ts" : "js";
-  const syntax = (text: string) => JSON.stringify(parseAst(text, { lang }), (key, value: unknown) => (key === "start" || key === "end" ? undefined : value));
+  if (
+    [before.stdout, after.stdout].some((text) =>
+      /\/\/[/#@]|\/\*[!#]|@(?:jsx|ts-|vite|__|license)|webpack|sourceMappingURL/.test(text),
+    )
+  )
+    return true;
+  const lang = file.endsWith(".tsx")
+    ? "tsx"
+    : file.endsWith(".jsx")
+      ? "jsx"
+      : file.endsWith(".ts")
+        ? "ts"
+        : "js";
+  const syntax = (text: string) =>
+    JSON.stringify(parseAst(text, { lang }), (key, value: unknown) =>
+      key === "start" || key === "end" ? undefined : value,
+    );
   try {
     return syntax(before.stdout) !== syntax(after.stdout);
   } catch {
@@ -51,9 +71,22 @@ if (import.meta.main) {
   const output = process.env.RUNVO_OUTPUT;
   if (!pages || !output) throw Error("Give the list of files, and RUNVO_OUTPUT.");
   const list = (text: string) => text.split("\0").filter(Boolean);
-  const changed = spawnSync("git", ["diff", "--name-only", "-z", "pr-base", "pr-head"], { encoding: "utf8" });
+  const changed = spawnSync("git", ["diff", "--name-only", "-z", "pr-base", "pr-head"], {
+    encoding: "utf8",
+  });
   if (changed.status) throw Error("Could not read the pull request files.");
   const map = readFileSync(new URL("./map.md", import.meta.url), "utf8");
   const affecting = list(readFileSync(pages, "utf8")).filter(canChangePage);
-  writeFileSync(output, JSON.stringify(affecting.length ? { required: true, files: list(changed.stdout).join("\n").slice(0, 16_000), map: fittingMap(map, affecting) } : { required: false }));
+  writeFileSync(
+    output,
+    JSON.stringify(
+      affecting.length
+        ? {
+            required: true,
+            files: list(changed.stdout).join("\n").slice(0, 16_000),
+            map: fittingMap(map, affecting),
+          }
+        : { required: false },
+    ),
+  );
 }

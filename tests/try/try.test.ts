@@ -29,8 +29,11 @@ test("the map gives every router page an action and an expected result", async (
   expect(fittingMap(map, ["apps/web/src/ChatPage.tsx"])).not.toContain("Backups");
   expect(fittingMap(map, ["apps/web/src/RunPage.tsx"])).toContain("`/runs/$runId`");
   expect(fittingMap(map, ["apps/web/src/RunPage.tsx"])).toContain("open Restart");
-  expect(fittingMap(map, ["apps/web/src/ProjectSetupPage.tsx"])).toContain("Let agents try the app before a merge");
-  for (const file of ["main.tsx", "App.tsx", "styles.css"]) expect(fittingMap(map, [`apps/web/src/${file}`]).split("\n\n")).toEqual(entries);
+  expect(fittingMap(map, ["apps/web/src/ProjectSetupPage.tsx"])).toContain(
+    "Let agents try the app before a merge",
+  );
+  for (const file of ["main.tsx", "App.tsx", "styles.css"])
+    expect(fittingMap(map, [`apps/web/src/${file}`]).split("\n\n")).toEqual(entries);
 });
 
 test("problems reports wide elements and faults in the menu itself, and measures buttons only for fingers", async () => {
@@ -51,9 +54,15 @@ test("problems reports wide elements and faults in the menu itself, and measures
     const { issues } = await screen(page, true);
     expect(issues).toContain("Wider than screen: section Wide panel (1600px / 1440px)");
     expect(issues.some((issue) => issue.startsWith("Under 44 px"))).toBe(false);
-    const touch = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const touch = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
     await touch.evaluate(() => Object.defineProperty(navigator, "maxTouchPoints", { value: 5 }));
-    await touch.setContent('<meta name="viewport" content="width=device-width"><button style="width:90px;height:21px">Model</button>');
+    await touch.setContent(
+      '<meta name="viewport" content="width=device-width"><button style="width:90px;height:21px">Model</button>',
+    );
     expect((await screen(touch, true)).issues).toContain("Under 44 px: button Model (90×21)");
     expect(issues).toContain("Outside visible area and unreachable: menu Clipped menu");
     expect(issues).toContain("Covered: menu Covered menu");
@@ -65,10 +74,24 @@ test("problems reports wide elements and faults in the menu itself, and measures
 });
 
 function tool(output: string, folder = tmpdir()) {
-  const env = { ...process.env, TMPDIR: folder, RUNVO_TRY_SESSION: output, RUNVO_TRY_OUTPUT: output };
+  const env = {
+    ...process.env,
+    TMPDIR: folder,
+    RUNVO_TRY_SESSION: output,
+    RUNVO_TRY_OUTPUT: output,
+  };
   return async (...args: string[]) => {
-    const child = Bun.spawn([process.execPath, "run", "try", ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
-    const [text, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    const child = Bun.spawn([process.execPath, "run", "try", ...args], {
+      cwd,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [text, errors, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
     if (code) throw Error(errors);
     expect(text.trim().split("\n")).toHaveLength(1);
     return text.trim();
@@ -126,7 +149,12 @@ test("R28 problems reports clipped wide boxes and leaves reachable wide boxes al
     expect(await page.evaluate(() => window.scrollX)).toBe(20);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.addStyleTag({ content: "html { overflow-x: hidden }" });
-    expect((await screen(page, true)).issues).toEqual(expect.arrayContaining(["Page wider than screen (800px / 390px)", "Wider than screen: section Page scrolls (800px / 390px)"]));
+    expect((await screen(page, true)).issues).toEqual(
+      expect.arrayContaining([
+        "Page wider than screen (800px / 390px)",
+        "Wider than screen: section Page scrolls (800px / 390px)",
+      ]),
+    );
     expect(await page.evaluate(() => window.scrollX)).toBe(0);
   } finally {
     await browser.close();
@@ -135,7 +163,12 @@ test("R28 problems reports clipped wide boxes and leaves reachable wide boxes al
 
 test.each([
   ["much", "Work limit: Work limit reached", "Go on", "Allowed more work."],
-  ["day", "Question: Winter route notes", "Include the diversion", "Answered: Include the diversion."],
+  [
+    "day",
+    "Question: Winter route notes",
+    "Include the diversion",
+    "Answered: Include the diversion.",
+  ],
 ] as const)(
   "R43 the %s world can take a decision in the Inbox and continue the run",
   async (size, region, action, accepted) => {
@@ -149,19 +182,31 @@ test.each([
         try {
           const context = await browser.newContext();
           const separator = fixture.cookie.indexOf("=");
-          await context.addCookies([{ name: fixture.cookie.slice(0, separator), value: fixture.cookie.slice(separator + 1), url: fixture.origin }]);
+          await context.addCookies([
+            {
+              name: fixture.cookie.slice(0, separator),
+              value: fixture.cookie.slice(separator + 1),
+              url: fixture.origin,
+            },
+          ]);
           const page = await context.newPage();
           page.setDefaultTimeout(7000);
           await page.goto(`${fixture.origin}/inbox`);
           const card = page.getByRole("region", { name: region, exact: true });
           await card.getByRole("button", { name: "Open run" }).click();
-          await page.getByRole("region", { name: "Waiting for your answer" }).getByRole("button", { name: action, exact: true }).waitFor();
+          await page
+            .getByRole("region", { name: "Waiting for your answer" })
+            .getByRole("button", { name: action, exact: true })
+            .waitFor();
           const run = page.url();
           await page.goBack();
           await card.getByRole("button", { name: action, exact: true }).click();
           await page.getByText(accepted, { exact: true }).waitFor();
           await page.goto(run);
-          await page.getByText("Publish the corrected elevation chart?", { exact: true }).first().waitFor();
+          await page
+            .getByText("Publish the corrected elevation chart?", { exact: true })
+            .first()
+            .waitFor();
         } finally {
           await browser.close();
         }
@@ -211,8 +256,12 @@ test("commands keep one real browser, with tabs, controls, interruption and evid
     await call("record", "start");
     expect(await call("picture", "phone")).toBe(join(output, "phone.png"));
     expect(await call("record", "stop")).toBe(join(output, "try-1.webm"));
-    expect((await Bun.file(join(output, "phone.png")).arrayBuffer()).byteLength).toBeGreaterThan(1000);
-    expect(new Uint8Array((await Bun.file(join(output, "try-1.webm")).arrayBuffer()).slice(0, 4))).toEqual(Uint8Array.of(26, 69, 223, 163));
+    expect((await Bun.file(join(output, "phone.png")).arrayBuffer()).byteLength).toBeGreaterThan(
+      1000,
+    );
+    expect(
+      new Uint8Array((await Bun.file(join(output, "try-1.webm")).arrayBuffer()).slice(0, 4)),
+    ).toEqual(Uint8Array.of(26, 69, 223, 163));
     await call("open", "new-tab", "/about");
     expect(await call("open", "tab", "1")).toBe("Tab 1");
     await call("press", "Reload");
@@ -283,7 +332,9 @@ test("a run goes on after the server restarts, a killed session doesn't block th
     await call("open", "new-chat");
     await call("wait", "What are we working on?");
     await call("stop");
-    await expect(call("start", "day", "--base", "no-such-commit")).rejects.toThrow("Could not read no-such-commit");
+    await expect(call("start", "day", "--base", "no-such-commit")).rejects.toThrow(
+      "Could not read no-such-commit",
+    );
     await expect(call("look")).rejects.toThrow("No browser session");
   } finally {
     await call("stop").catch(() => {});
@@ -299,9 +350,18 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
     try {
       const browser = await chromium.launch();
       try {
-        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, bypassCSP: true });
+        const context = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          bypassCSP: true,
+        });
         const separator = fixture.cookie.indexOf("=");
-        await context.addCookies([{ name: fixture.cookie.slice(0, separator), value: fixture.cookie.slice(separator + 1), url: fixture.origin }]);
+        await context.addCookies([
+          {
+            name: fixture.cookie.slice(0, separator),
+            value: fixture.cookie.slice(separator + 1),
+            url: fixture.origin,
+          },
+        ]);
         const page = await context.newPage();
         const healthy = async () => expect((await screen(page, true)).issues).toEqual([]);
         await page.goto(fixture.origin);
@@ -313,33 +373,48 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
           document.body.append(over);
           return over;
         });
-        expect((await screen(page, true)).issues).toContain("Covered: button Open Pocket edition without the route photographs");
+        expect((await screen(page, true)).issues).toContain(
+          "Covered: button Open Pocket edition without the route photographs",
+        );
         await cover.evaluate((node) => node.remove());
         await page.goto(`${fixture.origin}/chat`);
         const model = page.getByRole("button", { name: /^Model:/ });
         await model.click();
         await page.getByRole("button", { name: "Claude", exact: true }).click();
-        await page.getByRole("button", { name: "Trail model 8", exact: true }).waitFor({ state: "attached" });
+        await page
+          .getByRole("button", { name: "Trail model 8", exact: true })
+          .waitFor({ state: "attached" });
         const search = page.getByRole("textbox", { name: "Search models" });
         await search.waitFor();
         await healthy();
         const oldMenu = await page.addStyleTag({
-          content: ".chat-welcome .chat-menu { position: absolute; inset: auto 0 calc(100% + 0.5rem) auto; max-height: none; grid-template-rows: auto auto; }",
+          content:
+            ".chat-welcome .chat-menu { position: absolute; inset: auto 0 calc(100% + 0.5rem) auto; max-height: none; grid-template-rows: auto auto; }",
         });
         expect((await search.boundingBox())?.y).toBeLessThan(0);
-        expect((await screen(page, true)).issues).toContain("Outside visible area and unreachable: input Search models");
-        expect((await screen(page, true)).issues).toContain("Outside visible area and unreachable: dialog Model");
+        expect((await screen(page, true)).issues).toContain(
+          "Outside visible area and unreachable: input Search models",
+        );
+        expect((await screen(page, true)).issues).toContain(
+          "Outside visible area and unreachable: dialog Model",
+        );
         await oldMenu.evaluate((node) => node.parentNode?.removeChild(node));
         await page.keyboard.press("Escape");
         await page.goto(`${fixture.origin}/chat?conversation=${fixture.chat}`);
         const draft = page.getByRole("textbox", { name: "Message the main agent" });
         await draft.waitFor();
-        await fixture.server.showUpdate(() => page.getByText("Runvo is being updated.", { exact: true }).waitFor({ timeout: 12000 }));
+        await fixture.server.showUpdate(() =>
+          page.getByText("Runvo is being updated.", { exact: true }).waitFor({ timeout: 12000 }),
+        );
         await page.getByText(/Runvo was updated/).waitFor({ timeout: 12000 });
         await draft.waitFor();
-        expect((await screen(page, true)).issues).not.toContain("Outside visible area and unreachable: textarea Message the main agent");
+        expect((await screen(page, true)).issues).not.toContain(
+          "Outside visible area and unreachable: textarea Message the main agent",
+        );
         await page.evaluate(keyboardKeys, 300);
-        expect(await page.evaluate(() => innerHeight - (window.visualViewport?.height ?? 0))).toBe(300);
+        expect(await page.evaluate(() => innerHeight - (window.visualViewport?.height ?? 0))).toBe(
+          300,
+        );
         await healthy();
         // The menu floats over the box that would cut it off, so all of it can be reached.
         await page.evaluate(keyboardKeys, 0);
@@ -351,7 +426,9 @@ test("problems finds a model menu clipped above new chat and a composer pushed o
         await page.goBack();
         await draft.waitFor();
         const lost = "Outside visible area and unreachable: textarea Message the main agent";
-        await page.addStyleTag({ content: "html, body { overflow: hidden } .chat-shell { height: 100dvh !important; }" });
+        await page.addStyleTag({
+          content: "html, body { overflow: hidden } .chat-shell { height: 100dvh !important; }",
+        });
         for (const height of [300, 0]) {
           await page.evaluate(keyboardKeys, height);
           expect((await screen(page, true)).issues).toContain(lost);

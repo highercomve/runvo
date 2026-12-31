@@ -44,23 +44,41 @@ export function savePublishedChanges(tx: Tx, run: RunId, candidates: (string | u
   const table = tx.table("idea_runs");
   const row = table.get(run);
   if (!row) return;
-  const refs = [...new Set([...(row.published_refs ?? []), ...candidates.flatMap((text) => (text ? (changeAddress(tx, text) ?? []) : []))])];
-  if (refs.length !== (row.published_refs?.length ?? 0)) table.replace(row, { ...row, published_refs: refs });
+  const refs = [
+    ...new Set([
+      ...(row.published_refs ?? []),
+      ...candidates.flatMap((text) => (text ? (changeAddress(tx, text) ?? []) : [])),
+    ]),
+  ];
+  if (refs.length !== (row.published_refs?.length ?? 0))
+    table.replace(row, { ...row, published_refs: refs });
 }
 
-export function noteMerge(tx: Tx, at: Time, kind: EventProvider, event: WebhookEvent | undefined, body: Record<string, unknown> | undefined) {
+export function noteMerge(
+  tx: Tx,
+  at: Time,
+  kind: EventProvider,
+  event: WebhookEvent | undefined,
+  body: Record<string, unknown> | undefined,
+) {
   if (event?.kind !== "pr" || event.action !== "closed" || !event.subject) return;
   const pull = body?.pull_request;
   const attributes = body?.object_attributes;
   const merged =
     kind === "github"
       ? pull && typeof pull === "object" && "merged" in pull && pull.merged === true
-      : attributes && typeof attributes === "object" && "action" in attributes && attributes.action === "merge";
+      : attributes &&
+        typeof attributes === "object" &&
+        "action" in attributes &&
+        attributes.action === "merge";
   if (!merged) return;
   const repo = URL.parse(event.repository.url);
   if (!repo) return;
   const suffix = kind === "github" ? "pull" : "-/merge_requests";
-  const expected = changeAddress(tx, `${repo.origin}${repo.pathname.replace(/\/$/, "")}/${suffix}/${event.subject.number}`);
+  const expected = changeAddress(
+    tx,
+    `${repo.origin}${repo.pathname.replace(/\/$/, "")}/${suffix}/${event.subject.number}`,
+  );
   const url = event.subject.url ? changeAddress(tx, event.subject.url) : expected;
   const key = expected && mergeKey(expected);
   if (!key || !url || mergeKey(url) !== key) return;

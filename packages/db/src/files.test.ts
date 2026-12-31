@@ -1,6 +1,14 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
-import { type FileHandle, mkdtemp, open, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import {
+  type FileHandle,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { id, type LogLine } from "@runvo/core";
@@ -21,7 +29,8 @@ logsContract("disk logs", () => {
   return openLogs(folder);
 });
 afterEach(async () => {
-  for (const folder of contractFolders.splice(0)) await rm(folder, { recursive: true, force: true });
+  for (const folder of contractFolders.splice(0))
+    await rm(folder, { recursive: true, force: true });
 });
 
 async function inFolder(work: (folder: string) => Promise<void>) {
