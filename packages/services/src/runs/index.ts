@@ -520,8 +520,10 @@ export const makeRuns: Make<Runs> = (ports, all) => {
           const existing = requests
             .find({ httpTrigger: source.httpTrigger })
             .find(
-              ({ state, checkStopping, outsideAgain }) =>
-                (state === "held" || state === "checking") &&
+              ({ state, checkStopping, outsideAgain, outsideApproved }) =>
+                (state === "held" ||
+                  (state === "checking" &&
+                    !(outsideApproved && button === "restart_run" && confirmWaiting === true))) &&
                 !checkStopping &&
                 outsideAgain?.run === id &&
                 outsideAgain.step === repeatStep &&
@@ -546,6 +548,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             outsideEvent: true as const,
             outsideAgain: {
               run: id,
+              requestedAt: clock.now(),
               commit: row.commit,
               step: repeatStep,
               button: repeat,

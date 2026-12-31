@@ -356,26 +356,6 @@ export function PipelinePage({
           </div>
         ) : null}
 
-        {pipelineId ? <WaitingStarts client={client} pipeline={pipelineId} /> : null}
-        <CheckingBanner
-          run={startCheck.run}
-          checking={startCheck.checking && startCheck.offline}
-          offline={startCheck.offline}
-          error={startCheck.error}
-          action={
-            startCheck.error && isRepoListedError(startCheck.error) && onOpenTrustedRepos ? (
-              <button
-                type="button"
-                className="btn text-xs py-1 px-2.5 shrink-0"
-                onClick={() => confirmLeave(onOpenTrustedRepos)}
-              >
-                Manage trusted repositories
-              </button>
-            ) : undefined
-          }
-          onRetry={() => startCheck.clearError()}
-        />
-
         {state.changedMeanwhile ? (
           <div
             role="alert"
@@ -642,6 +622,24 @@ export function PipelinePage({
               </div>
             ) : null}
 
+            <CheckingBanner
+              run={startCheck.run}
+              checking={startCheck.checking}
+              offline={startCheck.offline}
+              error={startCheck.error}
+              action={
+                startCheck.error && isRepoListedError(startCheck.error) && onOpenTrustedRepos ? (
+                  <button
+                    type="button"
+                    className="btn text-xs py-1 px-2.5 shrink-0"
+                    onClick={() => confirmLeave(onOpenTrustedRepos)}
+                  >
+                    Manage trusted repositories
+                  </button>
+                ) : undefined
+              }
+              onRetry={() => startCheck.clearError()}
+            />
             <button
               type="button"
               className="btn btn-primary w-full"
@@ -652,6 +650,8 @@ export function PipelinePage({
             </button>
           </section>
         </div>
+
+        {pipelineId ? <WaitingStarts client={client} pipeline={pipelineId} /> : null}
 
         {state.pipelineId ? (
           <RunTriggersSection

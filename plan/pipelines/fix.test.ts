@@ -501,6 +501,15 @@ test("a validation that GitHub starts at the pull request's commit joins today's
   expect(f.read().merged).toBe(f.head);
 });
 
+test("the repairs are checked on the same system that their browser was made for", () => {
+  const image = (id: string) => {
+    const step = steps.find(({ step }) => step.id === id)?.step;
+    return step?.type === "script" ? step.image.replace(/-slim$/, "") : undefined;
+  };
+  expect(image("browser")).toBeString();
+  expect(image("regressions")).toBe(image("browser"));
+});
+
 test("browser regressions reach the fixer and a third repair needs the owner", () => {
   const f = fixture();
   const faults = "### Browser faults\n**T1** Model picker was cut off. Steps: open Chat at phone width.";

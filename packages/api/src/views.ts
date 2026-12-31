@@ -522,6 +522,7 @@ export type WaitingStart = {
   startedBy: string;
   at: c.Time;
   restartOf?: c.RunId;
+  restartAt?: c.Time;
   reason: string;
   since: c.Time;
   stopping?: true;
@@ -574,6 +575,7 @@ export interface Outputs {
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
   "start.waiting": {
     items: WaitingStart[];
+    serverTime?: c.Time;
     recent?: ({
       id: string;
       name: string;

@@ -242,10 +242,9 @@ function StartInputs({
       ))}
       {Object.keys(rules).length === 0 && <p>This pipeline has no inputs.</p>}
       {problems.length > 0 && <ProblemsList problems={problems} />}
-      <WaitingStarts client={client} pipeline={pipeline} />
       <CheckingBanner
         run={check.run}
-        checking={check.checking && check.offline}
+        checking={check.checking}
         offline={check.offline}
         error={check.error}
         onRetry={() => check.clearError()}
@@ -258,6 +257,7 @@ function StartInputs({
       >
         Start run
       </button>
+      <WaitingStarts client={client} pipeline={pipeline} />
     </div>
   );
 }

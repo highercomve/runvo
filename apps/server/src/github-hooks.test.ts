@@ -3292,18 +3292,16 @@ test("outside forks stay isolated through provider checkout, a moved head, and r
           facts: { ...run.facts, state: "succeeded" },
         }),
       );
-      const { review } = value(
-        await f.services.door.handle(
+      f.clock.pass(120_000);
+      const restartAt = f.clock.now();
+      const restart = (confirmWaiting?: boolean) =>
+        f.services.door.handle(
           f.visitor,
           "run.press",
-          {
-            id: run.id,
-            basis: String(run.facts.basis),
-            button: "restart_run",
-          },
+          { id: run.id, basis: String(run.facts.basis), button: "restart_run", confirmWaiting },
           f.req(),
-        ),
-      );
+        );
+      const { review } = value(await restart(false));
       if (!review) throw new Error("No restart review.");
       const card = value(
         await f.services.door.handle(f.visitor, "trigger.text_review", { id: review }, f.req()),
@@ -3330,14 +3328,55 @@ test("outside forks stay isolated through provider checkout, a moved head, and r
           )
           .then(value);
       expect(f.row(review)?.restartOf).toBe(run.id);
-      expect(await waitingOnRun()).toMatchObject({
-        items: [{ id: review, restartOf: run.id }],
+      const first = await waitingOnRun();
+      expect(await restart(false)).toMatchObject({
+        ok: false,
+        problems: [{ code: "matching_start" }],
       });
-      for (let n = 0; n < 4; n++) await f.services.starts.check(review);
-      expect(await waitingOnRun()).toMatchObject({
-        items: [],
-        recent: [{ id: review, run: expect.any(String) }],
+      const second = value(await restart(true)).review;
+      expect({
+        first: first.items,
+        distinctReview: Boolean(second && second !== review),
+      }).toMatchObject({
+        first: [{ id: review, restartOf: run.id, restartAt: run.begin, at: restartAt }],
+        distinctReview: true,
       });
+      if (!second) throw new Error("No second restart review.");
+      f.store.change((tx) => {
+        const requests = tx.table("start_requests");
+        const saved = requests.get(review);
+        if (!saved?.outsideAgain) throw new Error("No saved outside restart.");
+        requests.replace(saved, {
+          ...saved,
+          outsideAgain: { ...saved.outsideAgain, requestedAt: undefined },
+        });
+      });
+      expect((await waitingOnRun()).items).toMatchObject([{ id: review, at: restartAt }]);
+      const secondCard = value(
+        await f.services.door.handle(f.visitor, "trigger.text_review", { id: second }, f.req()),
+      );
+      value(
+        await f.services.door.handle(
+          f.visitor,
+          "trigger.decide_text",
+          { id: second, basis: secondCard.basis },
+          f.req(),
+        ),
+      );
+      expect((await waitingOnRun()).items.map(({ id }) => id).sort()).toEqual(
+        [review, second].sort(),
+      );
+      for (const id of [review, second])
+        for (let n = 0; n < 4; n++) await f.services.starts.check(id);
+      const completed = await waitingOnRun();
+      expect(completed.items).toEqual([]);
+      expect(f.runs()).toHaveLength(3);
+      expect(completed.recent).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: review, run: expect.any(String) }),
+          expect.objectContaining({ id: second, run: expect.any(String) }),
+        ]),
+      );
     } finally {
       redirect.mockRestore();
     }

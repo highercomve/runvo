@@ -1000,6 +1000,13 @@ export function RunPage({
           ) : null}
         </div>
 
+        <CheckingBanner
+          run={restartCheck.run}
+          checking={restartCheck.checking}
+          offline={restartCheck.offline}
+          error={restartCheck.error}
+          onRetry={() => restartCheck.clearError()}
+        />
         {run.outsideReason ? (
           <p className="text-sm break-words">{showHiddenChars(run.outsideReason)}</p>
         ) : null}
@@ -1019,13 +1026,6 @@ export function RunPage({
         <StartedWith run={run} device={device} />
 
         <WaitingStarts client={client} restartOf={runId} />
-        <CheckingBanner
-          run={restartCheck.run}
-          checking={restartCheck.checking && restartCheck.offline}
-          offline={restartCheck.offline}
-          error={restartCheck.error}
-          onRetry={() => restartCheck.clearError()}
-        />
 
         {decided ? (
           <p ref={decidedRef} tabIndex={-1} role="status" className="text-sm font-semibold">

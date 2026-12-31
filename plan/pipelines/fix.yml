@@ -276,7 +276,8 @@ steps:
     type: script
     when: { steps.fetch.output.browser: true }
     workspace: read_only
-    image: "node:24"
+    # The same Debian as in "browser": the browser needs its system files.
+    image: "node:24-trixie"
     timeout: 10m
     continue_on_error: true
     resources: { memory: 3g }

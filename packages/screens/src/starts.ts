@@ -26,16 +26,23 @@ export function openWaitingStarts(
   let problems: Problem[] = [];
   let closed = false;
   let cancelExpiry = () => {};
+  let snapshot: Operations["start.waiting"]["out"] | undefined;
+  let serverOffset = 0;
   const state = box(read());
 
   function read() {
     const loaded = view.now();
-    const recent =
-      loaded.is === "ready"
-        ? (loaded.value?.recent ?? []).filter((start) => start.expiresAt > timers.now())
-        : [];
+    const value = loaded.is === "ready" ? loaded.value : undefined;
+    // Keep the clock offset from when this response arrived, including while offline.
+    if (value !== snapshot) {
+      snapshot = value;
+      serverOffset = value?.serverTime === undefined ? 0 : value.serverTime - timers.now();
+    }
+    const recent = (value?.recent ?? []).filter(
+      (start) => start.expiresAt > timers.now() + serverOffset,
+    );
     return {
-      items: loaded.is === "ready" ? (loaded.value?.items ?? []) : [],
+      items: value?.items ?? [],
       recent,
       pending: [...pending],
       problems,
@@ -48,7 +55,7 @@ export function openWaitingStarts(
     state.set(next);
     cancelExpiry();
     const expiresAt = next.recent.length
-      ? Math.min(...next.recent.map((start) => start.expiresAt))
+      ? Math.min(...next.recent.map((start) => start.expiresAt)) - serverOffset
       : undefined;
     cancelExpiry = scheduleAt(expiresAt, update, timers);
   }

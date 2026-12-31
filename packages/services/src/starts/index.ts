@@ -13,6 +13,14 @@ import { byOwner, startKeyOf, startRun } from "./request";
 
 const RECENT_MS = 5 * 60_000;
 
+function requestedAt(row: Row<"start_requests">) {
+  if (!row.outsideAgain) return row.at;
+  if (row.outsideAgain.requestedAt !== undefined) return row.outsideAgain.requestedAt;
+  // Older restart reviews kept the event time. The review's UUID was made at the restart.
+  const stamp = /:([\da-f]{8})-([\da-f]{4})-7[\da-f]{3}-[\da-f]{4}-[\da-f]{12}$/i.exec(row.id);
+  return stamp ? Number.parseInt(`${stamp[1]}${stamp[2]}`, 16) : row.at;
+}
+
 function restartedRun(row: Row<"start_requests">) {
   const again = row.outsideAgain;
   return (
@@ -107,7 +115,9 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
         const now = ports.clock.now();
         const items: WaitingStart[] = [];
         const finished: NonNullable<Operations["start.waiting"]["out"]["recent"]> = [];
-        const checking = [...find("checking"), ...find("pending")].sort((a, b) => b.at - a.at);
+        const checking = [...find("checking"), ...find("pending")].sort(
+          (a, b) => requestedAt(b) - requestedAt(a) || a.id.localeCompare(b.id),
+        );
         const rows = recent
           ? [
               ...checking,
@@ -134,15 +144,18 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
             continue;
           const common = { id: row.id, name: pipe.name };
           if (row.state === "checking" || row.state === "pending") {
+            const at = requestedAt(row);
+            const restartAt = previous ? tx.table("runs").get(previous)?.begin : undefined;
             items.push({
               ...common,
               project: pipe.project,
               pipeline: pipe.id,
-              at: row.at,
-              startedBy: row.keyName ? `Key ${row.keyName}` : formatStartedBy(tx, row.by, row.at),
+              at,
+              startedBy: row.keyName ? `Key ${row.keyName}` : formatStartedBy(tx, row.by, at),
               ...(previous && { restartOf: previous }),
+              ...(restartAt !== undefined && { restartAt }),
               reason: row.reason ?? "Checking the code.",
-              since: row.reasonSince ?? row.at,
+              since: row.reasonSince ?? at,
               ...(row.checkStopping && { stopping: true }),
             });
           } else if (finished.length < 5 && row.checkEndedAt !== undefined) {
@@ -152,7 +165,11 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
             else if (row.problem) finished.push({ ...outcome, problem: row.problem });
           } else break;
         }
-        return { items, ...(recent && { recent: finished }) };
+        return {
+          items,
+          ...(recent && { recent: finished }),
+          ...(finished.length > 0 && { serverTime: now }),
+        };
       }),
     );
   },

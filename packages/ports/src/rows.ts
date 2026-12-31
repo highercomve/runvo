@@ -494,6 +494,7 @@ export interface Tables {
     restartOf?: RunId;
     outsideAgain?: {
       run: RunId;
+      requestedAt?: Time;
       commit?: string;
       step?: StepName;
       button?: "restart_step" | "resume_run" | "resume_step";
