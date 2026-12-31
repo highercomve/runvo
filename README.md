@@ -361,6 +361,22 @@ When the databases need to change, Runvo enters maintenance and saves a backup i
 
 Run `./update` again after a crash or power loss. Press Ctrl+C or run `./update cancel` to cancel before the app database changes. After that, finish with `./update`. To go back to an earlier version, restore the backup into a new installation.
 
+### Deploy Runvo with your approval
+
+Runvo can update itself after your yes. A pipeline collects the proof and asks you. A small program on your computer, outside Runvo's containers, first tries the update on a throwaway copy, and after your approval does the real one. It works on Linux with systemd and is off until you switch it on.
+
+Set it up once:
+
+1. In the installation folder, run `bun install --frozen-lockfile`. Keep that folder clean: no changed files.
+2. In Runvo, save `plan/pipelines/deploy.yml` as a pipeline. Add `https://github.com/highercomve/runvo` under **Repositories Runvo may use**.
+3. Under **Connections and secrets**, save two secrets for that project: `GITHUB_TOKEN`, which can read the repository, and `DEPLOY_STATUS_PUBLISHER`, the GitHub name that `gh` uses on this computer. `gh auth status` shows it, and that account must be allowed to write commit statuses.
+4. Under **Keys**, create a key with **Read only** for that project, with **Propose pipelines** off.
+5. Run `loginctl enable-linger`, so that the program also runs while you are signed out. Then run `./deployer on` in the installation folder. It asks for the key and for the pipeline's id, which is the last part of the pipeline page's address.
+
+To deploy, start **Deploy Runvo**. Leave the commit empty for the newest `main`. After the trial update the run shows the proof and asks you. When you approve, Runvo restarts and is away for a few minutes. The result is in `.runvo/deploys.log`, and **About** shows the new version.
+
+`./deployer status` shows whether the program runs. `./deployer off` removes it and its saved key. It never restores a backup by itself.
+
 ## Forgot your password
 
 While Runvo is running, run `./setup password` in your installation folder. It asks for a new password twice and signs out all browsers; keys, projects, runs and secrets stay.
@@ -508,14 +524,3 @@ Leave out `-t "row 5 "` to run the whole file. What each row must prove is in [p
 ## License
 
 Runvo is free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, change and share it. Commercial use needs written permission from the owner.
-
-### Deploy Runvo with your approval
-
-Use a clean checkout of a running installation that includes the deployer, on Linux with a systemd user session. Run `bun install --frozen-lockfile`.
-Save `plan/pipelines/deploy.yml` as a pipeline in Runvo, trust this repository and supply `GITHUB_TOKEN` for GitHub reads and `DEPLOY_STATUS_PUBLISHER` with the host's GitHub login.
-Sign in with `gh` on the host using that account, with permission to write commit statuses. Enable lingering with `loginctl enable-linger` so logout keeps the service running.
-Run `./deployer on` and enter a Runvo key with `may: "read"` and proposals off, then the pipeline ID on a separate line.
-Start Deploy Runvo by hand. Leave the commit blank for main, or enter its full SHA.
-The host rehearses the update in a disposable installation and Runvo shows the GitHub proof before asking.
-Your approval lets the host fast-forward the checkout and run `./update`. It checks all three services and records the result in `.runvo/deploys.log`.
-Use `./deployer status` to see the service and its journal. Run `./deployer off` to remove the service and its saved key once any update has finished.
