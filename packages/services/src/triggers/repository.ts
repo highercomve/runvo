@@ -132,10 +132,10 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
     const retryUnavailable = () => {
       unavailable = true;
     };
-    const githubFailed = async (response?: Response) => {
-      const until = response && (await githubLimitEnd(response, clock.now()));
+    const githubFailed = async (response?: Response, words?: string) => {
+      const until = response && (await githubLimitEnd(response, clock.now(), words));
       if (until !== undefined) limitedUntil = Math.max(limitedUntil ?? 0, until);
-      if (!response || response.status === 429 || until !== undefined) unavailable = true;
+      if (!response || until !== undefined) unavailable = true;
     };
     const facts: RepositoryFacts | undefined = !token
       ? undefined

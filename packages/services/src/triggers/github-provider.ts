@@ -96,7 +96,7 @@ export async function githubFacts(
   token: string,
   repository: string,
   delivery: RepositoryDelivery,
-  unavailable: (response?: Response) => Promise<void>,
+  unavailable: (response?: Response, words?: string) => Promise<void>,
   fresh = false,
 ): Promise<RepositoryFacts | undefined> {
   const prefix = githubApi(address);
@@ -113,7 +113,14 @@ export async function githubFacts(
       });
       if (response.status >= 500) await unavailable();
       if (response.status === 403 || response.status === 429) await unavailable(response.clone());
-      return await responseObject(response, exactJson);
+      const { status, headers } = response;
+      const answer = await responseObject(response, exactJson);
+      // GraphQL tells about a limit in an answer that is otherwise fine.
+      if (Array.isArray(answer.errors)) {
+        const words = answer.errors.map((error) => `${record(error).type} ${record(error).message}`.replaceAll("_", " ")).join(" ");
+        await unavailable(new Response(null, { status, headers }), words);
+      }
+      return answer;
     } catch {
       await unavailable();
       return {};

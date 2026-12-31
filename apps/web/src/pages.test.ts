@@ -544,6 +544,9 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     await page.getByRole("button", { name: "Stop waiting" }).click();
     await page.getByText("Runvo keeps checking. The run may still start.").waitFor();
     await page.getByRole("button", { name: "Look again" }).click();
+    // A reload doesn't lose the start, so nobody starts it twice.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.getByText("Checking the code… Offline, still trying.").waitFor();
     expect(startCalls).toBe(2);
     await page.getByRole("button", { name: "Stop waiting" }).click();
 

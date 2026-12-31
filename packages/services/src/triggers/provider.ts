@@ -49,16 +49,22 @@ export function retryTime(headers: Headers, now: number) {
 
 export const GITHUB_LIMIT = "GitHub’s request limit is reached. Runvo tries again by itself.";
 
-/** When GitHub answers again, if this answer says that a request limit is reached. It reads the body only of a 403 that says nothing else. */
-export async function githubLimitEnd(response: Response, now: number) {
-  if (response.status !== 403 && response.status !== 429) return undefined;
-  const { headers } = response;
-  const until = retryTime(headers, now);
-  if (until !== undefined) return until;
-  if (response.status === 403) {
+const LIMIT_WORDS = /rate limit|abuse detection/i;
+
+/** When GitHub answers again, if this answer says that a request limit is reached: the latest time it names, or in a minute if it names none. */
+export async function githubLimitEnd(response: Response, now: number, words = "") {
+  const { status, headers } = response;
+  const retry = headers.get("retry-after");
+  const left = headers.get("x-ratelimit-remaining");
+  let limited = status === 429 || LIMIT_WORDS.test(words) || (status === 403 && (retry !== null || left === "0"));
+  if (!limited && status === 403) {
     const { message } = await responseObject(new Response(response.body)).catch(() => ({ message: undefined }));
-    return typeof message === "string" && /rate limit|abuse detection/i.test(message) ? now + MINUTE : undefined;
+    limited = typeof message === "string" && LIMIT_WORDS.test(message);
   }
-  const reset = headers.has("x-ratelimit-remaining") ? 0 : Number(headers.get("x-ratelimit-reset")) * 1000;
-  return reset > now ? reset : now + MINUTE;
+  if (!limited) return undefined;
+  const after = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : (timeOf(retry) ?? 0);
+  // With requests left, the reset is of another limit than the one that is reached.
+  const reset = left === null || left === "0" ? Number(headers.get("x-ratelimit-reset")) * 1000 || 0 : 0;
+  const end = Math.max(after, reset);
+  return end > now ? end : now + MINUTE;
 }
