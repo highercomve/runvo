@@ -156,7 +156,11 @@ export function summarizeGroup(
     barrier = "passed";
     barrierText = anyActive ? "Waiting for active steps" : "All done · the next step can go on";
   } else if (blockedBy.length > 0) {
-    const unchecked = members.every((m) => !blockedBy.includes(m.name) || m.couldntCheck);
+    const blockers = members.filter((m) => blockedBy.includes(m.name));
+    // A stopped neighbor of a check that couldn't run is no failure either.
+    const unchecked =
+      blockers.some((m) => m.couldntCheck) &&
+      blockers.every((m) => m.couldntCheck || m.state === "stopped");
     barrier = unchecked ? "unchecked" : "blocked";
     barrierText = `Blocked by ${blockedBy.join(", ")}`;
   } else {

@@ -983,6 +983,27 @@ test("starter pipeline uses alpine with RUNVO_OUTPUT/RUNVO_ARTIFACTS and Save on
   screen.close();
 });
 
+test.each([
+  ["a real failure before a check that couldn't run", "failed", "rules"],
+  ["a check that is tried again before an allowed gap", "running", "volume"],
+] as const)("a run opens on %s", async (_case, state, expected) => {
+  const gap = { state: "failed" as const, couldntCheck: true as const, executions: [] };
+  const current = sampleRun({
+    state,
+    steps: [
+      { ...gap, name: "types", continuedAnyway: state === "running" },
+      state === "failed"
+        ? { name: "rules", state: "failed", continuedAnyway: false, executions: [] }
+        : { ...gap, name: "volume", state: "waiting", retryAt: 1, continuedAnyway: false },
+    ],
+  });
+  const client = fakeClient({ "run.get": () => ok(current) });
+  const screen = openRunView(client, fakeDevice(), current.id);
+  await flush();
+  expect(screen.now().picked).toBe(expected);
+  screen.close();
+});
+
 test("openRunView requires confirmation saying step may already have done something for continue_anyway on lost step", async () => {
   const current = sampleRun({
     steps: [{ name: "test", state: "lost", continuedAnyway: false, executions: [] }],

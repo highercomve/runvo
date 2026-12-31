@@ -72,6 +72,7 @@ export {
   isRunOver,
   liveRuns,
   runProgress,
+  uncheckedStep,
 } from "./progress";
 export { openRun, openRunView, type RunHooks } from "./run";
 export {

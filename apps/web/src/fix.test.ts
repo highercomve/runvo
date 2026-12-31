@@ -328,3 +328,36 @@ test.skipIf(!browserAvailable)(
     }
   },
 );
+
+test.skipIf(!browserAvailable)(
+  "on a small phone the badges of an unavailable optional check leave its name in view",
+  async () => {
+    const server = fixture(undefined, (view) => {
+      for (const step of view.steps) {
+        step.state = "failed";
+        step.couldntCheck = true;
+        step.continuedAnyway = true;
+      }
+    });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+      await page.goto(new URL(`/runs/${run}`, server.url).href);
+      const badges = page.getByText("Continued anyway", { exact: true });
+      await badges.first().waitFor();
+      const cut = await page.evaluate(
+        () =>
+          [...document.querySelectorAll("button[aria-pressed]")]
+            .filter((card) => card.textContent?.includes("Continued anyway"))
+            .filter((card) => {
+              const name = card.querySelector(".font-semibold")?.getBoundingClientRect();
+              return card.scrollWidth > card.clientWidth || !name || name.width < 60;
+            }).length,
+      );
+      expect(cut).toBe(0);
+    } finally {
+      server.stop(true);
+      await browser.close();
+    }
+  },
+);

@@ -16,6 +16,9 @@ function followedStep(run: api.RunView, before: c.StepName | undefined): c.StepN
   return (
     run.steps.find(needsEyes) ??
     last ??
+    run.steps.find((s) => s.state === "failed" && !s.continuedAnyway && !s.couldntCheck) ??
+    run.steps.find((s) => s.retryAt !== undefined) ??
+    run.steps.find((s) => s.state === "failed" && !s.continuedAnyway) ??
     run.steps.find((s) => s.state === "failed") ??
     run.steps[0]
   )?.name;

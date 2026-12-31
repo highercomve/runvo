@@ -402,7 +402,11 @@ test("Telegram says a run's name and the last words of its failed script, but no
   const f = await fixture();
   f.start();
   await f.pair();
-  const fail = async (words: string, from: { trust?: Trust; stranger?: boolean } = {}) => {
+  const fail = async (
+    words: string,
+    from: { trust?: Trust; stranger?: boolean } = {},
+    code = 1,
+  ) => {
     const run = await f.launch(lastStep, from);
     f.store.change((tx) => {
       const row = tx.table("runs").get(run.run);
@@ -424,7 +428,12 @@ test("Telegram says a run's name and the last words of its failed script, but no
         f.services.runs.apply(tx, run.run, {
           is: "ended",
           attempt: run.attempt,
-          ending: { known: true, success: false, endedBeforeSignal: true, reason: "exit code 1" },
+          ending: {
+            known: true,
+            success: false,
+            endedBeforeSignal: true,
+            reason: `exit code ${code}`,
+          },
           words,
         }),
       );
@@ -443,6 +452,14 @@ test("Telegram says a run's name and the last words of its failed script, but no
     "a word of Runvo",
   );
   expect(f.remote.sent.find(({ text }) => text.includes("timeout"))?.text).toContain("“timeout”");
+  await fail("Chromium is missing.", {}, 75);
+  await f.until(
+    () => f.remote.sent.some(({ text }) => text.includes("Chromium")),
+    "a missed check",
+  );
+  expect(f.remote.sent.find(({ text }) => text.includes("Chromium"))?.text).toContain(
+    "Run couldn’t check",
+  );
   await fail("Bearer abcdefghijkl");
   await fail("words from outside", { trust: "untrusted" });
   await fail("words of a stranger", { stranger: true });

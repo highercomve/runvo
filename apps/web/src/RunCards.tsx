@@ -9,6 +9,7 @@ import {
   localTimes,
   runProgress,
   showHiddenChars,
+  uncheckedStep,
   words,
 } from "@runvo/screens";
 import { type ReactNode, useEffect, useState } from "react";
@@ -298,7 +299,7 @@ function LiveCard({
   );
   const [showSteps, setShowSteps] = useState(false);
   const ask = asking[0]?.ask;
-  const issue = run.progress.find((step) => step.couldntCheck);
+  const issue = uncheckedStep(run);
   const title = showHiddenChars(run.title ?? run.name);
   return (
     <div
@@ -504,7 +505,7 @@ function EndBadge({ run }: { run: RunLine }) {
   if (run.state !== "succeeded" || broken.length === 0) return <StateBadge state={run.state} />;
   return (
     <span
-      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap border border-dashed 2xl:text-sm"
+      className="inline-block rounded-xl px-2.5 py-0.5 text-xs font-semibold border border-dashed 2xl:text-sm"
       style={{ color: "var(--asks-ink)", borderColor: "var(--asks-ink)" }}
     >
       Done,{" "}

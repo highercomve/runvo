@@ -792,7 +792,7 @@ function StepCard({
 }) {
   const inner = (
     <>
-      <div className="min-w-0 w-full">
+      <div className={compact ? "min-w-0 w-full" : "min-w-0 flex-[1_1_9rem]"}>
         <div
           className={`font-semibold text-sm leading-snug ${compact ? "break-words" : "truncate"}`}
         >
@@ -802,7 +802,9 @@ function StepCard({
           {step.type}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+      <div
+        className={`flex flex-wrap items-center gap-1.5 ${compact ? "max-w-full [&>span]:whitespace-normal" : "shrink-0"}`}
+      >
         {step.state ? <StateBadge state={couldntCheck ? "couldnt_check" : step.state} /> : null}
         {continuedAnyway ? <AskPill>Continued anyway</AskPill> : null}
         {canContinueAnyway && !continuedAnyway ? <AskPill>Action needed</AskPill> : null}
@@ -812,7 +814,7 @@ function StepCard({
 
   const layoutClass = compact
     ? "card p-2.5 text-left flex flex-col items-start gap-2 w-full min-w-0"
-    : "card p-3 text-left flex items-center justify-between gap-2 w-full min-w-0";
+    : "card p-3 text-left flex flex-wrap items-center justify-between gap-2 w-full min-w-0";
   const selectedStyle = selected
     ? { borderColor: "var(--brand)", boxShadow: "0 0 0 2px var(--brand-soft)" }
     : undefined;

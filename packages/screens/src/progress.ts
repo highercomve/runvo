@@ -46,6 +46,12 @@ export function describeDoing(
   };
 }
 
+/** The check that couldn't run and matters most now: one that is tried again comes first. */
+export const uncheckedStep = ({ progress }: Pick<api.RunLine, "progress">) =>
+  progress.find((step) => step.couldntCheck && step.retryAt !== undefined) ??
+  progress.find((step) => step.couldntCheck && !step.continuedAnyway) ??
+  progress.find((step) => step.couldntCheck);
+
 /** The step that ended a run badly. A real failure counts before a check that couldn't run. */
 export function brokenStep({ state, progress }: Pick<api.RunLine, "state" | "progress">) {
   if (state !== "failed" && state !== "interrupted") return undefined;

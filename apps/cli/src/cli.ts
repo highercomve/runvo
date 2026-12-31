@@ -235,7 +235,11 @@ function whyFailed({ state, progress, ending, stop }: RunLine): string | undefin
   if (stop) return stop;
   if (ending === "couldnt_check") {
     const issue = progress.find((step) => step.couldntCheck && !step.continuedAnyway);
-    return issue?.reason;
+    return issue && `(${issue.name}: ${issue.reason ?? "no reason"})`;
+  }
+  if (state === "succeeded") {
+    const gaps = (progress ?? []).filter((step) => step.couldntCheck && step.continuedAnyway);
+    return gaps.length ? `(not checked: ${gaps.map(({ name }) => name).join(", ")})` : undefined;
   }
   if (state !== "failed") return undefined;
   const broken = progress.filter(

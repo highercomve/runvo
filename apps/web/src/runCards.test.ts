@@ -93,6 +93,14 @@ test("a running run shows its steps and what its agent does, and a failed one wh
     waitingFor: { id: runId(1), name: "GitHub's own tool" },
     progress: steps(() => ({})),
   };
+  const gaps = line(6, {
+    title: "Checks with gaps",
+    progress: steps((index) => ({
+      state: index === 2 || index === 3 ? "failed" : "succeeded",
+      ...((index === 2 || index === 3) && { continuedAnyway: true as const, reason: "No network" }),
+      ...(index === 3 && { couldntCheck: true as const }),
+    })),
+  });
   let runs: RunLine[] = [
     running,
     asking,
@@ -109,6 +117,7 @@ test("a running run shows its steps and what its agent does, and a failed one wh
             : {},
       ),
     }),
+    gaps,
   ];
   const lines = new Map<ReadableStreamDefaultController<string>, string>();
   let number = 0;
@@ -246,6 +255,18 @@ test("a running run shows its steps and what its agent does, and a failed one wh
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
       if (shots) await page.screenshot({ path: join(shots, `runs-${width}.png`) });
+      // The longest badge stays beside the words of its row.
+      if (width !== 390)
+        await page.waitForFunction(() => {
+          const box = (text: string) =>
+            [...document.querySelectorAll("span, div")]
+              .filter((item) => item.children.length === 0 && item.textContent?.trim() === text)
+              .map((item) => item.getBoundingClientRect())
+              .find((rect) => rect.width > 0);
+          const badge = box("Done, 1 failed, 1 not checked");
+          const title = box("Checks with gaps");
+          return badge && title && badge.right <= title.left;
+        });
       // Only a phone has too little room for the names of the steps.
       const more = now.getByRole("button", { name: "Show steps" });
       expect(await more.isVisible()).toBe(width === 390);

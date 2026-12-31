@@ -621,6 +621,15 @@ function maskInputs(inputs: Run["facts"]["inputs"], mask: (text: string) => stri
   );
 }
 
+/** Another check that couldn't run keeps a real failure from being repaired. */
+function gapBeside({ attempts }: Run["facts"], step: Attempt["step"]) {
+  const current = new Map(attempts.map((attempt) => [attempt.step, attempt]));
+  const own = current.get(step);
+  if (own?.couldntCheck) return undefined;
+  return [...current.values()].find(({ couldntCheck, toleratedBy }) => couldntCheck && !toleratedBy)
+    ?.step;
+}
+
 export function runView(
   tx: ReadTx,
   run: Run,
@@ -666,7 +675,15 @@ export function runView(
     const view = stepView(tx, entry, run, executions, asks, users, mask, agents);
     if (!showRepair || view.state !== "failed" || entry.step.type !== "script") return view;
     const repair = repairPlan(run.facts, entry.step.id);
-    if (!repair.ok) return view;
+    if (!repair.ok) {
+      const gap = gapBeside(run.facts, entry.step.id);
+      return gap
+        ? {
+            ...view,
+            failureHelp: `An agent can fix this once ${gap} has run. It couldn’t check: restart it first.`,
+          }
+        : view;
+    }
     const { runsAgain, warning, defaults } = repair.value;
     buttons.push({
       name: "fix_failure",
