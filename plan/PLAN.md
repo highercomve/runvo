@@ -437,7 +437,7 @@ Rules, whatever pipeline the owner builds:
 - What was rejected stays, with its reason. A suggestion with the same link is recognised and shown with it; the same idea in other words only an agent can recognise.
 - Findings from the internet are put aside after 90 days until the owner taps "still true". Lessons from own runs stay in use meanwhile.
 - When 20 suggestions of a project are unanswered (setting), `remember` says "the owner hasn't looked at the earlier ones yet" and saves nothing.
-- **The running app never changes itself.** Improvements to it are pull requests, and arrive with an update that the owner starts.
+- **The running app never changes itself.** Improvements to it are pull requests, and arrive with an update that the owner starts. The owner can start it by hand, or approve it in Runvo: then a small program outside the containers does the update (`./deployer`). Nothing inside the app gets Docker access for that.
 
 ## 6. Main agent
 
