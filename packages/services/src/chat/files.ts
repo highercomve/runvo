@@ -357,6 +357,7 @@ export function chatFiles({ store, clock, files, backend, vault }: Ports) {
     over.then(settled, settled);
     return over;
   }
+
   async function handContext(
     conversation: ConversationId,
     message: string,

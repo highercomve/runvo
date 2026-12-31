@@ -194,6 +194,7 @@ export function openMemories(client: Client, project?: ProjectId) {
       list.close();
     };
   }
+
   function searchConnection(filters?: Pick<KnowledgeFilters, "words" | "next">) {
     stopConnection?.();
     stopConnection = undefined;
@@ -203,6 +204,7 @@ export function openMemories(client: Client, project?: ProjectId) {
       update({ connection: { ...filters, results } }),
     );
   }
+
   function edit(draft?: Draft) {
     const previous = state.now().draft;
     update({ draft });
@@ -214,6 +216,7 @@ export function openMemories(client: Client, project?: ProjectId) {
       stopTopics = watch(scope(draft.project), (draftTopics) => update({ draftTopics }));
     }
   }
+
   async function work<T>(job: () => Promise<T>) {
     if (state.now().busy) return;
     update({ busy: true, problems: [] });
@@ -223,6 +226,7 @@ export function openMemories(client: Client, project?: ProjectId) {
       update({ busy: false });
     }
   }
+
   async function readEntry(id: Memory["id"]) {
     const result = await client.call("knowledge.get", { id });
     if (result.ok) {

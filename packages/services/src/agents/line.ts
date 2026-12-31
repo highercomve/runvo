@@ -117,6 +117,7 @@ function keep(
       is: "activity",
       data: { attempt, row: id },
     });
+
   const add = (key: string, what: Activity) => {
     const id = activityId(attempt, count.items);
     table.add({ id, attempt, key, activity: what });

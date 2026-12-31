@@ -35,6 +35,7 @@ export function openNotifications(client: Client, device: Device) {
       update({ busy: false });
     }
   };
+
   const refresh = async () => {
     if (!push || !id) return;
     const result = await client.call("notification.status", { device: id });

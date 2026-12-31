@@ -50,6 +50,7 @@ async function setup() {
   } = await (await fetch(base + pathOf("person.me"), { headers: { cookie } })).json();
   const get = (path: string, headers: Record<string, string> = {}) =>
     fetch(base + path, { headers: { cookie, ...headers } });
+
   const post = (path: string, input: unknown, headers: Record<string, string> = {}) =>
     fetch(`${base}/api/${path}`, {
       method: "POST",

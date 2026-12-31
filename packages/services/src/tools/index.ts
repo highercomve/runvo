@@ -153,6 +153,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
     all().system.standby() ||
     all().system.locked() !== undefined ||
     store.read((tx) => tx.table("settings").get("update")?.value === true);
+
   function audit(tx: Tx, who: Caller, action: Action, about: LoginId) {
     tx.table("audit").add({
       id: clock.newId(),
@@ -166,6 +167,7 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
     });
     changed(tx, clock.now(), "tools", who.actor);
   }
+
   function offerFooter(tx: Tx, login: Login) {
     if (!isBuiltInTool(login.tool) || !login.enabled || !login.folder) return;
     const projects = tx.table("projects");
@@ -177,12 +179,14 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
       }
     }
   }
+
   function change(tx: Tx, row: Login, fields: Partial<Login>) {
     const next = { ...row, ...fields };
     tx.table("tool_logins").replace(row, next);
     if (!row.folder || !row.enabled) offerFooter(tx, next);
     changed(tx, clock.now(), "tools");
   }
+
   function queue(
     tx: Tx,
     login: LoginId,
@@ -191,9 +195,11 @@ export const makeTools: Make<Tools> = ({ store, backend, clock }, all) => {
   ) {
     tx.jobs.add({ key: `${kind}:${execution}`, job: { do: kind, login } });
   }
+
   function revoke(who: Caller, login: LoginId, remove: boolean) {
     return store.change((tx) => revokeIn(tx, who, login, remove));
   }
+
   function revokeIn(tx: Tx, who: Caller, login: LoginId, remove: boolean) {
     const row = tx.table("tool_logins").get(login);
     if (!row) return missing();

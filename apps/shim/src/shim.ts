@@ -272,6 +272,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
         fragments.set(key, mask);
         return mask(value);
       };
+
       const hide = (value: unknown, mask: (text: string) => string): unknown => {
         if (typeof value === "string") return mask(value);
         if (typeof value === "number") {
@@ -379,12 +380,14 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
   const processKeys = () => new Set(around.processes().map((one) => one.key));
   const isAskServer = (one: Running) =>
     one.parent === cli?.pid && one.command === `${askCommand.join("\0")}\0`;
+
   const endLeftovers = () =>
     endAll(() =>
       around
         .processes()
         .filter((one) => one.pid !== cli?.pid && !quiet.has(one.key) && !isAskServer(one)),
     );
+
   function pause(why: "work_limit" | "timeout") {
     if (paused) return;
     paused = why;
@@ -393,6 +396,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     const { turn } = progress;
     setTimeout(() => progress.active && progress.turn === turn && cli?.kill(), waits.pause).unref();
   }
+
   function watchLimit() {
     const over = progress.calls - callLimit;
     if (!progress.active || paused || over < 0) return;
@@ -404,6 +408,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     if (over >= waits.callsOver) now();
     else if (over > 0) overLimit ??= setTimeout(now, waits.overLimit);
   }
+
   async function onEnded(said: Extract<Said, { is: "turn_ended" }>) {
     if (!progress.active) return;
     const privateTurn = start.main && secrets.mask !== undefined;
@@ -427,6 +432,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     if (how === "timeout") await leave(TIMED_OUT);
     else if (privateTurn) await leave(0);
   }
+
   async function listen(events: AsyncIterable<Said>) {
     for await (const said of events) {
       if (cut) return;
@@ -535,6 +541,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     record({ is: "finished", output: progress.text });
     return { answer: { done: true }, leave: 0 };
   }
+
   function onCommand(command: ShimCommand, tell: (answer: ShimAnswer) => void) {
     let decision = decisions.get(command.id);
     if (!decision) {
@@ -570,6 +577,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       server.once("error", reject).listen(path, resolve),
     );
   }
+
   /**
    * Sends what is in the spool after that number, and then everything new. It reads the file, so
    * nobody hears of what isn't on disk.
@@ -596,6 +604,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     socket.on("close", () => followers.delete(send));
     send();
   }
+
   function onServer(socket: Socket) {
     if (!around.mayCall(socket)) return void socket.destroy();
     let known = false;
@@ -626,6 +635,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       );
     });
   }
+
   function ask(value: unknown): { sent: boolean; text: string } {
     const no = (text: string) => ({ sent: false, text });
     const asked = question.safeParse(value);
@@ -656,6 +666,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
       ? { sent: true, text: receipt }
       : no("Your question wasn't sent.");
   }
+
   function handOver(value: unknown): { sent: boolean; text: string } {
     if (typeof value !== "object" || value === null || !("remember" in value)) return ask(value);
     const parsed = suggestion.safeParse(value);
@@ -675,6 +686,7 @@ export function startShim(around: Surroundings): { code: Promise<number>; stop()
     delivered.add(delivery);
     return { sent: true, text: HANDED };
   }
+
   /** Anything of the agent can talk here, so it can only ask or suggest. */
   function onAgent(socket: Socket) {
     if (sockets.size > 100) return void socket.destroy();

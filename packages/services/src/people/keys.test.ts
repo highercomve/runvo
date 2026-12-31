@@ -200,6 +200,7 @@ async function twoProjects() {
     input: Operations[A]["in"],
     request = `r${++asked}`,
   ) => world.door.handle(who, action, input, request as RequestId);
+
   const value = async <T>(answer: Promise<Result<T>>) => {
     const result = await answer;
     if (!result.ok) throw new Error(result.problems[0]?.text);

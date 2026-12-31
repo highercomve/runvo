@@ -47,6 +47,7 @@ export function fakeTelegram() {
       },
       { status },
     );
+
   const add = (wire: Omit<Wire, "update_id">) => {
     const remote = update++;
     queued.push({ update_id: remote, ...wire });
@@ -147,6 +148,7 @@ export function fakeTelegram() {
               emptyPoll = false;
               done(pollError ? no(pollError) : ok(queued));
             }
+
             function abort() {
               deliver = () => {};
               done(no(503));

@@ -108,6 +108,7 @@ export function makeWorldOnStore<S extends Store>(
       program.dead ||= ++program.points >= killedAt;
       return program.dead;
     };
+
     const mortal = <T extends object>(outside: T, names: string[]): T =>
       new Proxy(outside, {
         get(target, name) {
@@ -189,8 +190,10 @@ export function makeWorldOnStore<S extends Store>(
       if (seen === 4 && ending !== "never") runner.end(spec.execution, ending);
     }
   }
+
   const launched = (step: string) =>
     [...runner.executions.values()].filter(({ spec }) => spec.script === `./${step}.sh`);
+
   const boot = (program: ReturnType<typeof live>) =>
     void program.services.runs.reconcile().then(() => program.dead || program.services.runs.work());
 
@@ -209,6 +212,7 @@ export function makeWorldOnStore<S extends Store>(
     }
     return false;
   }
+
   const facts = (run: RunId): RunFacts => {
     const row = disk.store.read((tx) => tx.table("runs").get(run));
     if (!row) throw new Error("no run");

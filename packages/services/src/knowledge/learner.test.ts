@@ -94,8 +94,10 @@ async function setup(
   world.boot(program);
   const config = (settings: LearningSettings) =>
     services().knowledge["knowledge.learning_save"](who, { project: site, settings }, next());
+
   const start = () =>
     services().knowledge["knowledge.learning_start"](who, { project: site }, next());
+
   const view = async () =>
     take(await services().knowledge["knowledge.learning"](who, { project: site }, next()));
   const last = () => world.store.read((tx) => tx.table("learners").get(site)?.last);

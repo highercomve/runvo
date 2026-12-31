@@ -480,6 +480,7 @@ function Plain({ text }: { text: string }) {
     </Fold>
   );
 }
+
 function Fold({ text, children }: { text: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -506,6 +507,7 @@ function Fold({ text, children }: { text: string; children: ReactNode }) {
     </div>
   );
 }
+
 function Command({ text }: { text: string }) {
   const spans = useMemo(() => shellSpans(text), [text]);
   return (
@@ -560,6 +562,7 @@ function Output({ text }: { text: string }) {
     </div>
   );
 }
+
 function AnsiLine({ spans }: { spans: AnsiSpan[] }) {
   return spans.map(({ text, color, bold, dim, underline }, place) =>
     color || bold || dim || underline ? (
@@ -669,6 +672,7 @@ function Fields({
     </>
   );
 }
+
 function FieldTable({ title, fields }: { title: string; fields: NamedValue[] }) {
   if (!fields.length) return null;
   return (

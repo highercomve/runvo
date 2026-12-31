@@ -74,6 +74,7 @@ function cookies(address: string) {
   const name = secure ? "__Host-runvo" : `runvo-${new URL(address).port}`;
   const set = (value: string, until: number) =>
     `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(until).toUTCString()}${secure ? "; Secure" : ""}`;
+
   const read = (request: Request) =>
     request.headers
       .get("cookie")
@@ -178,6 +179,7 @@ function streamed(bytes: AsyncIterable<Uint8Array>) {
     cancel: () => void parts.return?.(),
   });
 }
+
 /** Half a surrogate pair can't be written as a percent code. */
 const headerName = (name: string) =>
   encodeURIComponent(name.replace(/\p{Cs}/gu, "\uFFFD")).replace(

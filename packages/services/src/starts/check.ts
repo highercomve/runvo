@@ -817,6 +817,7 @@ async function finishRun(
           current.checkTry ?? 1,
         );
     };
+
     const refuseIt = (
       problem: string,
       outcome: "skipped" | "failed" = "skipped",

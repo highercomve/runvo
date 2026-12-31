@@ -145,6 +145,7 @@ export function MemorySuggestions({
   ) {
     if (await review.decide(items, decision, edit)) setNext(undefined);
   }
+
   function page(next?: string) {
     review.clear();
     setOpened(undefined);

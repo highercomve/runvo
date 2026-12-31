@@ -50,6 +50,7 @@ export function fixReferences(aliases: Map<string, string>) {
           return alias ? prefix + alias + dot : all;
         },
       );
+
   const template = (text: string): string => {
     const scanned = scanTemplate(text);
     return scanned.ok
@@ -58,6 +59,7 @@ export function fixReferences(aliases: Map<string, string>) {
           .join("")
       : text;
   };
+
   const remapWhen = (when: Condition | undefined) =>
     when &&
     Object.fromEntries(
@@ -68,6 +70,7 @@ export function fixReferences(aliases: Map<string, string>) {
           : value,
       ]),
     );
+
   const remap = (step: Step): Step => {
     if (!aliases.size) return step;
     const when = step.when && { when: remapWhen(step.when) };

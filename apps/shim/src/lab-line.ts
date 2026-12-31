@@ -71,6 +71,7 @@ export function lab(more: Partial<ShimStart> = {}) {
           .slice(0, -1)
           .map((line) => JSON.parse(line))
       : [];
+
   const start = (env: Record<string, string> = {}) => {
     const shim = Bun.spawn([process.execPath, join(import.meta.dir, "lab.ts")], {
       env: { ...process.env, LAB: folder, ...env },
@@ -89,6 +90,7 @@ export function lab(more: Partial<ShimStart> = {}) {
     });
     return shim;
   };
+
   const agents = () =>
     readdirSync("/proc").flatMap((pid) => {
       try {
@@ -100,6 +102,7 @@ export function lab(more: Partial<ShimStart> = {}) {
         return [];
       }
     });
+
   const kinds = () =>
     events().flatMap((one) => (one.is === "activity" || one.is === "ready" ? [] : [one.is]));
   return {

@@ -155,6 +155,7 @@ for (const kind of ["runner", "app"] as const) {
       } else createJournal(database, installation, 1);
       const run = (at: string) =>
         Bun.spawnSync([process.execPath, driver, database, installation, at], { cwd: folder });
+
       const version = () => {
         const db = new Database(database, { readonly: true });
         try {

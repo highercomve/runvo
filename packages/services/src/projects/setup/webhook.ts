@@ -107,6 +107,7 @@ export async function syncHook(ports: Ports, id: TriggerId, task: PushTask, trie
       hookAddress(ports, id) === address
     );
   };
+
   const finish = (state: "connected" | "manual", reason?: string) =>
     task.done((tx) => {
       if (!current(tx)) {
@@ -159,10 +160,12 @@ export async function syncHook(ports: Ports, id: TriggerId, task: PushTask, trie
       signal,
       ...(body && { body: JSON.stringify(body) }),
     });
+
   const retry = () =>
     tries >= 5
       ? finish("manual", "GitHub did not confirm the webhook. Save setup again to retry.")
       : task.again(10_000);
+
   const permissionDenied = (response: Response) =>
     [401, 403, 404].includes(response.status) &&
     !response.headers.has("retry-after") &&

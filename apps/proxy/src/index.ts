@@ -104,6 +104,7 @@ function proxyServers() {
         : [];
     return matches.length === 1 ? matches[0] : undefined;
   }
+
   function remove(id: string) {
     const previous = rules.get(id);
     rules.delete(id);
@@ -288,6 +289,7 @@ function tunnel(
     console.info(JSON.stringify({ host, bytes: 0, decision: "refused" }));
     client.destroy();
   }
+
   function first(chunk: Buffer) {
     const copied = chunk.copy(input, length);
     length += copied;

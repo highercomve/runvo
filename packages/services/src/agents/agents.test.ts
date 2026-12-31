@@ -28,6 +28,7 @@ async function waitingForAnswer(more = "") {
   if (!first || !shim) throw new Error("No container");
   const answer = () =>
     s.services().inbox["inbox.answer"](who, { id: askIdOf(question), text: "left" }, s.next());
+
   const checkpoint = async () => {
     s.world.clock.pass(grace);
     await s.until(() => shim.commands.some((command) => command.do === "checkpoint"));
@@ -525,9 +526,11 @@ async function quotaStory(interaction = "", limits = 5) {
     await s.until(() => s.latest().quiet);
     return at;
   }
+
   function reach(at: number) {
     clock.pass(at - clock.now());
   }
+
   async function fourWaits() {
     for (const [index, delay] of [5, 10, 20, 40].entries()) {
       const at = await report(index + 1);
@@ -1389,6 +1392,7 @@ test("many activities are saved together, and pages hear only of what they can s
     s.world.store
       .read((tx) => tx.events.after(after, 100_000))
       .filter((event) => event.is === "run").length;
+
   const tell = (count: number, key: string, kind: "command" | "message") => {
     for (let i = 0; i < count; i++)
       shim?.emit({

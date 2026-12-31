@@ -354,6 +354,7 @@ export function pipelineChoices(
     const item = step(id);
     return item?.type === "script" ? item : undefined;
   };
+
   const maker = (id: string) => {
     const item = step(id);
     if (item?.type !== "agent") return;

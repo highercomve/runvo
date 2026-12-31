@@ -189,6 +189,7 @@ function setUp() {
       0.6,
     );
   }
+
   /** An execution as an earlier runner left it. */
   function left(
     state: Entry["state"],

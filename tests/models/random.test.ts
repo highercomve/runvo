@@ -179,6 +179,7 @@ function simulate(seed: number, rounds: number, count: number) {
     word = (Math.imul(word, 1664525) + 1013904223) >>> 0;
     return Math.floor((word / 2 ** 32) * max);
   };
+
   function setup() {
     return fixture(
       2,

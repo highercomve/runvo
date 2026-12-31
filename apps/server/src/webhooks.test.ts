@@ -134,6 +134,7 @@ async function fixture({
     if (!row) throw new Error("Address missing after save.");
     return { ...row, ...created };
   };
+
   function pipeline(step: string, name = "Build", forProject: ProjectId = project, settings = "") {
     const compiled = value(
       pipelineText.compile(
@@ -187,8 +188,10 @@ async function fixture({
       },
     };
   }
+
   const apply = (run: ReturnType<ReturnType<typeof pipeline>["launch"]>["run"], event: RunEvent) =>
     store.change((tx) => value(services.runs.apply(tx, run, event)));
+
   const standby = async () => {
     await worker?.stop();
     store.change((tx) =>

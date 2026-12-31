@@ -47,6 +47,7 @@ test("a changed part of a reply is put into the open conversation; only a gap lo
     for (let i = 0; i < 100 && !done(); i++) await Bun.sleep(1);
     expect(done()).toBe(true);
   };
+
   const replies = () => {
     const now = chat.now();
     return now.is === "ready"

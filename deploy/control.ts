@@ -37,6 +37,7 @@ export async function control(root: string, action: string | undefined) {
         "A deploy or update is unfinished. Check ./deployer status and .runvo/deploys.log, then try again.",
       );
   };
+
   const stop = async () => {
     ensureIdle();
     await service("stop", name);

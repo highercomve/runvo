@@ -12,6 +12,7 @@ async function page(options?: Parameters<typeof story>[1]) {
     if (refresh) await agents["agent.refresh_usage"](who, { login: LOGIN, refresh }, s.next());
     return agents["agent.usage"](who, { login: LOGIN }, s.next());
   };
+
   const questions = () =>
     [...s.world.runner.executions.values()].filter(
       ({ spec }) => spec.kind === "ask_cli" && spec.ask?.command[1] === "usage",

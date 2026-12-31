@@ -21,12 +21,14 @@ function story(fields = "", group = true) {
     if (!attempt) throw new Error(`Missing ${name}`);
     return attempt;
   };
+
   const event = (event: RunEvent) => {
     const next = runRules.next(facts, event, given);
     if (!next.ok) throw new Error(JSON.stringify(next.problems));
     facts = next.value.facts;
     return next.value.jobs;
   };
+
   const fail = (name: string, filesUnsafe = false) => {
     event({ is: "time" });
     return event({

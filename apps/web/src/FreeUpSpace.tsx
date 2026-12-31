@@ -59,6 +59,7 @@ export function FreeUpSpace({
     setPreview(undefined);
     trigger.current?.focus();
   };
+
   const act = async (confirmed?: Preview) => {
     if (working.current) return;
     working.current = true;

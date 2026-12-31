@@ -107,6 +107,7 @@ export async function connectShim(runFolder: string, execution: ExecutionId): Pr
     const greeting: ShimHello = { token, after };
     socket.write(`${JSON.stringify(greeting)}\n`);
   };
+
   const finish = (failed: boolean) => {
     ended = true;
     broken ||= failed;

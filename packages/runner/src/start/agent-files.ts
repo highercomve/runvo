@@ -106,6 +106,7 @@ export function agentFiles(settings: RunnerSettings) {
   const privatePath = (execution: ExecutionId) => `steps/private/${executionId.parse(execution)}`;
   const mainPath = (conversation: ConversationId) =>
     `main/private/${id<"conversation">().parse(conversation)}`;
+
   async function forgetConversation(cli: string, conversation: ConversationId) {
     const homeFolder = home(cli)?.homeFolder;
     if (
@@ -115,10 +116,12 @@ export function agentFiles(settings: RunnerSettings) {
     )
       await removeTree(join(homeFolder, mainPath(conversation)));
   }
+
   async function safeDirectory(path: string) {
     const info = await statIfPresent(path);
     return info?.isDirectory() === true;
   }
+
   async function checkRun(execution: ExecutionId) {
     const root = runPath(execution);
     return (await safeDirectory(steps)) && (await safeDirectory(root)) ? root : undefined;

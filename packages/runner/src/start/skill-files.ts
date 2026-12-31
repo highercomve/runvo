@@ -17,6 +17,7 @@ export function skillFiles(folder: string) {
     tail = next.catch(() => {});
     return next;
   }
+
   const publish = (hash: string, files: () => { path: string; text: string }[], skills: boolean) =>
     serial(async () => {
       if (!hashPattern.test(hash)) throw new Refused(400, "The shared file set is invalid.");

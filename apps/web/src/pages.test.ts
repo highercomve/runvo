@@ -1495,6 +1495,7 @@ steps:
       }
     }
   };
+
   const emitProjects = () => {
     const num = eventNum++;
     const payload = encoder.encode(

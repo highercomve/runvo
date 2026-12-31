@@ -452,6 +452,7 @@ test.concurrent("only a Docker without live-restore and a running service of our
   });
   const witness = () =>
     makeContainers({ ...settings, dockerSocket: path, proxyContainer: "proxy" }).witness();
+
   const proxy = (proxyContainer = "proxy") =>
     makeContainers({ ...settings, dockerSocket: path, proxyContainer }).proxy();
   const first = await witness();

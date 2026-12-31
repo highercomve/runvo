@@ -128,6 +128,7 @@ function fixture(pr = 42) {
     if (!result.exitCode) known.steps[name] = { ...done(null), output: Bun.file(output).size ? readFileSync(output, "utf8") : "" };
     return { code: result.exitCode, log };
   };
+
   const validate = (branch: string, body: string) => {
     const head = git(origin, "rev-parse", branch);
     git(origin, "update-ref", "refs/pull/42/head", head);

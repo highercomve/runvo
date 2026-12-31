@@ -278,6 +278,7 @@ function commandOf(activity: Activity, input: Values): string {
       ? inside.replaceAll(`'"'"'`, "'").replaceAll("'\\''", "'")
       : inside.replace(/\\(["\\$`])/g, "$1");
 }
+
 function shortCommand(command: string): string {
   const lines = command
     .trim()
@@ -381,6 +382,7 @@ function changesOf(activity: Activity, input: Values): ChangedFile[] {
     },
   ];
 }
+
 /** Where the new text begins, if the answer quotes the file around it. */
 function placeOf(answer: string, text: string): number | undefined {
   const wanted = text.split("\n");

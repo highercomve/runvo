@@ -278,6 +278,7 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
       body: payload,
     });
   };
+
   const accept = async (...args: Parameters<typeof send>) => {
     const response = await send(...args);
     expect(response.status).toBe(202);
@@ -285,6 +286,7 @@ ${workspace ? `workspace: { connection: public, repo: "${address}/team/repo", re
     const reply: { id: string } = await response.json();
     return reply.id;
   };
+
   const list = () =>
     services.door.handle(visitor, "trigger.list", { pipeline, kind: "github" }, req()).then(value);
   const row = (start: string) => store.read((tx) => tx.table("start_requests").get(start));
@@ -1120,6 +1122,7 @@ test("GitHub text approval is fetched on open and used once, and unchanged subje
     const call = f.services.door.handle;
     const open = (id: string) =>
       call(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+
     const answer = (id: string, basis: string | undefined) =>
       call(f.visitor, "trigger.decide_text", { id, basis }, f.req());
     const content = `<b>Whole text</b> ${"x".repeat(700)}\u202E`;
@@ -1250,6 +1253,7 @@ test("GitHub rechecks text, the last editor, PR head and pipeline version before
     await f.dispatch(start);
     const open = () =>
       f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+
     const rejectChange = async (change: () => void | Promise<void>) => {
       const { basis } = await open();
       expect(basis).toBeDefined();
@@ -1319,6 +1323,7 @@ test("GitHub labels always need a tap and a footer added before the tap still sk
     const trigger = await f.save({ filter: { kinds: ["label", "comment"] }, paths: {} });
     const open = (id: string) =>
       f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
+
     const decide = (id: string, basis: string | undefined) =>
       f.services.door.handle(f.visitor, "trigger.decide_text", { id, basis }, f.req());
     for (const name of ["ready", "build"]) {
@@ -1372,6 +1377,7 @@ test("GitHub checks repository ancestry before offering text approval and delete
           "issue_comment",
         );
       };
+
       const open = (id: string) =>
         f.services.door.handle(f.visitor, "trigger.text_review", { id }, f.req()).then(value);
       const unlisted = await send(11);
@@ -1544,6 +1550,7 @@ test("a recovered GitHub comment uses the same Inbox review and a live redeliver
       f.services.door
         .handle(f.visitor, "start.held", { recovered: true }, f.req())
         .then((result) => value(result).items);
+
     const asking = () =>
       f.services.door
         .handle(f.visitor, "inbox.list", {}, f.req())
@@ -1772,6 +1779,7 @@ for (const scenario of ["failed check", "paused check", "outage after tap", "mov
               f.req(),
             )
             .then(value);
+
         const check = async (count: number) => {
           for (let i = 0; i < count; i++) await f.services.starts.check(start);
         };
@@ -3145,6 +3153,7 @@ test("outside forks stay isolated through provider checkout, a moved head, and r
         f.services.door
           .handle(f.visitor, "trigger.text_review", { id: start }, f.req())
           .then(value);
+
       const decide = (basis?: string) =>
         f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req());
       expect(value(await f.services.inbox["inbox.list"](f.who, {}, f.req())).textReviews).toEqual([

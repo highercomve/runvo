@@ -13,6 +13,7 @@ export function conversation(
     at += seconds * 1000;
     return at;
   };
+
   const said = (kind: "message" | "thinking", text: string, seconds = 3): Activity => ({
     id: `said-${++number}`,
     kind,
@@ -22,6 +23,7 @@ export function conversation(
     end: after(seconds),
     result: text,
   });
+
   const call = (
     tool: string,
     input: object,

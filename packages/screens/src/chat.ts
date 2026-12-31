@@ -262,6 +262,7 @@ export function openMainAgent(client: Client): MainAgentScreen {
     );
     update();
   }
+
   function readSettings() {
     const view = settings.now();
     if (view.is === "ready" && !selected && view.value.choice) {

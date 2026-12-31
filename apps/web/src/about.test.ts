@@ -113,6 +113,7 @@ const contrast = (page: Page) =>
       );
       return 0.2126 * r + 0.7152 * g + 0.0722 * b;
     };
+
     const behind = (element: Element | null): string => {
       const color = element ? getComputedStyle(element).backgroundColor : "white";
       return element && color === "rgba(0, 0, 0, 0)" ? behind(element.parentElement) : color;

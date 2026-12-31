@@ -58,6 +58,7 @@ export function testServer(page = 3) {
       basis: "1",
       buttons: [],
     }) as unknown as RunView;
+
   const tell = (news: News) => {
     const event = { ...news, number: events.length + 1 } as LiveEvent;
     events.push(event);
@@ -65,15 +66,18 @@ export function testServer(page = 3) {
       if (event.is !== "log" || topics.includes(event.execution))
         out.enqueue(`id: ${event.number}\ndata: ${JSON.stringify(event)}\n\n`);
   };
+
   const logOf = (id: string) => {
     const log: Log = logs.get(id) ?? { texts: new Map(), end: 0, over: false };
     logs.set(id, log);
     return log;
   };
+
   const cut = () => {
     for (const { out } of lines) out.close();
     lines.clear();
   };
+
   const linesOf = (log: Log, from: number, to: number) =>
     [...log.texts]
       .filter(([position]) => position >= from && position < to)

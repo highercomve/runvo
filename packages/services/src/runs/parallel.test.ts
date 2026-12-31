@@ -38,6 +38,7 @@ async function setup(
   world.boot(program);
   const start = async (name: string, inputs: Record<string, string | number | boolean> = {}) =>
     program.services.starts["start.now"](who, { pipeline: id, inputs }, request(name));
+
   const view = async (run: RunId) => {
     const answer = await program.services.runs["run.get"](who, { id: run }, request(`get-${run}`));
     if (!answer.ok) throw new Error("no view");

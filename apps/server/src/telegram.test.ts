@@ -81,12 +81,14 @@ async function fixture() {
       },
     },
   });
+
   const start = () => {
     void services.runs.reconcile().then(() => {
       if (polling) worker = services.runs.work();
     });
     polling = pollTelegram(pollStore(), () => services.system.locked() !== undefined);
   };
+
   const stop = () => {
     stopped = Promise.all([worker?.stop(), polling?.stop()]);
     worker = undefined;
@@ -116,6 +118,7 @@ async function fixture() {
     clock.pass(milliseconds);
     await Bun.sleep(0);
   };
+
   const until = async (check: () => unknown, label: string) => {
     for (let i = 0; i < 75; i++) {
       if (await check()) return;
@@ -136,6 +139,7 @@ async function fixture() {
     remote.text(pairing.code);
     await until(() => remote.sent.length === 1, "pairing message");
   }
+
   async function launch(
     steps = waitStep,
     options: { trust?: Trust; stranger?: boolean; name?: string; project?: typeof project } = {},
@@ -208,6 +212,7 @@ async function fixture() {
       );
     return { run, attempt, ask, launchVersion };
   }
+
   const tap = (label: string, index = remote.sent.length - 1) => {
     const source = remote.sent[index];
     const button = source?.reply_markup.inline_keyboard.flat().find(({ text }) => text === label);
@@ -626,6 +631,7 @@ test("the minute counts from when a message really went out, also for failures, 
     if (!found) throw new Error("No run");
     return found;
   };
+
   const fail = () => {
     const attempts = facts().attempts;
     const attempt = attempts.at(-1)?.id ?? script.attempt;

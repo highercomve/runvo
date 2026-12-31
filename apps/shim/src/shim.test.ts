@@ -588,6 +588,7 @@ test("read mode offers reading and feedback, and times out when knowledge is una
     helper.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     helper.stdin.flush();
   }
+
   async function reply() {
     while (!pending.includes("\n")) {
       const { done, value } = await lines.next();

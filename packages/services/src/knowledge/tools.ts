@@ -458,6 +458,7 @@ function readKnowledge(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Exe
       at_commit,
       ...(quote && { quote: short(quote, 500) }),
     }));
+
   const links = () => {
     const table = tx.table("knowledge_links");
     return [...table.find({ from_id: item.id }), ...table.find({ to_id: item.id })]
@@ -467,6 +468,7 @@ function readKnowledge(tx: Tx, clock: Clock, request: KnowledgeRequest, row: Exe
       })
       .map(({ from_id, to_id, relation }) => ({ from_id, to_id, relation }));
   };
+
   const history = () =>
     [
       ...(item.kind === "idea"

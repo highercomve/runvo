@@ -174,6 +174,7 @@ function tooHard(text: string): boolean {
   }
   return false;
 }
+
 /** How many quotes and lists begin in this line. */
 function nesting(line: string): number {
   let count = 0;
@@ -246,6 +247,7 @@ function reader(
       ? parts
       : [...parts, { kind: "text", text: ` (${shown})` }];
   }
+
   function inline(children: PhrasingContent[]): InlinePart[] {
     const out: InlinePart[] = [];
     for (const part of children.flatMap(inlineOf)) {
@@ -256,6 +258,7 @@ function reader(
     }
     return out;
   }
+
   function inlineOf(node: PhrasingContent): InlinePart[] {
     switch (node.type) {
       case "text":
@@ -283,6 +286,7 @@ function reader(
         return plain(cut(node));
     }
   }
+
   function table(node: Table): MarkdownBlock {
     const [head, ...rows] = node.children.map((row) =>
       row.children.map((cell): TableCell => {
@@ -308,9 +312,11 @@ function reader(
       rows,
     };
   }
+
   function blocks(children: RootContent[], depth: number): MarkdownBlock[] {
     return children.flatMap((child) => block(child, depth) ?? []);
   }
+
   function block(node: RootContent, depth: number): MarkdownBlock | undefined {
     if (depth > DEEPEST) return { kind: "paragraph", parts: plain(cut(node)) };
     switch (node.type) {
@@ -366,6 +372,7 @@ export function textOf(parts: InlinePart[]): string {
     })
     .join("");
 }
+
 export function textOfBlock(block: MarkdownBlock): string {
   switch (block.kind) {
     case "heading":
@@ -396,6 +403,7 @@ export function tableAsMarkdown({ align, head, rows }: MarkdownTable): string {
     ...rows.map((row) => line(head.map((_, place) => row[place]?.source ?? ""))),
   ].join("\n");
 }
+
 /** Rows and columns as spreadsheets take them. A cell that would be read as a formula stays text. */
 export function tableAsRows({ head, rows }: MarkdownTable): string {
   const cell = (one?: TableCell) => {

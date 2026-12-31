@@ -328,6 +328,7 @@ test("only the signed-in owner puts up, sees and downloads attachments of the ch
       headers: { origin: address, cookie, [CSRF_HEADER]: csrf, ...headers },
       body,
     });
+
   const announce = async (name: string, size: number): Promise<string> =>
     (await call("chat.upload", { to: conversation, name, size })).value.id;
   const html = "<script>alert(1)</script>";
@@ -792,6 +793,7 @@ test("external agents use stdio against the server with a limited, revocable key
     expect(reply.id).toBe(id);
     return reply.result ?? reply.error.message;
   }
+
   async function tool(name: string, args: object, error = false) {
     const result = await rpc("tools/call", { name, arguments: args });
     expect(result.isError).toBe(error);

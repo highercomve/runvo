@@ -26,8 +26,10 @@ export const sessionId = (cookie: string): string => hash(cookie);
 /** Whether a CLI key allows seeing this project. */
 export const allowsPipeline = (who: Caller, pipeline: string): boolean =>
   !who.key?.pipelines || who.key.pipelines.some((id) => id === pipeline);
+
 export const allowsProject = (who: Caller, project: string): boolean =>
   !who.key || who.key.projects === "all" || who.key.projects.some((id) => id === project);
+
 /** For private actions and WebSockets: `Origin` must be exactly the address of the listener. */
 export const originAllowed = (origin: string | undefined, address: string): boolean =>
   origin === new URL(address).origin;

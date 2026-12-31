@@ -278,6 +278,7 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
       const row = tx.table("connections").get(connection);
       if (row) tx.table("connections").replace(row, { ...row, on });
     });
+
   const save = async (
     changes: Record<string, unknown> = {},
     trigger?: Parameters<(typeof services.triggers)["trigger.save"]>[1]["id"],
@@ -331,6 +332,7 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
       labels: [{ id: 6, title: "ready" }],
     },
   });
+
   const note = () => ({
     ...base,
     object_kind: "note",
@@ -344,11 +346,13 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
       updated_at: hookTime,
     },
   });
+
   const issue = () => ({
     ...base,
     object_kind: "issue",
     object_attributes: { ...subject, action: "open", confidential: true },
   });
+
   const send = (
     trigger: string,
     credential: string | undefined,
@@ -366,14 +370,17 @@ ${workspace ? `workspace: {connection: public, repo: "${address}/${path}", ref: 
       },
       body: JSON.stringify(body),
     });
+
   const accept = async (...args: Parameters<typeof send>) => {
     const response = await send(...args);
     expect(response.status).toBe(202);
     const reply: { id: string } = await response.json();
     return reply.id;
   };
+
   const list = () =>
     services.door.handle(visitor, "trigger.list", { pipeline, kind: "gitlab" }, req()).then(value);
+
   const release = (start: string, run: boolean) =>
     services.starts["start.release"](who, { ids: [start], start: run }, req());
   const row = (start: string) => store.read((tx) => tx.table("start_requests").get(start));
@@ -1024,6 +1031,7 @@ test("GitLab uses fresh text and editor facts, including a REST revision within 
     await f.dispatch(start);
     const open = () =>
       f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()).then(value);
+
     const decide = (basis: string | undefined) =>
       f.services.door.handle(f.visitor, "trigger.decide_text", { id: start, basis }, f.req());
     const card = await open();
@@ -1600,6 +1608,7 @@ test("GitLab outside approval binds the fresh editor, REST millisecond revision 
     await f.dispatch(event);
     const open = () =>
       f.services.door.handle(f.visitor, "trigger.text_review", { id: event }, f.req()).then(value);
+
     const decide = (basis?: string) =>
       f.services.door.handle(f.visitor, "trigger.decide_text", { id: event, basis }, f.req());
     const card = await open();

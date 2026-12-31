@@ -127,10 +127,12 @@ export function hostAddressReader(docker: Docker, labels: Record<string, string>
     if (!reply.ok && reply.status !== 404)
       throw new Error("Docker could not remove the host address reader");
   }
+
   async function json<T>(reply: Response): Promise<T> {
     if (!reply.ok) throw new Error("Docker could not read host addresses");
     return reply.json();
   }
+
   async function sweep() {
     const label = Object.entries(readerLabels).map(([key, value]) => `${key}=${value}`);
     const filters = encodeURIComponent(JSON.stringify({ label }));

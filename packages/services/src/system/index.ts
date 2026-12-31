@@ -231,10 +231,12 @@ export const makeSystem: Make<System> = (
     const found = saved.get(id) as Pause | undefined;
     return found && isPauseActive(found, at) ? found : undefined;
   };
+
   const readHistory = (tx: Tx, project?: ProjectId): PauseEntry[] => {
     const raw = tx.table("settings").get(pauseHistoryId(project))?.value;
     return Array.isArray(raw) ? (raw as PauseEntry[]) : [];
   };
+
   const trimHistory = (entries: PauseEntry[], now: Time): PauseEntry[] => {
     if (entries.length <= MAX_PAUSE_HISTORY) return entries;
     const open = entries.filter((entry) => !isPauseClosed(entry, now));
@@ -242,6 +244,7 @@ export const makeSystem: Make<System> = (
     const keepClosed = Math.max(0, MAX_PAUSE_HISTORY - open.length);
     return [...closed.slice(-keepClosed), ...open];
   };
+
   const recordPauseOn = (
     tx: Tx,
     project: ProjectId | undefined,
@@ -265,6 +268,7 @@ export const makeSystem: Make<System> = (
     put(tx, pauseHistoryId(project), trimHistory(history, now));
     put(tx, pauseId(project), next);
   };
+
   const recordPauseOff = (tx: Tx, project: ProjectId | undefined, now: Time) => {
     const existing = readHistory(tx, project);
     if (existing.length > 0) {

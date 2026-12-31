@@ -213,6 +213,7 @@ export function mainWork(
       const row = tx.table("conversations").get(id);
       if (row?.box?.id === execution) work(tx, { ...row, box: row.box });
     });
+
   const keep = (tx: Tx, row: Conversation, next: Conversation) =>
     void tx.table("conversations").replace(row, next);
 
@@ -460,6 +461,7 @@ export function mainWork(
     status !== "running" &&
     LASTING.includes(kind) &&
     message.activities?.some((one) => one.id === id && one.status === "running");
+
   /** The end of something that an earlier turn left in the background. */
   function noteLate(tx: Tx, row: Conversation, current: Message | undefined, activity: Activity) {
     if (
@@ -485,6 +487,7 @@ export function mainWork(
     }
     return false;
   }
+
   /** Nothing goes on without the container. */
   function endAll(tx: Tx, conversation: ConversationId) {
     const messages = tx.table("chat_messages");
@@ -575,6 +578,7 @@ export function mainWork(
       const latest = get(id)?.box;
       return allowed() && latest?.id === box.id && !latest.stop && latest.message === message;
     };
+
     const give = async (
       which: string,
       selected?: ReturnType<typeof filesOf>,

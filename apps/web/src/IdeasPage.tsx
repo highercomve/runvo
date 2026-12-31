@@ -578,6 +578,7 @@ function IdeaDetail({
   const decide = async (decision: "approve" | "reject", edit = reviewing.editing) => {
     if (await review.decide([edit?.basis ?? basis], decision, edit?.text)) focusHeading();
   };
+
   const markDone = async (id: KnowledgeId, done: boolean) => {
     if (await write("knowledge.idea_done", { id, done })) focusHeading();
   };

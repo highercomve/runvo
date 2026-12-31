@@ -244,6 +244,7 @@ async function gitLabDockerLogin(
       }),
       image: base,
     });
+
     const run = async (
       launch: ReturnType<typeof spec>,
       mounts: Awaited<ReturnType<typeof files.prepare>>,

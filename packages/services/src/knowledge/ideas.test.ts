@@ -578,6 +578,7 @@ test.each(["github", "gitlab"] as const)(
         (secret) => valid && secret === proof,
       );
     };
+
     const board = async () =>
       take(await knowledge["knowledge.ideas"](who, { project }, request("board")));
     expect(await deliver(true, "unsigned", false)).toBeUndefined();

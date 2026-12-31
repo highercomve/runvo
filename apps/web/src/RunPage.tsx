@@ -71,6 +71,7 @@ function ApprovalPanel({
     if (result.ok) setWhole(result.value);
     setError(result.ok ? undefined : (result.problems[0]?.text ?? "Could not load the texts."));
   };
+
   const decide = async (approve: boolean) => {
     if (!approval.basis || busy) return;
     setBusy(true);
@@ -893,6 +894,7 @@ export function RunPage({
   const stayHere = () => {
     if (pickedName !== undefined) screen?.pick(pickedName);
   };
+
   const pickStep = (name: c.StepName) => {
     setEarlierAttempt(undefined);
     setModelMenu(undefined);

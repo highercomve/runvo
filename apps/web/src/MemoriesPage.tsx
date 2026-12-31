@@ -552,6 +552,7 @@ export function MemoriesPage({
       ...patch,
       next: undefined,
     });
+
   const selectedFor = (state: Memory["state"]) =>
     entries.is === "ready"
       ? selected.filter(({ id }) =>

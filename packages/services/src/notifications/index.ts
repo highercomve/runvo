@@ -56,6 +56,7 @@ function savedKey(tx: ReadTx): Key | undefined {
     return { publicKey: value.publicKey, sealed: value.sealed };
   }
 }
+
 const onDevice = (tx: ReadTx, user: UserId, device: string) =>
   tx.table("push_subscriptions").find({ user, device }, { limit: 1 })[0];
 

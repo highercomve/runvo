@@ -32,6 +32,7 @@ async function start(
     if (!(await world.pass(400, () => world.facts(run).state === state)))
       throw new Error(`still ${world.facts(run).state}`);
   };
+
   const press = async (
     button: "stop_run" | "resume_run" | "restart_run" | "restart_step" | "continue_anyway",
     step?: string,
@@ -41,6 +42,7 @@ async function start(
       { id: run, button, basis: String(world.facts(run).basis), ...(step && { step }) },
       request(`press ${button}`),
     );
+
   const view = async ({ runs } = services, id: RunId = run) => {
     const answer = await runs["run.get"](who, { id }, request("get"));
     if (!answer.ok) throw new Error("no view");
@@ -1008,6 +1010,7 @@ test("concurrent installs save one reusable layer and a manual Restart replaces 
       .launched("install")
       .filter(({ spec }) => spec.run === run)
       .at(count - 1);
+
   const end = async (run: RunId, count = 1) => {
     expect(await world.pass(400, () => !!started(run, count))).toBe(true);
     const execution = started(run, count)?.spec.execution;

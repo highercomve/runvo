@@ -205,6 +205,7 @@ export const openActivity: OpenScreen<c.AttemptId, ActivityScreen> = (client, _d
     }
     return ok(items);
   }
+
   /**
    * What isn't here can only be searched by the server. It is asked once at a time, however fast
    * somebody types.

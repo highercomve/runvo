@@ -260,12 +260,14 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
     let later: ReturnType<typeof setTimeout> | undefined;
     const inside = (target: EventTarget | null) =>
       target instanceof Element && !!target.closest(".chat-conversation");
+
     const focus = ({ target }: FocusEvent) => {
       clearTimeout(later);
       if (!inside(target)) makeRoom(false);
       // A field, or somebody who uses the keyboard. A button that was pressed changes nothing.
       else if (target instanceof Element && target.matches(":focus-visible")) makeRoom();
     };
+
     // After the press: Safari's buttons don't take the focus, and nothing may move before the click.
     const blur = () => {
       clearTimeout(later);
@@ -284,6 +286,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
     lastBottom.current = undefined;
     setAway("no");
   };
+
   /** Where the person is now. */
   const look = () => {
     const el = scroller.current;
@@ -297,6 +300,7 @@ export function ChatPage({ client, id, onHome, onOpen, onRun, appLink }: Props) 
     lastTop.current = el.getBoundingClientRect().top;
     setAway((before) => (follow.current ? "no" : before === "no" ? "yes" : before));
   };
+
   const toNewest = () => {
     const el = scroller.current;
     if (!el) return;

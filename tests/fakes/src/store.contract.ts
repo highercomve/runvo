@@ -10,6 +10,7 @@ export function storeContract(name: string, open: () => Store): void {
     createdBy: { service: "app", id: "test" },
     createdAt: n,
   });
+
   const check = (what: string, work: (store: Store) => void | Promise<void>) =>
     test(`${name}: ${what}`, async () => {
       const store = open();

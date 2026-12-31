@@ -119,6 +119,7 @@ export function makeViews(call: Calls["call"], live: ReturnType<typeof makeLiveL
       renewNowOrAfter(query);
     }
   };
+
   const renewNowOrAfter = (query: { queryHash: string; state: { fetchStatus: string } }) => {
     if (query.state.fetchStatus === "idle") renew(query.queryHash);
     else again.add(query.queryHash);

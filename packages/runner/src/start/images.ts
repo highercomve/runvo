@@ -22,6 +22,7 @@ export function makeImages(settings: RunnerSettings): Images {
     if (!NAME.test(name)) throw new Refused(400, "This isn't the name of an image.");
     return docker.ask<Inspected>("GET", `/images/${name}/json`);
   };
+
   async function hasShell(image: string): Promise<boolean> {
     // The container is never started: nothing of a new image runs just to look at it.
     const body = {
@@ -47,6 +48,7 @@ export function makeImages(settings: RunnerSettings): Images {
         ),
     );
   }
+
   async function pull(name: string) {
     if (!NAME.test(name)) throw new Refused(400, "This isn't the name of an image.");
     // Without a tag Docker would fetch all of them.
@@ -66,6 +68,7 @@ export function makeImages(settings: RunnerSettings): Images {
     if (!digest) throw new Refused(500, "Docker gave no digest for this image.");
     return digest;
   }
+
   const supportsImageMounts = async () => {
     const { DriverStatus } = await docker.ask<{ DriverStatus?: string[][] }>("GET", "/info");
     return DriverStatus?.some((entry) => entry.includes("io.containerd.snapshotter.v1")) ?? false;

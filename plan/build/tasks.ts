@@ -680,11 +680,13 @@ const card = (id: string) => {
   return `<details id="${id}"><summary>${id}. ${esc(t.title)} <span>${MODELS[t.who].label}</span></summary><p><b>Builds</b></p><ul>${t.build.map((b) => `<li>${esc(b)}</li>`).join("")}</ul><p><b>Done when</b></p><ul>${t.done.map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
 <p class="meta">${t.needs.length ? `<b>After:</b> ${id.startsWith("J") ? "all of the part" : t.needs.join(", ")}. ` : ""}<b>Writes only in:</b> ${t.owns[0] === "*" ? "everything" : t.owns.map((o) => `<code>${o}</code>`).join(" ")}.${t.rows ? ` <b>Crash rows:</b> ${t.rows.join(", ")}.` : ""}${t.review ? ` <b>Checked by:</b> ${MODELS[t.review].label}.` : ""}</p></details>`;
 };
+
 const part = (p: 1 | 2) =>
   ids
     .filter((i) => TASKS[i]!.part === p)
     .map(card)
     .join("\n");
+
 const node = (id: string) =>
   `["${id}","${kind[TASKS[id]!.who]}","${id}","${TASKS[id]!.title.replace(
     "Parallel steps and conditions, rules",

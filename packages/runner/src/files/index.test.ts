@@ -1674,6 +1674,7 @@ async function reuseLayers(
       expect((await files.publish(spec.execution, generation)).ok).toBe(true);
       return generation;
     };
+
     const install = (input: ReturnType<typeof fileId>, candidates = {}) => {
       const spec = launch();
       spec.files.from = input;
@@ -1690,6 +1691,7 @@ async function reuseLayers(
         },
       };
     };
+
     const run = async (spec: ReturnType<typeof launch>, command: string) => {
       const prepared = await files.prepare(spec, []);
       if (!prepared.ok) throw new Error(prepared.problems[0]?.text);
@@ -1703,6 +1705,7 @@ async function reuseLayers(
       ).toMatchObject({ code: 0 });
       await files.sync(spec.execution);
     };
+
     const save = async (spec: ReturnType<typeof launch>, file = fileId(), candidates = {}) => {
       const published = await files.publish(
         spec.execution,

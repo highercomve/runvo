@@ -711,6 +711,7 @@ class StreamReader {
   get offset() {
     return this.pos;
   }
+
   seek(offset: number) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.totalSize)
       throw new Error("The backup has an invalid manifest position.");
@@ -1191,6 +1192,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         stmt.finalize();
       }
     };
+
     const allSql = <T>(sql: string): T[] => {
       const stmt = db.prepare<T, []>(sql);
       try {
@@ -1199,6 +1201,7 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         stmt.finalize();
       }
     };
+
     const putSetting = (id: string, value: unknown) => {
       runSql("DELETE FROM settings WHERE id = ?", id);
       runSql("INSERT INTO settings (id, body) VALUES (?, ?)", id, JSON.stringify({ id, value }));

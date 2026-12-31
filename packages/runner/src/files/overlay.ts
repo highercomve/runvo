@@ -35,6 +35,7 @@ export function overlayVolumes(settings: RunnerSettings) {
   const ours = (volume: Volume) =>
     volume.Driver === "local" &&
     Object.entries(labels).every(([key, value]) => volume.Labels?.[key] === value);
+
   const optionsFor = async (lowers: string[], writable?: Writable) => {
     const files = await inspect(settings.filesVolume);
     const root =
@@ -69,6 +70,7 @@ export function overlayVolumes(settings: RunnerSettings) {
       ].join(","),
     };
   };
+
   const fits = (options: Awaited<ReturnType<typeof optionsFor>>) =>
     options && Buffer.byteLength(options.o) < 4000;
   return {

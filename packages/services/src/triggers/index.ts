@@ -442,6 +442,7 @@ export const makeTriggers: Make<Triggers> = (ports, all) => {
       }),
     };
   };
+
   const dueOne = (triggerId: TriggerId, now: Time): boolean => {
     const touched = store.change((tx) => dueTriggerInTx(tx, clock, all(), triggerId, now));
     if (touched) reached("server.schedule_saved");

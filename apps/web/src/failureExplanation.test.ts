@@ -48,6 +48,7 @@ test("explaining a failed step live and after reload at 390 px", async () => {
       },
     ],
   });
+
   const signal = () => {
     const number = ++last;
     live?.enqueue(

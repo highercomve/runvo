@@ -7,6 +7,7 @@ import { foldRows, timelineRows } from "./timeline";
 
 const key = <Kind extends string>(suffix: number) =>
   id<Kind>().parse(`01900000-0000-7000-8000-${String(suffix).padStart(12, "0")}`);
+
 const turn = (id: string, at: number): Message => ({
   id,
   at,

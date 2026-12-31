@@ -49,6 +49,7 @@ export const makeClient: MakeClient = (address, platform) => {
     });
     return checked;
   };
+
   const recheck = () => {
     checked = undefined;
     void check();

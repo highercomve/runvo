@@ -80,15 +80,18 @@ async function begin(
     if (!answer.ok) throw new Error("no view");
     return answer.value;
   };
+
   const line = async (as = who) => {
     const answer = await services.runs["run.list"](as, { pipeline: pipe }, request("list"));
     if (!answer.ok || !answer.value.items[0]) throw new Error("no line");
     return answer.value.items[0];
   };
+
   const until = async (state: string) => {
     await world.pass(400, () => world.facts(run).state === state);
     expect(world.facts(run).state as string).toBe(state);
   };
+
   const untrusted = () =>
     world.store.change((tx) => {
       const row = tx.table("runs").get(run);

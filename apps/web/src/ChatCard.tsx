@@ -39,6 +39,7 @@ export function ChatCard({ card, client }: { card: Card; client: Client }) {
       setBusy(false);
     }
   };
+
   const next = () => {
     if (!chosen.length || !card.question || busy) return;
     const all = [...answers, chosen];
@@ -50,6 +51,7 @@ export function ChatCard({ card, client }: { card: Card; client: Client }) {
       setOwn("");
     }
   };
+
   const choose = (label: string) => {
     setSelected(
       question?.multiple
@@ -60,6 +62,7 @@ export function ChatCard({ card, client }: { card: Card; client: Client }) {
     );
     if (!question?.multiple) setOwn("");
   };
+
   const decide = (approve: boolean) =>
     void send(() =>
       client.call("chat.decide_proposal", { id: card.id, basis: card.basis, approve }),

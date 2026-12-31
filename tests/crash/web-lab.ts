@@ -102,13 +102,16 @@ export class WebLab extends Lab {
     if (!locked && !this.cookie)
       value(await this.client.session.signIn({ password: "C1 disposable owner password" }));
   }
+
   override async close() {
     await this.runnerRelay?.stop(true);
     await super.close();
   }
+
   async call<A extends Action>(action: A, input: Operations[A]["in"]) {
     return value(await this.client.call(action, input));
   }
+
   async pipeline(steps: string, extra = "") {
     const project = await this.call("project.save", { name: "C1" });
     const saved = await this.call("pipeline.save", {
@@ -123,6 +126,7 @@ export class WebLab extends Lab {
     });
     return saved.id;
   }
+
   async release(execution: string | undefined) {
     if (!execution) throw new Error("The runner did not expose an execution.");
     await until("the script workspace", async () => {
@@ -137,15 +141,18 @@ export class WebLab extends Lab {
       return true;
     });
   }
+
   downloadWorkspace(run: RunId, attempt: string) {
     return fetch(`${this.address}/api/workspace/${run}/${attempt}`, {
       headers: { cookie: this.cookie },
       signal: AbortSignal.timeout(20_000),
     });
   }
+
   get(run: RunId) {
     return this.call("run.get", { id: run });
   }
+
   step(run: RunId, name: StepName, state: string) {
     let last: string | undefined;
     return until(`step ${name} to become ${state}`, async () => {
@@ -158,10 +165,12 @@ export class WebLab extends Lab {
       throw new Error(`${error.message} Last state: ${last}. ${status?.locked ?? ""}`);
     });
   }
+
   async press(run: RunId, button: Operations["run.press"]["in"]["button"], step?: StepName) {
     const { basis } = await this.get(run);
     return this.call("run.press", { id: run, button, step, basis });
   }
+
   startsOf(run: RunId, step: StepName) {
     const executions = new Set(
       this.launches

@@ -197,6 +197,7 @@ export function repairPlan(facts: RunFacts, target: string | undefined, choice?:
       ? { ...next, when: gate.remapWhen(step.when) }
       : next;
   };
+
   const remapItem = (item: Item) =>
     "parallel" in item
       ? { ...item, when: remapWhen(item.when), parallel: item.parallel.map(remapStep) }

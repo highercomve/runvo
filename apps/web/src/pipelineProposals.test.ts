@@ -45,6 +45,7 @@ for (const width of [360, 1400]) {
       notify?.(
         `id: ${++event}\ndata: ${JSON.stringify({ is: "changed", what: "pipelines", number: event })}\n\n`,
       );
+
     const conflict = () =>
       Response.json({
         ok: false,

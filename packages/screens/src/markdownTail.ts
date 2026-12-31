@@ -81,6 +81,7 @@ function ruler(head: string, begun: string): string {
     })
     .join("|")}|`;
 }
+
 function finishCell(line: string): string {
   const at = line.search(/(?<!\\)\|[^|]*$/) + 1;
   return line.slice(0, at) + finishInline(line.slice(at));

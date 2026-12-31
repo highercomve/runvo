@@ -45,8 +45,10 @@ export function toolDefinitions(
     });
     changed(tx, clock.now(), "tools", who.actor);
   };
+
   const sync = (tx: Tx) =>
     tx.jobs.add({ key: `allow_tool_images:${clock.newId()}`, job: { do: "allow_tool_images" } });
+
   const missing = () =>
     refuse("not_found", "There is no such custom tool. gh and glab are built in.");
   return {

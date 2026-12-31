@@ -336,6 +336,7 @@ export function makeDisk(settings: RunnerSettings, options: DiskOptions = {}): D
           if (active) timer = setTimeout(poll, pollMs);
         }
       };
+
       const poll = () => {
         void sample().catch(() => {});
       };

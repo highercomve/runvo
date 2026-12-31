@@ -26,6 +26,7 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
       setBusy(false);
     }
   };
+
   const confirm = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -42,6 +43,7 @@ export function RecoveryPage({ client, onHome }: { client: Client; onHome: () =>
       setBusy(false);
     }
   };
+
   const saveFile = () => {
     const url = URL.createObjectURL(new Blob([`${key}\n`], { type: "text/plain" }));
     const link = document.createElement("a");

@@ -274,6 +274,7 @@ export function makeRecovery(
         (state) => ({ ...state, pending: { ...state.pending, [receipt]: pending } }),
         !loadPending()?.[receipt],
       );
+
     function forget(receipt: string, gap?: number) {
       update((state) => {
         if (!state.pending?.[receipt]) return state;

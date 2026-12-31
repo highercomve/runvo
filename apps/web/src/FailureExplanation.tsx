@@ -28,6 +28,7 @@ export function FailureExplanation({
     const result = await onPress(stop, accept);
     if (!result.ok) setNotice(result.problems[0]?.text ?? "The request failed. Try again.");
   };
+
   const transfer = async (text: string, download: boolean) => {
     try {
       if (download) {

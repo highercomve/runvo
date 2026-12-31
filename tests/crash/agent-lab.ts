@@ -119,6 +119,7 @@ export class AgentLab extends WebLab {
     // The runner's socket gets our group, so that the lab may ask it too.
     chmodSync(this.env.RUNVO_RUN_DIR, 0o2770);
   }
+
   private get rootMount() {
     return `type=bind,src=${this.root},dst=${this.root}`;
   }
@@ -309,11 +310,13 @@ console.log(JSON.stringify(answer[process.argv[2]]));
       .filter(Boolean)
       .map((line) => JSON.parse(line));
   }
+
   async messages(scenario: string): Promise<string[]> {
     return (await this.heard(scenario)).flatMap((line) =>
       line.type === "user" ? [line.message.content[0].text] : [],
     );
   }
+
   async decisions(scenario: string): Promise<string[]> {
     return (await this.heard(scenario)).flatMap((line) =>
       line.type === "control_response" ? [line.response.response.behavior] : [],
@@ -384,6 +387,7 @@ steps:
   private conversationsOf(execution: string) {
     return join(this.home, "steps/private", execution, "projects/-w");
   }
+
   /** The messages in each conversation that the stand-in keeps for the agent of this execution. */
   async conversations(execution: string): Promise<string[][]> {
     const files = await docker(
@@ -404,6 +408,7 @@ steps:
         ),
       );
   }
+
   /** Power can fail before the conversation is on the disk. */
   async loseConversation(execution: string) {
     await docker(
@@ -415,14 +420,17 @@ steps:
       this.conversationsOf(execution),
     );
   }
+
   dieBeforeDecision() {
     writeFileSync(this.cut, "");
   }
+
   /** The server's clock goes on by this much more than time does. */
   skip(minutes: number) {
     const before = existsSync(this.clock) ? Number(readFileSync(this.clock, "utf8")) : 0;
     writeFileSync(this.clock, String(before + minutes * 60_000));
   }
+
   /** A server that has the same time as the containers again. */
   async realTime() {
     writeFileSync(this.clock, "0");

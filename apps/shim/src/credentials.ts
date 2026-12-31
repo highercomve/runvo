@@ -59,6 +59,7 @@ export function maskCredentials(paths: string[], opaque = false) {
         );
       return value;
     };
+
     /** For a text that is still being written: its end may be the beginning of a credential. */
     const unfinished = (value: string): string => {
       for (

@@ -50,6 +50,7 @@ export async function screen(page: Page, inspect: boolean) {
         parents.push(parent);
       return parents;
     };
+
     const clipArea = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
       const area = { left, top, right: left + width, bottom };
       // What floats isn't cut off by the boxes between it and the one it is placed in.
@@ -81,6 +82,7 @@ export async function screen(page: Page, inspect: boolean) {
       }
       return area;
     };
+
     const scrollPositions = (ancestors: HTMLElement[]) =>
       ancestors
         .filter(
@@ -102,6 +104,7 @@ export async function screen(page: Page, inspect: boolean) {
             canY: userScroll(css.overflowY, body.overflowY),
           };
         });
+
     const restore = (positions: ReturnType<typeof scrollPositions>, onlyBlocked = false) => {
       for (const { parent, x, y, canX, canY } of positions) {
         if (!onlyBlocked || !canX || !canY)
@@ -112,6 +115,7 @@ export async function screen(page: Page, inspect: boolean) {
           });
       }
     };
+
     const clipped = (element: HTMLElement, ancestors: HTMLElement[], bottom = top + height) => {
       const rect = element.getBoundingClientRect();
       const area = clipArea(element, ancestors, bottom);

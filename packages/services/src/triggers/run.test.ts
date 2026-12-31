@@ -24,12 +24,14 @@ async function setup(play?: Play, think?: Parameters<typeof makeWorld>[3]) {
         request(step),
       ),
     ).id;
+
   const trigger = (source: PipelineId, target: PipelineId, settings = {}, on = true) =>
     services.triggers["trigger.save"](
       who,
       { pipeline: target, kind: "run", on, settings: { source, ...settings } },
       request(target),
     );
+
   const start = async (id: PipelineId, inputs = {}) => {
     const { run } = value(
       await services.starts["start.now"](who, { pipeline: id, inputs }, request(id)),
@@ -37,6 +39,7 @@ async function setup(play?: Play, think?: Parameters<typeof makeWorld>[3]) {
     if (!run) throw new Error("Expected a run");
     return run;
   };
+
   const press = async (
     id: RunId,
     button: "restart_step" | "stop_run" | "stop_step",
@@ -49,6 +52,7 @@ async function setup(play?: Play, think?: Parameters<typeof makeWorld>[3]) {
         request(button),
       ),
     );
+
   const list = async (id: PipelineId) =>
     value(
       await services.triggers["trigger.list"](
@@ -57,6 +61,7 @@ async function setup(play?: Play, think?: Parameters<typeof makeWorld>[3]) {
         request("list"),
       ),
     ).items;
+
   const settled = () =>
     world.idle() &&
     world.store.read((tx) =>

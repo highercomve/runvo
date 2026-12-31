@@ -123,6 +123,7 @@ function stepFiles(
         id === name || entries.get(id)?.recheck?.original === name ? [latest.get(id)] : [],
       ),
     );
+
   const fromAttempt = (attempt: Attempt | undefined) =>
     attempt?.state === "succeeded" && !attempt.filesReleased ? attempt.files : undefined;
 

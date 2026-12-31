@@ -60,6 +60,7 @@ function fixture() {
       if (old) table.replace(old, row);
       else table.add(row);
     });
+
   const close = () => {
     store.close();
     rmSync(base, { recursive: true, force: true });

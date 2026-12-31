@@ -72,6 +72,7 @@ export function aboutText(
   const differing = differingParts(about);
   const told = (items: { name: string; version: Told }[]) =>
     items.map(({ name, version }) => `${name}: ${toldText(version)}`);
+
   const tools = (items: AboutTool[]) =>
     items.map(
       ({ name, image, version }) =>

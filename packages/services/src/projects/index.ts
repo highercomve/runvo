@@ -28,6 +28,7 @@ export const makeProjects: Make<Projects> = (ports, all) => {
         .find()
         .flatMap((login) => (login.enabled && login.folder ? login.projects : [])),
     );
+
   const view = (
     tx: ReadTx,
     { id, name, footer, footerHint }: Row<"projects">,

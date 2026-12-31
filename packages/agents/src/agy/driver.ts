@@ -147,8 +147,10 @@ function conversation(options: StartOptions): AgentSession {
     write({ id: number, method, params });
     return promise;
   };
+
   const show = (activity: Activity, savedCall?: string) =>
     said.push({ is: "activity", activity: { ...activity }, ...(savedCall && { savedCall }) });
+
   const once = (kind: Activity["kind"], name: string, more: Partial<Activity> = {}) => {
     const now = Date.now();
     show({
@@ -161,6 +163,7 @@ function conversation(options: StartOptions): AgentSession {
       ...more,
     });
   };
+
   const choose = (ask: Pick<Ask, "request" | "options">, allow: boolean) => {
     const optionId = ask.options.find(
       (one) => one.kind === (allow ? "allow_once" : "reject_once"),
@@ -212,6 +215,7 @@ function conversation(options: StartOptions): AgentSession {
       },
     });
   }
+
   function settle(id: AskId, taken = false) {
     const ask = asks.get(id);
     if (!ask) return;
@@ -258,6 +262,7 @@ function conversation(options: StartOptions): AgentSession {
     current.emittedAt = now;
     show(current.activity);
   }
+
   function finishSpeech() {
     if (!speech) return;
     const { kind, id, text, activity } = speech;
@@ -276,6 +281,7 @@ function conversation(options: StartOptions): AgentSession {
     }
     if (!activity) once(kind, text, { result: short(text.trim()) });
   }
+
   const isOurs = ({ name = "", args }: ToolCall) =>
     !!tools &&
     (name.startsWith(ownTool) ||
@@ -283,6 +289,7 @@ function conversation(options: StartOptions): AgentSession {
         typeof args === "object" &&
         args !== null &&
         Reflect.get(args, "ServerName") === tools.name));
+
   function onCall(from: ToolCall) {
     const { toolCallId: id, name = from.kind ?? "tool" } = from;
     if (!id) return;
@@ -361,6 +368,7 @@ function conversation(options: StartOptions): AgentSession {
       if (isOver || (answered && !answered.allow)) settle(ask, true);
     }
   }
+
   function onPermission(from: Message) {
     const { toolCall: call, options: choices = [] } = from.params ?? {};
     if (from.id === undefined) return;
@@ -398,6 +406,7 @@ function conversation(options: StartOptions): AgentSession {
     show(activity);
     said.push({ is: "asks", ask: id, kind: "permission", text });
   }
+
   function on(from: Message) {
     if (!open) return;
     if (from.method === undefined) {
@@ -446,6 +455,7 @@ function conversation(options: StartOptions): AgentSession {
         once("unknown", "Antigravity said something that can't be read", { result: short(line) });
     }
   }
+
   async function listen() {
     const reading = Promise.all([read(), listenToErrors()]);
     const code = await cli.exited;
@@ -459,6 +469,7 @@ function conversation(options: StartOptions): AgentSession {
       once("error", `Antigravity ended (code ${code}). ${lastWords}`, { status: "failed" });
     said.close();
   }
+
   async function listenToErrors() {
     for await (const line of linesOf(cli.errors)) {
       if (!options.main) console.error(line);
@@ -502,6 +513,7 @@ function conversation(options: StartOptions): AgentSession {
     const model = wanted || found?.models?.currentModelId;
     said.push({ is: "ready", ...(session && { session }), ...(model && { model }) });
   }
+
   async function begin() {
     await request("initialize", {
       protocolVersion: 1,
@@ -539,6 +551,7 @@ function conversation(options: StartOptions): AgentSession {
       code,
     };
   }
+
   /** What agy would read by itself if it started in the project. */
   async function briefing(): Promise<string> {
     const script = `for f in AGENTS.md GEMINI.md; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '\\n%s:\\n' "$f"; cat "$f"; fi; done | head -c ${LARGEST_RULES + 1}`;
@@ -559,6 +572,7 @@ function conversation(options: StartOptions): AgentSession {
       "Your task:",
     ].join("\n\n");
   }
+
   /** When the quota comes back: agy leaves that out of its error. */
   async function quotaReset(): Promise<number | undefined> {
     const { output } = await ask(["agy", "usage"], START);
@@ -585,6 +599,7 @@ function conversation(options: StartOptions): AgentSession {
       );
     return result.stopReason;
   }
+
   async function work(text: string, id: string) {
     if (!isOpen) await openConversation();
     if (wanted && !modelSet) {

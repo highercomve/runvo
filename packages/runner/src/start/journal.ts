@@ -264,8 +264,10 @@ export function makeJournal(
       .get(value);
     return stored ? read(stored) : undefined;
   };
+
   const all = (where: string) =>
     db.query<Stored, []>(`select * from executions where ${where}`).all().map(read);
+
   const noted = (name: string) =>
     db.query<{ value: string }, [string]>("select value from notes where name = ?").get(name)
       ?.value;

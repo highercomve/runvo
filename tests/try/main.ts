@@ -35,6 +35,7 @@ async function serve(kind: string, output: string) {
         await control.stop();
       }
     };
+
     const arm = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void end(), idleMinutes * 60_000);

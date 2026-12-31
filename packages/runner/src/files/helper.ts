@@ -21,10 +21,12 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
   const fail = () => {
     throw new Error("Cannot use file");
   };
+
   const account = (size: number) => {
     bytes += size;
     if (bytes > limit) throw Object.assign(new Error(), { code: "LIMIT" });
   };
+
   const read = async (
     path: Buffer | string,
     size: number,
@@ -53,6 +55,7 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
       await file.close();
     }
   };
+
   const save = async (path: Buffer | string, size: number, target: string) => {
     const file = await fs.open(target, "wx");
     try {
@@ -108,6 +111,7 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
         fail();
       }
     };
+
   const delta = async () => {
     let linked = false;
     const child = (parent: Buffer, name: Buffer) => Buffer.concat([parent, Buffer.from("/"), name]);
@@ -122,11 +126,13 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
           throw error;
         return undefined;
       });
+
     const count = (info: import("node:fs").BigIntStats, sign: number) => {
       entries += sign;
       if (info.isFile() && info.nlink > 1n) linked = true;
       if (info.isFile() || info.isSymbolicLink()) bytes += sign * Number(info.size);
     };
+
     const tree = async (
       path: Buffer,
       info: import("node:fs").BigIntStats | undefined,
@@ -140,6 +146,7 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
         await tree(member, await item(member), sign);
       }
     };
+
     const compare = async (upper: Buffer, before: Buffer, after: Buffer) => {
       const prev = await item(before);
       const next = await item(after);

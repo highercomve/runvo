@@ -37,15 +37,19 @@ function agent(options: Partial<AgentSettings> = {}) {
     facts = result.facts;
     return result.jobs;
   }
+
   const spool = (event: Spool, at = now) =>
     next({ is: "spool", event: { ...event, number: ++sequence, at } });
+
   const launch = () => {
     sequence = 0;
     next({ is: "launch" });
     return spool({ is: "ready", session: "session-1" });
   };
+
   const begin = (turn: number) =>
     spool({ is: "turn_began", turn, message: facts.command?.wire.id });
+
   const ended = (
     turn: number,
     how: "normal" | "error" | "work_limit" | "quota" | "sign_in",

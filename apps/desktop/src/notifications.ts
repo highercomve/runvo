@@ -55,6 +55,7 @@ const registration = (origin: string): Registration => ({
   id: randomUUID(),
   key: "runvo_" + randomBytes(32).toString("hex"),
 });
+
 const receipt = (value: unknown): value is Receipt =>
   typeof value === "object" &&
   value !== null &&

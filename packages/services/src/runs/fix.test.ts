@@ -54,15 +54,18 @@ async function setup(
     if (!result.ok) throw new Error("No run view");
     return result.value;
   };
+
   const press = async (button: "stop_run" | "restart_step" | "continue_anyway", step?: string) => {
     const { basis } = await view();
     expect(
       (await runs["run.press"](who, { id: run, button, step, basis }, request(button))).ok,
     ).toBe(true);
   };
+
   const until = async (state: RunState) => {
     expect(await world.pass(450, () => world.facts(run).state === state)).toBe(true);
   };
+
   const launches = (name: string) =>
     [...world.runner.executions.values()].filter(({ spec }) => spec.owner.endsWith(`/${name}`));
   return { run, view, press, until, launches, services: app.services };

@@ -38,15 +38,18 @@ async function setup(
   world.boot(program);
   const start = async (name: string, pr = "pr-1") =>
     program.services.starts["start.now"](who, { pipeline: id, inputs: { pr } }, request(name));
+
   const view = async (run: RunId) => {
     const answer = await program.services.runs["run.get"](who, { id: run }, request(`get-${run}`));
     if (!answer.ok) throw new Error("no view");
     return answer.value;
   };
+
   const run = async (name: string) => {
     const started = await start(name);
     return must(started.ok ? started.value.run : undefined, name);
   };
+
   const press = async (id: RunId, button: ButtonName, step?: string) => {
     const answer = await program.services.runs["run.press"](
       who,
@@ -55,6 +58,7 @@ async function setup(
     );
     expect(answer.ok).toBe(true);
   };
+
   /** The steps of a run that are live now. */
   const live = (id: RunId) =>
     world

@@ -68,6 +68,7 @@ export function fakeBackend(): Backend & {
       ...(ending && { ending }),
     };
   };
+
   const find = (id: ExecutionId): Execution => {
     const e = executions.get(id);
     if (!e) throw new Error(`unknown execution ${id}`);

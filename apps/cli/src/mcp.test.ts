@@ -22,6 +22,7 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     cli.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
     cli.stdin.flush();
   };
+
   const receive = async () => {
     while (!pending.includes("\n")) {
       const part = await reader.read();
@@ -32,6 +33,7 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
     pending = pending.slice(line.length + 1);
     return JSON.parse(line);
   };
+
   const call = (id: number, name: string, args: object) =>
     send(id, "tools/call", { name, arguments: args });
   try {

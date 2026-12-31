@@ -63,6 +63,7 @@ const usesFolder = (row: Entry | undefined, folder: string | undefined) =>
 const rowCli = (row: Entry) => row.cli ?? "claude";
 const keyOf = (spec: LaunchSpec): string =>
   `${spec.owner}/${spec.epoch}/${spec.attempt ?? ""}/${spec.generation}`;
+
 /** Docker may repeat what it was given, so secrets are taken out. */
 const wordsOf = (error: unknown, spec: LaunchSpec): string =>
   spec.secrets
@@ -415,6 +416,7 @@ export function makeRunner(
   const folderBlocked = (login: string, folder: string) =>
     journal.noted(blockedFolder(login, folder)) ||
     (journal.noted(`login/${login}`) === folder && journal.noted(`blocked/login/${login}`));
+
   const usesOf = (spec: LaunchSpec) => [
     ...spec.secrets.map((secret) => `secret/${secret.id}/${secret.version}`),
     ...(spec.login ? [`login/${spec.login.id}`] : []),

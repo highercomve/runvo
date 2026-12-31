@@ -50,6 +50,7 @@ test.skipIf(!enabled)(
       });
       return { child, exited };
     }
+
     async function run(args: string[]) {
       const done = await start(args).exited;
       expect(done.code, `${args[0]} failed: ${done.err.slice(-1500)}`).toBe(0);
@@ -64,6 +65,7 @@ test.skipIf(!enabled)(
       }
       throw new Error(`Timed out waiting for ${label}.`);
     }
+
     async function cut(phase: string, ...args: string[]) {
       const update = start(["./update", ...args], { RUNVO_TEST_UPDATE_PAUSE: phase });
       let finished = false;
@@ -212,13 +214,16 @@ test.skipIf(!enabled)(
       const status = async (id: string) => (await call("run.get", { id })).value?.state;
       const finished = async (id: string) =>
         until(async () => (await status(id)) === "succeeded", "run completion");
+
       const runningContainer = () =>
         docker("ps", "-q", "--filter", `label=${label}`, "--filter", "label=runvo.role=execution");
+
       const release = async () => {
         const container = await runningContainer();
         expect(container).toMatch(/^[a-f0-9]+$/);
         await docker("exec", container, "touch", "/tmp/release");
       };
+
       const actuallyRunning = async (id: string) =>
         until(async () => {
           const step = (await call("run.get", { id })).value?.steps[0];

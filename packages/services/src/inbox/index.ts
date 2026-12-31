@@ -255,6 +255,7 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
             const run = row.ignored && runOf(row);
             return !!run && unclearAttempt(run, row) !== undefined;
           };
+
           const maySee = (row: Row<"asks">) => {
             if (main)
               return (

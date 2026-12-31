@@ -109,6 +109,7 @@ async function fixture(root: string) {
         req(clock.newId()),
       )
       .then(value);
+
   const send = (
     trigger: string,
     headers: Record<string, string>,
@@ -120,6 +121,7 @@ async function fixture(root: string) {
       headers: { "content-type": "application/json", ...headers },
       body,
     });
+
   const calls = () =>
     services.triggers["trigger.list"](who, { pipeline, kind: "http" }, req("list")).then(value);
   const row = (start: string) => store.read((tx) => tx.table("start_requests").get(start));

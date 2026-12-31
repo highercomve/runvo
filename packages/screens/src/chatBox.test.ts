@@ -129,6 +129,7 @@ function world() {
       remember: { get: (name) => kept.get(name), set: (name, value) => void kept.set(name, value) },
       newId: () => `id-${++made}`,
     });
+
   /** The server has it now, and says so. */
   const arrive = (at: number, more: Partial<ChatFile> = {}) => {
     const upload = uploads[at];
@@ -138,12 +139,15 @@ function world() {
     upload.end(ok(file));
     return tick();
   };
+
   const tell = async (what: "chat" | "agents" = "chat") => {
     client.tell({ number: 1, is: "changed", what });
     await tick();
   };
+
   const asked = (action: string) =>
     client.asked.filter((one) => one.action === action).map(({ input }) => input);
+
   const requestsOf = (action: string) =>
     requests.filter((one) => one.action === action).map(({ request }) => request);
   return {

@@ -467,6 +467,7 @@ async function settle(page: Page, pending: Set<Request>) {
               clearTimeout(quiet);
               done(stable);
             };
+
             const schedule = () => {
               clearTimeout(quiet);
               quiet = setTimeout(() => finish(true), 120);

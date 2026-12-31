@@ -138,6 +138,7 @@ function groupFixture(
   const names = [...STEP_NAMES, ...trailing.map((s) => s.id)];
   const begin = (inputs: Record<string, string | number | boolean> = {}) =>
     runRules.begin(runId, compiled, inputs, given);
+
   const fresh = (step: string, state: Attempt["state"], epoch = 1): Attempt => ({
     id: id<"attempt">().parse(given.newId()),
     step,

@@ -61,6 +61,7 @@ async function setup(
       { id: run, step, basis, button: "fix_failure", repair: { agent: "claude", note } },
       next(),
     );
+
   const launches = (name: string) =>
     [...world.runner.executions.values()].filter(
       ({ spec }) => spec.owner.endsWith(`/${name}`) && spec.run === run,
@@ -176,6 +177,7 @@ test("untrusted, expired, standby, locked and CLI requests are refused", async (
       if (row)
         table.replace(row, { ...row, trust, facts: { ...row.facts, restartsExpired: expired } });
     });
+
   const attempt = async (caller = who, app = s.app) =>
     app.services.runs["run.press"](
       caller,

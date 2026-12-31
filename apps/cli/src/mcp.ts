@@ -65,6 +65,7 @@ export async function runMcp(write: (text: string) => Promise<void>) {
     const line = JSON.stringify({ jsonrpc: "2.0", ...body });
     return write(`${key ? line.replaceAll(key, "[hidden]") : line}\n`);
   };
+
   const error = (id: string | number | null, code: number, message: string, data?: object) =>
     say({ id, error: { code, message, data } });
 

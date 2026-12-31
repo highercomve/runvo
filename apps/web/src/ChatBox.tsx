@@ -151,10 +151,12 @@ function useDrop(
       event.preventDefault();
       place.classList.add("is-dropping");
     };
+
     const leave = (event: DragEvent) => {
       if (!(event.relatedTarget instanceof Node) || !place.contains(event.relatedTarget))
         place.classList.remove("is-dropping");
     };
+
     const drop = (event: DragEvent) => {
       place.classList.remove("is-dropping");
       if (!event.dataTransfer?.files.length) return;
@@ -203,6 +205,7 @@ export function ChatBox({
     void screen?.signIn(agent).then((id) => {
       if (id) setTerminal({ id, agent });
     });
+
   const close = () => {
     dialog.current?.close();
     setTerminal(undefined);
@@ -232,6 +235,7 @@ export function ChatBox({
     onSend();
     void adding.current.then(() => screen?.send(now));
   };
+
   const keys = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     // A key that is held down is one press, not the second one that stops.

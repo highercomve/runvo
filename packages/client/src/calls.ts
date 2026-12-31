@@ -156,6 +156,7 @@ export function makeCalls(server: string, platform: Platform, proof: Proof, sign
     // The same name means the same action, so the same type of answer.
     return write.answer as Promise<Result<Operations[A]["out"]>>;
   };
+
   /** The bytes of an attachment, with the proof of a write. */
   async function upload(
     file: FileId,

@@ -230,6 +230,7 @@ export function makeFollow(
         if (life.over || left) return;
       }
     };
+
     /** Saves every line from the first one on that is known to show no secret. */
     const save = async () => {
       const ready: LogLine[] = [];
@@ -248,6 +249,7 @@ export function makeFollow(
       await saveLines(id, ready, saved);
       saved += ready.length;
     };
+
     const waitNoLonger = async () => {
       const first = waiting[0];
       if (!first || (waiting.length <= HELD_LINES && clock.now() - copy.since < HOLD)) return;

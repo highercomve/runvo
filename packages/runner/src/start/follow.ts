@@ -104,11 +104,13 @@ export function makeFollow({
     journal.write({ ...current, outcome: written(last), ...signIn });
     await removeScratch(row.execution).catch(() => {});
   }
+
   /** It ends by what it was fenced for, or nobody knows how. */
   const forced = (row: Entry): Outcome["ending"] =>
     row.doubt
       ? { known: false }
       : { known: true, success: false, endedBeforeSignal: false, reason: row.reason };
+
   /** Its container is gone or never got going. */
   function without(row: Entry, why: string): Outcome {
     if (row.refused)
@@ -129,6 +131,7 @@ export function makeFollow({
     if (row && row.outcome === undefined && row.logGap === undefined)
       journal.write({ ...row, logGap });
   }
+
   /** Reads along, whoever else reads or doesn't. If that breaks off, the next look begins again. */
   function measure(row: Entry, id: string, seen: Seen): Promise<boolean> {
     if (seen.wrote) return seen.wrote;
@@ -148,10 +151,12 @@ export function makeFollow({
     );
     return wrote;
   }
+
   async function hasBeginning(execution: ExecutionId, id: string): Promise<boolean> {
     const first = await containers.beginning(id);
     return first === undefined || isWhole(journal, execution, first.at);
   }
+
   /**
    * The whole log once it has ended. Docker answers, so if it still can't be read after many tries,
    * it never will be.
@@ -405,6 +410,7 @@ export function makeFollow({
         return false;
     }
   }
+
   async function end(execution: ExecutionId, id: string, seen: Seen): Promise<void> {
     const row = journal.row(execution);
     if (!row) return;

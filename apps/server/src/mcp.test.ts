@@ -137,15 +137,19 @@ test("an agent manages a project, schedule, run and conversation over MCP on the
     if (reply.isError) throw new Error(reply.content[0].text);
     return JSON.parse(reply.content[0].text);
   }
+
   const read = (operation: string, input: object = {}, offset?: number) =>
     call("read", { operation, input, offset });
+
   const change = (operation: string, input: object = {}, extra: object = {}) =>
     call("change", { operation, input, ...extra });
+
   const reject = async (operation: string, input: object, text: string, extra: object = {}) => {
     const reply = await result("change", { operation, input, ...extra });
     expect(reply.isError).toBe(true);
     expect(reply.content[0].text).toContain(text);
   };
+
   const post = async (as: string, operation: string, input: object, confirm?: string) =>
     (
       await fetch(`${url}/api/${operation}`, {

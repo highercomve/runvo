@@ -103,6 +103,7 @@ export async function rehearse(
       "Could not prepare the rehearsal checkout.",
       { signal },
     );
+
   const docker = (...args: string[]) =>
     run(lab, ["docker", ...args], "Could not prepare the rehearsal services.", {
       env,

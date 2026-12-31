@@ -125,6 +125,7 @@ export function RunTriggersSection({ client, project, pipeline, inputRules }: Pr
   const saving = state?.saving ?? false;
   const sourceName = (id: string) =>
     showHiddenChars(sources.find((item) => item.id === id)?.name ?? id);
+
   function edit(item?: TriggerView) {
     const parsed = item && readRunTrigger(item.settings);
     const settings = parsed?.ok ? parsed.value : undefined;

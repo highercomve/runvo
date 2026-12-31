@@ -439,6 +439,7 @@ for (const scenario of cases) {
         world.runner.end(spec.execution, result);
       }
     }
+
     async function fromTrigger() {
       const settings =
         trigger === "schedule"
@@ -759,6 +760,7 @@ test("each connection that a copy uses is named on its own, and only the absent 
     take(await pipelines["pipeline.examples"](who, { project }, request("examples")))
       .find((item) => item.name === name)
       ?.needs.filter(({ kind }) => kind === "connection");
+
   const missing = (name: string, missing = true) => ({
     kind: "connection" as const,
     name,

@@ -93,6 +93,7 @@ async function setup(
       request("explain"),
     );
   };
+
   const finished = () =>
     world
       .rows()

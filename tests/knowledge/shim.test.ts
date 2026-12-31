@@ -150,6 +150,7 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
   );
   const inbox = async () =>
     take(await knowledge["knowledge.search"](who, { state: "suggested" }, s.next())).items;
+
   const decide = async (
     item: { id: typeof local; version: number },
     decision: "approve" | "reject",
@@ -183,6 +184,7 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
           return typeof text === "string" ? [{ text, sent: activity.status === "done" }] : [];
         }),
     );
+
   const mcp = (name: string, args: object, requestId?: number) =>
     `mcp ${JSON.stringify({ name, arguments: args, requestId })}`;
   try {
@@ -486,6 +488,7 @@ test("the fake CLI calls every knowledge tool through the shim and only owner-ap
         ),
       );
     };
+
     const reportFromNewAttempt = () =>
       store.change((tx) => {
         const nextRun = { ...run, id: id<"run">().parse(clock.newId()) };

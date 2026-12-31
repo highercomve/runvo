@@ -26,6 +26,7 @@ async function compact(done: string) {
     if (size < 0) throw new Error("An overlay attribute could not be read.");
     return Buffer.from(buffer.subarray(0, size));
   };
+
   const set = (path: Buffer, name: string, value: Buffer) => {
     if (
       symbols.lsetxattr(term(path), term(name), value.length ? value : buffer, value.length, 0) !==
@@ -34,13 +35,16 @@ async function compact(done: string) {
       throw new Error("An overlay attribute could not be saved.");
     }
   };
+
   const attrs = (path: Buffer) => {
     const size = symbols.llistxattr(term(path), buffer, buffer.length);
     if (size < 0) throw new Error("Overlay attributes could not be listed.");
     return buffer.toString("utf8", 0, size).split("\0").filter(Boolean);
   };
+
   const code = (error: unknown) =>
     typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+
   const info = (path: Buffer) =>
     fs.lstat(path).catch((error: unknown) => {
       if (code(error) !== "ENOENT") throw error;

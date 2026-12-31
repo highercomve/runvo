@@ -56,6 +56,7 @@ export function chatSecrets({ clock, store, vault }: Ports) {
     tickets.get(key)?.timer();
     tickets.delete(key);
   };
+
   function status(row: Card): SecretRequestStatus {
     const state =
       row.state === "open" && !open(row, clock.now())
@@ -65,6 +66,7 @@ export function chatSecrets({ clock, store, vault }: Ports) {
           : row.state;
     return { id: row.id, state, name: row.name };
   }
+
   const view = (row: Card): SecretCard => ({
     ...status(row),
     message: row.message,
@@ -74,15 +76,18 @@ export function chatSecrets({ clock, store, vault }: Ports) {
     expiresIn: Math.max(0, row.at + DAY - clock.now()),
     ...(!row.conversation && { inbox: true as const }),
   });
+
   const ours = (tx: ReadTx, who: Caller) =>
     !who.key &&
     "user" in who.actor &&
     who.actor.user === ownerOf(tx)?.id &&
     (who.entry === "app" || who.entry === "public_app");
+
   function write(tx: Tx, row: Card, next: Card) {
     tx.table("chat_secrets").replace(row, next);
     chatChanged(tx, clock.now());
   }
+
   function safe(tx: ReadTx, request: ChatSecretRequest) {
     const words = JSON.stringify(request)
       .normalize("NFKC")
@@ -93,6 +98,7 @@ export function chatSecrets({ clock, store, vault }: Ports) {
       JSON.stringify(hideIn(explainerMask(tx, vault), request)) === JSON.stringify(request)
     );
   }
+
   function expire(key: string) {
     discard(key);
     store.change((tx) => {
@@ -100,6 +106,7 @@ export function chatSecrets({ clock, store, vault }: Ports) {
       if (row?.state === "pending") write(tx, row, { ...row, state: "again" });
     });
   }
+
   function answer(
     tx: Tx,
     who: Caller,
@@ -194,6 +201,7 @@ export function chatSecrets({ clock, store, vault }: Ports) {
     tickets.set(key, { ...result, timer: clock.after(LIFE, () => expire(key)) });
     return ok(null);
   }
+
   function take(tx: Tx, row: Card, message: string) {
     const ticket = tickets.get(row.id);
     discard(row.id);
@@ -212,6 +220,7 @@ export function chatSecrets({ clock, store, vault }: Ports) {
     write(tx, row, { ...row, state: "again", target: message });
     return { id: row.id, ms: ticket.expires - clock.now(), files: ticket.files };
   }
+
   function delivered(ids: string[]) {
     store.change((tx) => {
       for (const key of ids) {

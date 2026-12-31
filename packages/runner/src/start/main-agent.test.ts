@@ -111,6 +111,7 @@ test("main agent mounts only its own login, private workspace and shim; its work
     const spool = join(run, "steps", execution, SHIM_FILES.spool);
     const event = (number: number) =>
       `${JSON.stringify({ number, at: 1, is: "log_limit", text: "é" })}\n`;
+
     const numbers = async (from: number) =>
       (await Array.fromAsync(files.spool(execution, from))).map(({ number }) => number);
     await writeFile(spool, event(1) + event(2) + event(3));

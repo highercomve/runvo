@@ -130,6 +130,7 @@ export function externalTools(
       },
     };
   }
+
   const paged = async (result: Promise<Result<unknown>>, offset = 0) => {
     const answer = await result;
     return answer.ok ? pageOperationAnswer(answer.value, offset) : answer;
@@ -155,6 +156,7 @@ export function externalTools(
     ...(hidden && { note: HIDDEN }),
     ...(needsOwner && { owner: `The owner can act in the Inbox at ${link("/inbox")}.` }),
   });
+
   const startAnswer = ({
     run,
     checking,
@@ -170,6 +172,7 @@ export function externalTools(
       owner: `The owner can act at ${link(`/inbox?ask=${encodeURIComponent(waitsFor)}`)}.`,
     }),
   });
+
   const secretStatus = ({ id, state, name }: { id: string; state: string; name?: string }) =>
     state === "saved"
       ? { name }

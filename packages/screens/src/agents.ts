@@ -114,6 +114,7 @@ export function openAgents(client: Client): AgentsScreen {
     else listCards.delete(key);
     update();
   };
+
   const writeList = async (key: string | undefined, send: () => Promise<c.Result<unknown>>) => {
     const card = listCards.get(key);
     if (!card || card.busy) return false;

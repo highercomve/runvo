@@ -94,6 +94,7 @@ row(
       seen.add(run);
       return run;
     };
+
     const token = async (run: RunId) => {
       const read = await lab.step(run, "read", "succeeded");
       const [execution] = read.executions.slice(-1);

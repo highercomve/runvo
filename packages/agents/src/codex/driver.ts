@@ -82,6 +82,7 @@ async function start(options: StartOptions): Promise<Result<AgentSession>> {
 
   const show = (activity: Activity, savedCall?: string) =>
     said.push({ is: "activity", activity, ...(savedCall && { savedCall }) });
+
   const answer = (id: number | string, allow: boolean) =>
     wire.write({ id, result: { decision: allow ? "accept" : "decline" } });
   const ready = () => said.push({ is: "ready", session, ...(model && { model }) });

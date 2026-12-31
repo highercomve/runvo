@@ -38,14 +38,17 @@ export function programTarget(tx: ReadTx, action: Action, input: object) {
     const parsed = pipelineId.safeParse(value).data;
     return parsed && tx.table("pipelines").get(parsed);
   };
+
   const run = (value: unknown) => {
     const parsed = runId.safeParse(value).data;
     return parsed && tx.table("runs").get(parsed);
   };
+
   const memory = (value: unknown) => {
     const parsed = memoryId.safeParse(value).data;
     return parsed && tx.table("knowledge_items").get(parsed);
   };
+
   const ask = (value: unknown) => {
     const parsed = askId.safeParse(value).data;
     return parsed && tx.table("asks").get(parsed);
@@ -65,11 +68,13 @@ export function programTarget(tx: ReadTx, action: Action, input: object) {
       const parsed = secretId.safeParse(value).data;
       return parsed && tx.table("secrets").get(parsed);
     });
+
   const file = () =>
     one(input, "id", (value) => {
       const parsed = fileId.safeParse(value).data;
       return parsed && tx.table("chat_files").get(parsed);
     });
+
   const starts = (value: unknown) =>
     typeof value === "string" ? tx.table("start_requests").get(value) : undefined;
   const settings = field(input, "settings");

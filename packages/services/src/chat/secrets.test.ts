@@ -31,10 +31,12 @@ async function begin() {
   if (!cli) throw new Error("No fake main agent.");
   const call = (args: unknown = ask, tool = "request_secret") =>
     cli.main({ id: w.clock.newId(), tool, args });
+
   const card = async () =>
     (await w.status(conversation)).secretCards?.find((card, _i, cards) =>
       cards.every((other) => other.id <= card.id),
     );
+
   const open = async () => {
     const reply = call();
     await Bun.sleep(0);
@@ -42,6 +44,7 @@ async function begin() {
     if (!found) throw new Error("The card did not open.");
     return { reply, id: found.id };
   };
+
   const answer = (body: Operations["chat.secret_answer"]["in"]) =>
     w.chat["chat.secret_answer"](who, body, request(w.clock.newId()));
   return { ...w, conversation, cli, call, open, answer, card, active };

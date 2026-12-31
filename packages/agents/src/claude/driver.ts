@@ -169,6 +169,7 @@ function conversation(options: StartOptions): AgentSession {
   const write = (value: unknown) => cli.write(`${JSON.stringify(value)}\n`);
   const show = (activity: Activity, savedCall?: string) =>
     said.push({ is: "activity", activity: { ...activity }, ...(savedCall && { savedCall }) });
+
   const once = (kind: Activity["kind"], name: string, more: Partial<Activity> = {}) => {
     const now = Date.now();
     show({
@@ -181,6 +182,7 @@ function conversation(options: StartOptions): AgentSession {
       ...more,
     });
   };
+
   const answer = (request: string, response: object) =>
     write({
       type: "control_response",
@@ -194,6 +196,7 @@ function conversation(options: StartOptions): AgentSession {
     turn = newTurn();
     said.push({ is: "began_by_itself" });
   }
+
   function end(
     how: End["how"],
     more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused"> = {},
@@ -238,6 +241,7 @@ function conversation(options: StartOptions): AgentSession {
       },
     });
   }
+
   function settle(id: AskId, taken = false) {
     const ask = asks.get(id);
     if (!ask) return;
@@ -295,6 +299,7 @@ function conversation(options: StartOptions): AgentSession {
       show(activity);
     } else once("unknown", `Claude Code: ${part.type}`, { ...child, result: short(part) });
   }
+
   function onResult(part: Block) {
     const id = part.tool_use_id;
     const call = id ? (turn.calls.get(id) ?? turn.ours.get(id)) : undefined;
@@ -317,6 +322,7 @@ function conversation(options: StartOptions): AgentSession {
     show(call.activity, call.activity.parent ? `subagent:${id}` : id);
     for (const [ask, { tool }] of asks) if (tool === id) settle(ask, true);
   }
+
   function onBackgroundEnd({ tool_use_id: id = "", status, summary }: Message) {
     const activity = background.get(id);
     if (!activity) return;
@@ -328,6 +334,7 @@ function conversation(options: StartOptions): AgentSession {
       ...(summary && { result: short(summary) }),
     });
   }
+
   function checkoutTool(name: unknown, input: unknown) {
     if (
       typeof input !== "object" ||
@@ -349,6 +356,7 @@ function conversation(options: StartOptions): AgentSession {
       return undefined;
     return { ...input, [key]: path };
   }
+
   function onPermission(from: Message) {
     const { request, request_id: id } = from;
     if (!id) return;
@@ -423,6 +431,7 @@ function conversation(options: StartOptions): AgentSession {
     show(activity);
     said.push({ is: "asks", ask, kind: "permission", text });
   }
+
   /** The CLI repeats our answer once it has taken it. */
   function onTaken(request: string) {
     for (const [id, ask] of asks) {
@@ -433,6 +442,7 @@ function conversation(options: StartOptions): AgentSession {
       if (!ask.answered.allow || !ask.tool) settle(id, true);
     }
   }
+
   function onEnd(from: Message) {
     const reason = from.terminal_reason?.startsWith("aborted")
       ? "It was interrupted."
@@ -464,6 +474,7 @@ function conversation(options: StartOptions): AgentSession {
       return end("quota", { ...said, ...(turn.until && { until: turn.until }) });
     end("error", said);
   }
+
   function on(from: Message) {
     const parts = from.message?.content ?? [];
     switch (from.type) {
@@ -566,6 +577,7 @@ function conversation(options: StartOptions): AgentSession {
         once("unknown", "Claude Code said something that can't be read", { result: short(line) });
     }
   }
+
   async function listen() {
     const reading = Promise.all([read(), listenToErrors()]);
     const code = await cli.exited;
@@ -578,6 +590,7 @@ function conversation(options: StartOptions): AgentSession {
       once("error", `Claude Code ended (code ${code}). ${lastWords}`, { status: "failed" });
     said.close();
   }
+
   async function listenToErrors() {
     for await (const line of linesOf(cli.errors)) {
       if (!options.explainer && !options.main) console.error(line);

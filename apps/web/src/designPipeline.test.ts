@@ -122,6 +122,7 @@ fi
     if (!match.ok) throw new Error(JSON.stringify(match.problems));
     return match.value;
   };
+
   const run = (id: string) => {
     const step = steps.find((step) => step.id === id);
     if (step?.type !== "script") throw new Error(`Missing script ${id}`);
@@ -147,6 +148,7 @@ fi
       };
     return { code: result.exitCode, log, artifacts };
   };
+
   const manifest = (round: string, noPictures = false) => {
     const dir = round === "seed" ? env.TEST_SHOTS : join(cwd, ".runvo-design", round);
     mkdirSync(dir, { recursive: true });
@@ -162,6 +164,7 @@ fi
     if (!noPictures) copyFileSync(join(repo, "apps/web/public/favicon-32.png"), join(dir, image));
     return dir;
   };
+
   const first = (overall: number, visible = 2) => {
     manifest("seed");
     expect(run("before")).toMatchObject({ code: 0 });
@@ -184,6 +187,7 @@ fi
     known.steps.agy = done(reviewer("guess", 0, [finding(1, "I did not see it")]));
     return run("scores");
   };
+
   const propose = (conflict = "") => {
     known.steps.synthesis = done({
       groups: [

@@ -25,6 +25,7 @@ export function funnel(
     lastAddress = current;
     changed();
   }
+
   function refresh() {
     if (hostname && !looking) {
       looking = true;

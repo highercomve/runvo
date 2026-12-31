@@ -41,6 +41,7 @@ export function secretForms(values: string[]): string[] {
   const add = (value: string) => {
     if (value.length >= 4) found.add(value);
   };
+
   const lowerCase = (encoded: string) =>
     encoded.replace(/%[0-9A-F]{2}/g, (part) => part.toLowerCase());
   for (const value of values) {
@@ -217,6 +218,7 @@ export function compileSecretMask(patterns: string[]) {
       },
     };
   }
+
   function text(whole: string, unfinished = false) {
     // Like the lines of a log, so that a value that was broken into lines is found too.
     const parts = whole.split(/([\r\n]+)/);

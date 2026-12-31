@@ -163,6 +163,7 @@ export function pollTelegram(ports: Ports, locked: () => boolean) {
       };
     });
   }
+
   function status(row: Row<"telegram_bot">, problem?: string) {
     const observed = store.read(botOf);
     if (observed?.generation !== row.generation || observed.problem === problem) return;

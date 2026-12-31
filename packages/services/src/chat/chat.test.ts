@@ -41,6 +41,7 @@ export async function chatWorld(
   const states = (conversation: ConversationId) => read(conversation).map(({ state }) => state);
   const boxes = () =>
     [...world.runner.executions.values()].filter(({ spec }) => spec.kind === "main_agent");
+
   async function login(agent: "claude" | "codex" | "agy" = "claude") {
     world.logins.models.set(
       agent,
@@ -65,12 +66,16 @@ export async function chatWorld(
       ),
     );
   }
+
   const create = async (key = world.clock.newId()) =>
     value(await chat["chat.open"](who, { kind: "normal" }, request(key))).id;
+
   const send = async (to: ConversationId, text: string, key = world.clock.newId()) =>
     value(await chat["chat.send"](who, { to, text }, request(key)));
+
   const status = async (id: ConversationId) =>
     value(await chat["chat.get"](who, { id }, request("read")));
+
   const checkpoint = () => {
     for (const { spec, facts } of boxes()) {
       const shim = world.runner.shims.get(spec.execution);
@@ -575,6 +580,7 @@ async function working(w: Awaited<ReturnType<typeof chatWorld>>, text: string) {
       is: "activity",
       activity: { id, kind, status, title: said, result: said, begin: 0 },
     });
+
   const end = (said: string) =>
     shim.emit({
       is: "turn_ended",

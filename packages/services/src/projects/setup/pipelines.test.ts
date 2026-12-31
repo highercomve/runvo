@@ -290,6 +290,7 @@ function fixture(
       rmSync(workspace, { recursive: true, force: true });
       cpSync(join(generations, from), workspace, { recursive: true, verbatimSymlinks: true });
     }
+
     function publish(step: ScriptStep | AgentStep, succeeded: boolean) {
       if (role !== "validate" || step.workspace !== undefined || !succeeded) return;
       const files = id<"file">().parse(clock.newId());
@@ -376,6 +377,7 @@ function fixture(
     if (!pull) throw Error("The builder did not open a pull request.");
     return git(origin, "rev-parse", `refs/heads/${pull.head.ref}`);
   };
+
   const updatePull = (files: Record<string, string>) => {
     const state = read();
     if (!state.pull) throw Error("No pull request.");
@@ -390,6 +392,7 @@ function fixture(
     save(state);
     return state.pull.head.sha;
   };
+
   const checkAttempts = () =>
     readFileSync(join(scratch, "checks"), "utf8").trim().split("\n").length;
   return {
@@ -682,8 +685,10 @@ test("the Runvo choices retain its cache inputs, check commands, review makers a
         : [],
     );
   }
+
   const executable = (source: typeof feature) =>
     source.steps.flatMap((item) => ("parallel" in item ? item.parallel : [item]));
+
   const reviewers = (source: typeof feature, ids: string[]) =>
     ids.map((id) => {
       const step = executable(source).find((item) => item.id === id);
@@ -691,6 +696,7 @@ test("the Runvo choices retain its cache inputs, check commands, review makers a
         throw Error("The model has no review maker for " + id);
       return { agent: step.agent, model: step.model, effort: step.effort };
     });
+
   const choice = (source: typeof feature, id: string) => {
     const step = executable(source).find((item) => item.id === id);
     return step?.type === "script" ? step : undefined;

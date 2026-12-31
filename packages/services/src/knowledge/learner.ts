@@ -496,10 +496,12 @@ export function makeLearningWork(ports: Ports, all: Parameters<Make<Knowledge>>[
       const current = tx.table("learning_sessions").get(session);
       if (current?.active && current.execution === execution) work(tx, current);
     };
+
     const revise = (fields: Partial<Session>) =>
       update((tx, current) => {
         if (!current.stop) saveSession(tx, clock, current, { ...current, ...fields });
       });
+
     const fail = (reason: string, state?: "failed" | "skipped") =>
       task.again(
         0,

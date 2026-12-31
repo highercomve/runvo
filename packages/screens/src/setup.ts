@@ -214,6 +214,7 @@ function canStartFix(choices: SetupChoices) {
 function canAddCheck(choices: SetupChoices, field: (typeof checkFields)[number]) {
   return (choices[field]?.length ?? 0) < setupCheckLimit;
 }
+
 function readEdits(raw: unknown): SetupChoices {
   const rest = plain(raw);
   const edits: SetupChoices = {};
@@ -332,6 +333,7 @@ function storageEdits(
     (refused?.has(value) ||
       containsKnowledgeSecret(value, () => false) ||
       secretShapes.some((shape) => shape.test(value)));
+
   const safe = (value: string) => {
     if (!sensitive(value)) return value;
     if (!lost.includes("checks")) lost.push("checks");
@@ -370,6 +372,7 @@ function originOf(address?: string) {
     ? repository.value.url.split("/", 3).join("/").toLowerCase().replace(/:443$/, "")
     : undefined;
 }
+
 const credentialKey = (value: SetupChoices["credentials"]) =>
   value && `${value.kind}:${value.name ?? ""}`;
 
@@ -400,6 +403,7 @@ export function openSetup(
   function publish() {
     if (!closed) view.set(read());
   }
+
   /** Commands are kept once the server knows no secret in them. `leaving`: keep unanswered ones too; the next opening asks again. */
   function storeDraft(leaving = false) {
     if (!keep) return;

@@ -33,8 +33,10 @@ async function setup() {
     expect(await world.pass(200, () => world.facts(run).state === "failed")).toBe(true);
     return run;
   };
+
   const list = async (input: Operations["inbox.list"]["in"] = {}) =>
     value(await program.services.inbox["inbox.list"](who, input, next()));
+
   const first = async () => {
     const entry = (await list()).items[0];
     if (!entry) throw new Error("Missing Inbox entry");
@@ -70,6 +72,7 @@ test("two devices see the same Inbox, and stale Undo cannot move a later ignore 
   const before = await view();
   const inspect = async () =>
     value(await s.services.runs["run.inspect"](who, { id: run }, s.next()));
+
   const project = async () =>
     value(await s.services.projects["project.list"](who, {}, s.next())).find(
       ({ id }) => id === before.project,

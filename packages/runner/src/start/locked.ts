@@ -15,6 +15,7 @@ export function makeLockedRunner(
     const facts = await Promise.all((await containers.list()).map(({ id }) => containers.look(id)));
     return facts.filter((one) => one.state === "running").map((one) => one.id);
   }
+
   async function stopAll(): Promise<void> {
     for (const id of await running()) {
       const at = killAt.get(id);

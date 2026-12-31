@@ -52,6 +52,7 @@ import { mainWork } from "./work";
 const missing = () => refuse("not_found", "There is no such conversation.");
 const unavailable = () =>
   refuse("unavailable", "Choose a model and sign in to the main agent in Chat.");
+
 function preferences(tx: ReadTx): Record<string, ChatPreference> {
   const stored = tx.table("settings").get("chat_preferences")?.value;
   if (!stored || typeof stored !== "object") return {};
@@ -92,6 +93,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
     kind: "normal",
     openCards: openCards(tx, id, clock.now()) + openSecretCount(tx, id, clock.now()),
   });
+
   const show = (
     tx: ReadTx,
     row: Row<"chat_messages">,
@@ -112,14 +114,17 @@ export const makeChat: Make<Chat> = (ports, all) => {
     ...(row.choice && { model: row.choice }),
     ...(row.fresh && { fresh: true }),
   });
+
   const crowded = (tx: ReadTx, row: Row<"conversations">) => {
     const choice = waiting(tx, row.id)[0]?.choice ?? choiceFor(tx, row, agents);
     return !row.box && !!choice && inTheWay(tx, choice.agent).length > 0;
   };
+
   const problemOf = (tx: ReadTx, choice: ModelChoice | undefined, where?: string) => {
     const setup = mainSetup(tx, agents, choice, where);
     return setup.ok ? {} : { problem: setup.problems[0]?.text };
   };
+
   /** Only what the CLI offers with its own sign-in. */
   const choosable = (tx: ReadTx, choice: ModelChoice): Result<null> => {
     const login = mainLogin(tx, choice.agent);
@@ -133,6 +138,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
       return unavailable();
     return offeredInChat(login, choice, agents.facts(choice.agent).name, "for the main agent");
   };
+
   const open = (
     tx: ReadTx,
     row: Row<"conversations">,
@@ -170,6 +176,7 @@ export const makeChat: Make<Chat> = (ports, all) => {
     ...modelOf(tx, row),
     unsent: withCards ? unsentFiles(tx, row.id).map((file) => fileView(file, hide)) : [],
   });
+
   const modelOf = (tx: ReadTx, row: Row<"conversations">) => {
     const choice = choiceFor(tx, row, agents);
     return { ...(choice && { model: namedChoice(tx, choice) }), ...problemOf(tx, choice) };

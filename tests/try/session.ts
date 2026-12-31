@@ -151,6 +151,7 @@ export async function session(pages: string, kind: string, output: string) {
       if (!tab) throw Error("No such tab.");
       return tab.page;
     };
+
     const command = async ([verb, ...args]: string[]) => {
       const page = current();
       const arg = args.join(" ");

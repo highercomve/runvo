@@ -218,6 +218,7 @@ export function groupLine(calls: Pick<TimelineCall, "activity">[]): string {
   const text = [...kinds].map(([shape, seen]) => COUNTS[shape](seen.size)).join(", ");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
 export const failedIn = (calls: Pick<TimelineCall, "activity">[]) =>
   calls.filter(({ activity }) => activity.status === "failed").length;
 

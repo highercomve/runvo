@@ -501,6 +501,7 @@ function knowledgeTable<R extends { id: string }>(
     }
     return row;
   };
+
   const bind = (value: unknown): SQLQueryBindings => {
     if (value === undefined || value === null) return null;
     if (typeof value === "string" || typeof value === "number") return value;

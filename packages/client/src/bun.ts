@@ -28,6 +28,7 @@ export const bunPlatform = ({
     own ??= kept().then((all) => all[KEY]);
     return own;
   };
+
   /** Streams and sockets get no headers from the client, so the key is added here, only towards our server. */
   const proof = async (url: URL): Promise<Record<string, string>> => {
     const key = url.origin === new URL(server).origin ? await ownKey() : undefined;

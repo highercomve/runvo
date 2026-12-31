@@ -52,12 +52,14 @@ const stopped = () => refuse("changed_meanwhile", "This conversation stopped or 
 const gone = () => refuse("not_found", "This card is no longer available.");
 const changed = () =>
   refuse("changed_meanwhile", "Something changed meanwhile. Ask the agent for a new card.");
+
 const tab = (tx: ReadTx, conversation: ConversationId) =>
   tx.table("chat_cards").find({ conversation });
 const link = (id: string) => `/runs/${id}`;
 const finished = (state: string) => !["queued", "running", "waiting"].includes(state);
 const answer = (result: Result<unknown>) =>
   result.ok ? JSON.stringify(result.value) : result.problems.map(({ text }) => text).join(" ");
+
 function ownerPage(action: string) {
   if (
     action.startsWith("inbox.") ||
@@ -492,6 +494,7 @@ export function chatTools(
     const row = tx.table("conversations").get(conversation);
     return row && !row.deleted && !row.box?.stop && row.box?.message === message ? row : undefined;
   };
+
   function cardOf(row: Conversation, message: string, delivery: string): Card {
     return {
       id: clock.newId() as ProposalId,

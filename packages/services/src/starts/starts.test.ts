@@ -21,6 +21,7 @@ async function start(yaml: string, inputs = {}) {
   const project = world.store.read((tx) => tx.table("pipelines").get(id)?.project) as ProjectId;
   const now = (name = "one") =>
     program.services.starts["start.now"](who, { pipeline: id, inputs }, request(name));
+
   const get = (startId: string) =>
     program.services.starts["start.get"](who, { id: startId }, request(`get-${startId}`));
   const runs = () => world.store.read((tx) => tx.table("runs").find());

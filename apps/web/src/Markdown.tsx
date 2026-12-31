@@ -127,6 +127,7 @@ function Inline({ parts }: { parts: InlinePart[] }) {
   // biome-ignore lint/suspicious/noArrayIndexKey: a part has only its place.
   return parts.map((part, place) => <InlineOf key={place} part={part} />);
 }
+
 function InlineOf({ part }: { part: InlinePart }): ReactNode {
   switch (part.kind) {
     case "text":

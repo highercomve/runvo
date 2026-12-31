@@ -255,6 +255,7 @@ export function makeWork(ports: Ports, all: () => Services) {
           ...(launchVersion !== undefined && { launchVersion }),
         });
       });
+
     const admitted = (facts: ExecutionFacts) => {
       task.done((tx) => {
         // Only noted as accepted. `follow` looks for itself.
@@ -266,6 +267,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       });
       void follow(execution.id);
     };
+
     /** Read again: a Stop or a new round may have come while the runner answered. */
     const stillWanted = () => {
       const now = find(run.id, attempt.id)?.attempt;
@@ -275,6 +277,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         now.launchVersion === attempt.launchVersion
       );
     };
+
     const accepted = async (facts?: ExecutionFacts) => {
       if (facts?.cleaned && stillWanted()) {
         await all().system.lock(CLEANED);
@@ -1690,6 +1693,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       running.delete(taken.id);
       tick();
     }
+
     function take() {
       try {
         return store.change((tx) => tx.jobs.take(clock.now(), LEASE_SECONDS));
@@ -1699,6 +1703,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         return undefined;
       }
     }
+
     function tick() {
       nextTick();
       if (life.over) return;
@@ -1713,6 +1718,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         else void start(taken);
       }
     }
+
     async function compare() {
       nextReconcile();
       if (life.over) return;

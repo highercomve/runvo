@@ -49,6 +49,7 @@ export function makeLiveLine(
   const topics = () => [
     ...new Set([...followers].reverse().flatMap((f) => f.topics.map((t) => JSON.stringify(t)))),
   ];
+
   const outdated = () =>
     topics()
       .slice(0, 20)

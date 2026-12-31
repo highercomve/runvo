@@ -237,9 +237,11 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
       ),
     };
   };
+
   const savedSelection = (ref: unknown, found = savedVersions()) => {
     return found.is === "ready" ? found.value.find(({ id }) => id === ref) : undefined;
   };
+
   const usesNamedList = (versions: ReturnType<typeof savedVersions>) => {
     const named = (settings: ModelSettings | undefined) =>
       typeof (
@@ -260,6 +262,7 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
 
   const listLevels = (choices: Loaded<c.ModelList[]>, name: string) =>
     choices.is === "ready" ? choices.value.find((list) => list.name === name)?.levels : undefined;
+
   const choiceDraft = (
     value: PickFrom,
     draft: ChoiceDraft | undefined,
@@ -484,10 +487,12 @@ export function openEditor(client: Client, device: Device, input: EditorInput): 
         return { ...base, kind: d.kind, value };
       });
   };
+
   // A refused move, removal or save changes nothing, so it can be tried again; a refused field
   // value must be corrected first.
   const blocked = () =>
     localProblems.length > 0 || actionProblems.some((p) => p.at?.field !== undefined);
+
   const readState = () => {
     const found = savedVersions();
     const target = pipeline && selected(pipeline, picked);

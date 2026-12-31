@@ -63,6 +63,7 @@ async function withSetup(
     const n = ++number;
     stream?.enqueue(`id: ${n}\ndata: ${JSON.stringify({ number: n, is: "changed", what })}\n\n`);
   };
+
   const current = () =>
     ({
       choices: {
@@ -135,6 +136,7 @@ async function withSetup(
         }),
       provider: "GitHub pull requests. GitLab merge requests are not supported.",
     }) satisfies SetupState;
+
   const report = (input: SetupChoices): SetupSave => {
     const choices = { ...current().choices, ...input };
     const parts = choices.pipelines ?? [];

@@ -236,6 +236,7 @@ export function makeRepositoryHooks(
     const retryUnavailable = () => {
       unavailable = true;
     };
+
     const githubFailed = async (response?: Response, words?: string) => {
       const until = response && (await githubLimitEnd(response, clock.now(), words));
       if (until !== undefined) limitedUntil = Math.max(limitedUntil ?? 0, until);
@@ -1013,6 +1014,7 @@ export function makeRepositoryHooks(
           reason,
           texts: [],
         });
+
         const finish = (patch: Partial<Row<"start_requests">>) => {
           if (review) return ok(card(patch.problem ?? patch.reason));
           tx.table("start_requests").replace(current, {

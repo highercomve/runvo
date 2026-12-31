@@ -55,12 +55,14 @@ async function begin(
     if (!started.ok || !started.value.run) throw new Error("not started");
     return started.value.run;
   };
+
   const running = async (step = "one", count = 1): Promise<ExecutionId> => {
     expect(await world.pass(300, () => world.launched(step).length === count)).toBe(true);
     const found = world.launched(step)[count - 1];
     if (!found) throw new Error("not launched");
     return found.spec.execution;
   };
+
   const until = async (run: RunId, state: string) => {
     await world.pass(
       400,

@@ -68,6 +68,7 @@ function Versions({ about, device }: { about: About; device: Device }) {
       setByHand(true);
     }
   }
+
   const told = (items: { name: string; version: Told }[]) =>
     items.map(({ name, version }) => (
       <Row key={name} name={name}>

@@ -200,6 +200,7 @@ export function fakeLogins(runner: Runner, clock: { newId(): string }) {
     result: "none",
     spool: 0,
   });
+
   const over = (execution: ExecutionId, success: boolean) => {
     const found = terminals.get(execution);
     if (found?.facts.state === "running")

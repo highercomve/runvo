@@ -124,6 +124,7 @@ export async function* linesOf(pieces: AsyncIterable<Uint8Array>): AsyncGenerato
     size += fits.length;
     if (fits.length) line.push(fits);
   };
+
   const take = () => {
     const text = Buffer.concat(line).toString("utf8");
     line = [];

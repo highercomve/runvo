@@ -38,6 +38,7 @@ export async function* transcript(
       ? fields[frame.key]
       : undefined;
   };
+
   const put = (value: unknown) => {
     const frame = stack.at(-1);
     if (!frame) {

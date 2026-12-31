@@ -184,6 +184,7 @@ function targetOf(
         }
       : {};
   };
+
   const ofPipeline = (pipeline: PipelineId | undefined) => {
     const row = pipeline && tx.table("pipelines").get(pipeline);
     return row ? { project: row.project, pipeline: row.id } : {};

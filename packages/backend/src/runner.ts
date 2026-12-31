@@ -170,6 +170,7 @@ export function connectRunner(socket: string): Backend {
       ),
     );
   };
+
   const launch: RunnerRequests["launch"] = async ({ skills, ...spec }) => {
     const gitlab = spec.tools.some(({ tool }) => tool === "glab");
     const capabilities = spec.footer || gitlab ? await usage() : undefined;

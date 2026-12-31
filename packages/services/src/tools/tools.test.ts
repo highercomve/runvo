@@ -76,8 +76,10 @@ async function scenario() {
   );
   const save = (text = yaml) =>
     pipelines["pipeline.save"](who, { project, yaml: text }, request("pipeline"));
+
   const until = async (done: () => boolean) =>
     expect(await world.pass(180, done, answerChecks)).toBe(true);
+
   function answerChecks() {
     for (const { spec, facts } of world.runner.executions.values()) {
       if (!spec.toolCheck || facts.state !== "running") continue;

@@ -19,6 +19,7 @@ export async function askVersions(
   const signal = AbortSignal.timeout(LIMIT);
   const get = async <T>(path: string): Promise<T> =>
     (await docker.open("GET", path, undefined, signal)).json();
+
   const told = (version: string | undefined, otherwise: string): Told =>
     version && VERSION.test(version) ? { version } : { unknown: otherwise };
 
@@ -33,6 +34,7 @@ export async function askVersions(
       return { unknown: isGone(error) ? "its image is missing" : "Docker didn't answer" };
     }
   }
+
   async function ofProxy(): Promise<RunnerVersions["proxy"]> {
     try {
       const answer = await fetch("http://localhost/version", {
@@ -48,6 +50,7 @@ export async function askVersions(
       return { unknown: "the proxy didn't answer" };
     }
   }
+
   async function ofDocker(): Promise<Told> {
     try {
       return told((await get<{ Version?: string }>("/version")).Version, "Docker didn't say it");
@@ -55,6 +58,7 @@ export async function askVersions(
       return { unknown: "Docker didn't answer" };
     }
   }
+
   async function ofTailscale(): Promise<Told> {
     try {
       // The role keeps steps out: they carry the installation too, and any other label their image

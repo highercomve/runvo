@@ -64,6 +64,7 @@ test("chat can be configured and used with a keyboard at 360 and 1400 pixels", a
     ],
     ...(chosen && { choice: defaultModel, model: defaultModel }),
   });
+
   const open = () => ({
     ...thread,
     unsent: [],
@@ -444,6 +445,7 @@ function chatServer(story = false) {
     for (const line of lines)
       line.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
   };
+
   const open = () => ({
     id: first,
     title: state.title,
@@ -723,6 +725,7 @@ function chatServer(story = false) {
   });
   const inputs = (action: string) =>
     calls.filter((call) => call.action === action).map(({ input }) => input);
+
   const finish = () => {
     runState = "succeeded";
     state.messages = state.messages.map((message, index) =>

@@ -223,6 +223,7 @@ export function makeStepFiles(
       mount(source, "/source", true),
       ...(destination ? [mount(destination, "/destination")] : []),
     ]);
+
   const overlayMount = (volume: string, at: string, readOnly: boolean): Mount => ({
     volume,
     subpath: "",
@@ -381,6 +382,7 @@ export function makeStepFiles(
 
   const readNote = async (path: string) =>
     (await statIfPresent(path)) ? await readFile(path, "utf8") : undefined;
+
   const saveNote = async (path: string, text: string) => {
     await using handle = await open(`${path}.tmp`, "w");
     await handle.writeFile(text);

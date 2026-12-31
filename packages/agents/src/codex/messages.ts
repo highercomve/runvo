@@ -57,6 +57,7 @@ export function connect(cli: AgentProcess, receive: (message: Message) => void) 
       else if (typeof message.id === "number") waiting.get(message.id)?.(message);
     }
   };
+
   // stderr can contain details from providers or tools. Keep it drained without forwarding it.
   const drain = async () => {
     for await (const _ of cli.errors) {

@@ -134,6 +134,7 @@ async function lab(
     )
       .split("\n")
       .filter(Boolean);
+
   const inVolume = (script: string) =>
     run(
       "docker",
@@ -239,6 +240,7 @@ async function lab(
       stderr: "inherit",
     });
   };
+
   async function ask(request: string, ...what: unknown[]) {
     for (;;) {
       try {

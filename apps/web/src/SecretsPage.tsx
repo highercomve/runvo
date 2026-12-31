@@ -124,6 +124,7 @@ export function SecretsPage({
       setBusy(false);
     }
   };
+
   const act = async (row: SecretView, action: "off" | "delete" | "on") => {
     setBusy(true);
     setProblems([]);
@@ -140,6 +141,7 @@ export function SecretsPage({
       setBusy(false);
     }
   };
+
   const saveConnection = async (approved = false) => {
     if (busy || loadingConnection) return;
     if (!approved && connections.some((row) => row.name === connectionName)) {
@@ -167,6 +169,7 @@ export function SecretsPage({
       setBusy(false);
     }
   };
+
   const actConnection = async (row: ConnectionView, action: "off" | "delete" | "on" | "test") => {
     setBusy(true);
     setProblems([]);
@@ -185,12 +188,15 @@ export function SecretsPage({
       setBusy(false);
     }
   };
+
   const projectName = (id?: c.ProjectId) =>
     id ? showHiddenChars(projects.find((item) => item.id === id)?.name ?? id) : "Every project";
+
   const pipelineNames = (row: SecretView) =>
     row.usedBy.length
       ? row.usedBy.map(({ name }) => showHiddenChars(name)).join(", ")
       : "No pipelines";
+
   const fallsBack = (row: SecretView) =>
     row.project && items.some((item) => !item.project && item.name === row.name && item.on);
 

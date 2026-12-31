@@ -1927,6 +1927,7 @@ test("setup names missing validation actions and the repository a retargeted tri
   if (!trigger) throw Error("Missing validation trigger.");
   const read = async () =>
     take(await projects["project.setup"](who, { project }, request("state")));
+
   const edit = async (settings: Record<string, unknown>) =>
     take(
       await triggers["trigger.save"](

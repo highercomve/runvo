@@ -339,6 +339,7 @@ export async function tail(
       left -= bytes.length + 1;
     }
   };
+
   const addActivity = () => {
     for (const { activity } of activities.toReversed()) {
       if (!left || lines.length >= lineLimit) {
@@ -609,6 +610,7 @@ export function makeExplainer(
           if (current?.explanation && !current.stopReason)
             mark(tx, id, { explanation: { ...current.explanation, ...fields } });
         });
+
       const reserveCheckout = () =>
         update({
           checkout: { execution: executionId(clock.newId()), file: fileId(clock.newId()) },

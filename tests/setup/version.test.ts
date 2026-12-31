@@ -307,6 +307,7 @@ function installation(docker: string) {
     rmSync(env.BUILDS, { force: true });
     return new Map(lines.map((line) => [/Dockerfile\.(\S+)/.exec(line)?.[1] ?? "", line]));
   };
+
   const setting = (name: string) =>
     new RegExp(`^${name}=(.*)$`, "m").exec(readFileSync(join(folder, ".runvo.env"), "utf8"))?.[1];
   return { folder, env, builds, setting };

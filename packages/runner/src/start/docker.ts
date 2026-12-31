@@ -40,6 +40,7 @@ export async function removeOurs(
         if (isGone(error)) return undefined;
         throw error;
       });
+
   const isOurs = (found: Awaited<ReturnType<typeof find>>) =>
     found !== undefined &&
     Object.entries(labels).every(([label, value]) => found.Config.Labels?.[label] === value);

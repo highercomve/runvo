@@ -100,6 +100,7 @@ export function driver(
     facts = next.value.facts;
     jobs.push(...next.value.jobs);
   };
+
   const tap = (button: ButtonName, step?: string) =>
     event({ is: "tap", button, step, by: owner, basis: facts.basis });
   const time = () => event({ is: "time" });
@@ -122,9 +123,11 @@ export function driver(
     const attempt = latest(facts, step);
     event({ is: "saved", attempt: attempt.id, output: "", files: attempt.publicationFile });
   };
+
   const confirm = (steps: string[]) => {
     for (const step of steps) event({ is: "epoch_confirmed", attempt: latest(facts, step).id });
   };
+
   const work = (name: RunJob["do"], attempts: Attempt[]) =>
     deepStrictEqual(
       jobs.flatMap((job) => (job.do === name && "attempt" in job ? [job.attempt] : [])),

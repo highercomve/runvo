@@ -166,6 +166,7 @@ export class Lab {
       RUNVO_HELPER_IMAGE: HELPER,
     };
   }
+
   get labels() {
     return [
       "--label",
@@ -174,6 +175,7 @@ export class Lab {
       `${LABEL.installation}=${this.installation}`,
     ];
   }
+
   get filters() {
     return [
       "--filter",
@@ -203,6 +205,7 @@ export class Lab {
     for (const name of ["app", "runner", "files", "run", "keys", "proxy"])
       mkdirSync(join(this.root, name));
   }
+
   private async create(...args: string[]) {
     if (interrupting || this.closing) throw new Error("C1 is closing.");
     const work = docker(...args);
@@ -213,6 +216,7 @@ export class Lab {
       this.creating.delete(work);
     }
   }
+
   async openDocker() {
     // An image that was never in a registry may have no digest. The runner needs one, so the relay
     // stands in for the registry.
@@ -257,6 +261,7 @@ export class Lab {
       },
     });
   }
+
   private async forward({ method, path, body }: Request) {
     if (method === "POST" && path.startsWith("/images/create?")) {
       const image = new URL(path, "http://docker").searchParams.get("fromImage");
@@ -288,6 +293,7 @@ export class Lab {
     }
     return answer;
   }
+
   async createProxy(home = this.root) {
     const network = `${this.proxy}-control`;
     await this.create("network", "create", "--internal", ...this.labels, network);
@@ -318,9 +324,11 @@ export class Lab {
     );
     await this.rulesReady();
   }
+
   async rulesReady() {
     await until("proxy control socket", async () => await this.rules().catch(() => undefined));
   }
+
   async rules(): Promise<unknown[]> {
     const response = await fetch("http://proxy/rules", {
       unix: this.proxySocket,
@@ -329,11 +337,13 @@ export class Lab {
     if (!response.ok) throw new Error("Proxy rules are unavailable.");
     return response.json();
   }
+
   arm(program: Program, point: Point | "runner.before_signal") {
     const file = join(this.root, `${program}.arm`);
     rmSync(`${file}.hit`, { force: true });
     writeFileSync(file, point);
   }
+
   async hit(program: Program, point: Point | "runner.before_signal") {
     const file = join(this.root, `${program}.arm.hit`);
     await until(
@@ -342,9 +352,11 @@ export class Lab {
       60_000,
     );
   }
+
   protected commandOf(_program: Program, args: string[], _env: Record<string, string | undefined>) {
     return ["bun", ...args];
   }
+
   launchProgram(
     program: Program,
     file: string,
@@ -375,21 +387,25 @@ export class Lab {
     this.procs.set(program, { job, err: new Response(job.stderr).text() });
     return job;
   }
+
   async outcome(program: Program) {
     const proc = this.procs.get(program);
     if (!proc) throw new Error(`No ${program} was started.`);
     return { code: await proc.job.exited, signal: proc.job.signalCode, err: await proc.err };
   }
+
   async kill(program: Program) {
     const proc = this.procs.get(program);
     proc?.job.kill("SIGKILL");
     await proc?.job.exited;
   }
+
   async setup() {
     const proc = this.launchProgram("setup", "apps/setup/src/main.ts");
     if (await proc.exited)
       throw new Error((await this.outcome("setup")).err || "Setup did not finish.");
   }
+
   async runner() {
     await this.kill("runner");
     rmSync(this.socket, { force: true });
@@ -404,6 +420,7 @@ export class Lab {
       return this.ask("list").catch(() => undefined);
     });
   }
+
   async rpc(action: keyof RunnerRequests, args: unknown[]) {
     const response = await fetch(`http://runner/${action}`, {
       unix: this.socket,
@@ -416,6 +433,7 @@ export class Lab {
       throw new Error(`Runner ${action} failed (${response.status}): ${await response.text()}`);
     return response;
   }
+
   async ask<A extends Unary>(
     action: A,
     ...args: Parameters<RunnerRequests[A]>
@@ -427,6 +445,7 @@ export class Lab {
     if (!body) throw new Error(`Runner ${action} returned no result twice.`);
     return JSON.parse(body);
   }
+
   async prepare() {
     value(
       await runSetup({
@@ -448,6 +467,7 @@ export class Lab {
     await this.runner();
     await this.ask("set_allowed_images", [this.image], 1);
   }
+
   spec(script = ":", seconds = 90): LaunchSpec {
     const owner = Bun.randomUUIDv7();
     return launchSpec.parse({
@@ -467,9 +487,11 @@ export class Lab {
       limits: { seconds, cpu: 0.5, memoryMb: 32, diskMb: 10, logMb: 1 },
     });
   }
+
   workspace(spec: LaunchSpec, file: string) {
     return join(this.env.RUNVO_FILES_FOLDER, "attempts", spec.execution, "copy", "workspace", file);
   }
+
   async over(spec: LaunchSpec) {
     let last: string | undefined;
     return until(
@@ -484,6 +506,7 @@ export class Lab {
       throw new Error(`${error.message} Last runner state: ${last ?? "unknown"}.`);
     });
   }
+
   /**
    * The only door to Docker is the relay of the lab. It can't carry a terminal, so a terminal of
    * our own sign-in goes past it.
@@ -497,16 +520,19 @@ export class Lab {
       return ours ? DOCKER : this.relaySocket;
     });
   }
+
   async detached(kind: "network" | "container" | "volume", extra: string[] = []) {
     const args = kind === "container" ? ["-aq"] : ["-q"];
     return (await docker(kind, "ls", ...args, ...this.filters, ...extra))
       .split("\n")
       .filter(Boolean);
   }
+
   close() {
     this.closing ??= this.dispose();
     return this.closing;
   }
+
   private async dispose() {
     try {
       await Promise.all([...this.procs.keys()].map((name) => this.kill(name)));

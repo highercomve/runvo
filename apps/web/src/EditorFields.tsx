@@ -226,6 +226,7 @@ function PairsField({
   const update = (next: Record<string, string>) => {
     onSet(Object.keys(next).length > 0 ? next : undefined);
   };
+
   const add = () => {
     const key = newKey.trim();
     if (!key) return;
@@ -337,6 +338,7 @@ function InputsField({
   const saveEntries = (next: Record<string, unknown>) => {
     onSet(Object.keys(next).length > 0 ? next : undefined);
   };
+
   const add = () => {
     const name = newName.trim();
     if (!name || name in current) return;
@@ -457,6 +459,7 @@ function ConditionField({
   });
   const save = (next: Record<string, unknown>) =>
     onSet(Object.keys(next).length > 0 ? next : undefined);
+
   const add = () => {
     const key = newKey.trim() || choices[0]?.id || "";
     if (!key) return;

@@ -104,14 +104,17 @@ test("the browser follows a real chat proposal from a failed run to its replacem
           .poll(() => [...w.cli.conversations.values()].flat().some((one) => one.includes(text)))
           .toBe(true);
       };
+
       const cli = () => {
         const execution = w.boxes().at(-1)?.spec.execution;
         const shim = execution && w.runner.shims.get(execution);
         if (!shim) throw new Error("No main agent.");
         return shim;
       };
+
       const tool = (name: string, args: object) =>
         cli().main({ id: w.clock.newId(), tool: name, args });
+
       const reply = (turn: number, text: string) =>
         cli().emit({
           is: "turn_ended",

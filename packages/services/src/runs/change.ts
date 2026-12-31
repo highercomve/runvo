@@ -491,6 +491,7 @@ export const loginOf = (tx: ReadTx, agent: AgentName) =>
     .table("logins")
     .find({ agent })
     .find((row) => !row.main);
+
 /** The login that steps of this CLI may use now. */
 export function readyLogin(tx: ReadTx, agent: AgentName) {
   const login = loginOf(tx, agent);
@@ -498,6 +499,7 @@ export function readyLogin(tx: ReadTx, agent: AgentName) {
     ? { id: login.id, folder: login.folder }
     : undefined;
 }
+
 /** Steps that work with this CLI now. */
 export const workingWith = (tx: ReadTx, agent: AgentName) =>
   tx
@@ -583,6 +585,7 @@ export function startWaiting(tx: Tx) {
 
 export const executionOf = (tx: ReadTx, attempt: AttemptId | undefined) =>
   attempt ? tx.table("executions").find({ attempt }, { limit: 1 })[0] : undefined;
+
 /** The newest execution of an attempt whose container may have worked: it has the files and the conversation. */
 export const lastThatRan = (tx: ReadTx, attempt: AttemptId | undefined) =>
   attempt &&
@@ -590,5 +593,6 @@ export const lastThatRan = (tx: ReadTx, attempt: AttemptId | undefined) =>
     .table("executions")
     .find({ attempt })
     .find(({ facts }) => facts && facts.state !== "never_started");
+
 export const unfinishedRuns = (tx: ReadTx) =>
   (["running", "queued", "waiting"] as const).flatMap((state) => tx.table("runs").find({ state }));

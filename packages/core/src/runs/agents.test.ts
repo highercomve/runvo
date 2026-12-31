@@ -37,18 +37,22 @@ function run(parallel = false) {
     if (!value) throw new Error("Missing attempt");
     return value;
   };
+
   function apply(event: RunEvent): RunJob[] {
     const result = runRules.next(facts, event, given);
     if (!result.ok) throw new Error(result.problems[0]?.text);
     facts = result.value.facts;
     return result.value.jobs;
   }
+
   const message = (
     event: Extract<AgentEvent, { is: "spool" | "gone" | "command_refused" | "output_checked" }>,
     launchVersion = attempt().launchVersion ?? 0,
   ) => apply({ is: "agent", attempt: attempt().id, launchVersion, event });
+
   const action = (event: Extract<AgentEvent, { ask: unknown }>) =>
     apply({ is: "agent", attempt: attempt().id, event });
+
   const tap = (button: ButtonName, sendAgain?: boolean, basis = facts.basis, name = step.id) =>
     apply({ is: "tap", button, step: name, basis, by: owner, sendAgain });
   const time = () => apply({ is: "time" });
@@ -111,6 +115,7 @@ function quotaRun({ question = false, parallel = false } = {}) {
     r.message({ is: "spool", event: { is: "checkpointed", number: 5, at: 0 } });
     r.message({ is: "gone", spool: "read" });
   };
+
   const ready = () =>
     sent(r.message({ is: "spool", event: { is: "ready", number: 1, at: r.given.now } }));
   return { ...r, until, checkpoint, saved, ready };

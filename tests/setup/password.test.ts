@@ -114,6 +114,7 @@ esac
     ]);
     return { code, text: out + err };
   }
+
   const signIn = async (password: string) =>
     (await people.open({ password }, "local", "1.1.1.1")).ok;
   return {

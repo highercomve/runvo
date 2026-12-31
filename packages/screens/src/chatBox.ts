@@ -139,8 +139,10 @@ export function openChatBox(
     const view = conversation?.now();
     return view?.is === "ready" ? view.value : undefined;
   };
+
   const same = (model: ModelChoice | undefined) =>
     JSON.stringify([model?.agent, model?.model, model?.effort]);
+
   const setup = () => {
     const view = settings.now();
     return view?.is === "ready" ? view.value : undefined;
@@ -160,6 +162,7 @@ export function openChatBox(
           ? undefined
           : setup()?.problem;
   }
+
   function menuNow() {
     const view = settings.now();
     const model = modelNow();
@@ -181,6 +184,7 @@ export function openChatBox(
         [],
     };
   }
+
   function read() {
     const view = open();
     const empty = !text.trim() && !files.length;
@@ -243,6 +247,7 @@ export function openChatBox(
     );
     update();
   }
+
   const change = (key: string, more: Partial<Entry>) => {
     files = files.map((file) => (file.key === key ? { ...file, ...more } : file));
   };
@@ -254,6 +259,7 @@ export function openChatBox(
     sending = undefined;
     save();
   }
+
   function finishSent(to: ConversationId, mine: Sending) {
     problems = [];
     if (id) return sent(mine);
@@ -267,6 +273,7 @@ export function openChatBox(
     remember.set(name, "");
     if (!closed) opened?.(to);
   }
+
   /** The reply was lost, but the server kept the message. */
   function reconcileSent(view: OpenConversation) {
     if (!sending || going || !view.messages.some(({ request }) => request === sending?.request))
@@ -274,6 +281,7 @@ export function openChatBox(
     finishSent(view.id, sending);
     return true;
   }
+
   function checkConversation() {
     const view = conversation?.now();
     if (view?.is === "ready" && !view.old) {
@@ -306,12 +314,14 @@ export function openChatBox(
     if (!view || (view.is === "ready" && !view.value.working)) askStop = false;
     update();
   }
+
   function watchConversation(to: ConversationId | undefined) {
     offConversation?.();
     conversation?.close();
     conversation = to ? watchChat(to) : undefined;
     offConversation = conversation?.changed(checkConversation);
   }
+
   function expiredDraft() {
     watchConversation(undefined);
     draftId = undefined;
@@ -329,6 +339,7 @@ export function openChatBox(
     }
     save();
   }
+
   /**
    * Asks again each time the menu opens or the agents change. One that failed waits for the menu,
    * since asking changes the agents too.
@@ -386,6 +397,7 @@ export function openChatBox(
       });
     }
   }
+
   async function put(file: Entry) {
     const { key } = file;
     const there = () => !closed && files.some((one) => one.key === key);
@@ -434,12 +446,14 @@ export function openChatBox(
     change(key, { ...kept(answer.value), key, bytes: file.bytes, stop: undefined });
     save();
   }
+
   function begin(key: string) {
     change(key, { state: "sending", sent: 0, problem: undefined, again: false });
     queue.push(key);
     save();
     next();
   }
+
   function add(list: NewFile[]) {
     problems = [];
     for (const file of list) {
@@ -453,6 +467,7 @@ export function openChatBox(
     }
     update();
   }
+
   /** One question to the server about this conversation; its problems are shown at the box. */
   async function ask<T>(call: () => Promise<Result<T>>) {
     problems = [];
@@ -462,6 +477,7 @@ export function openChatBox(
     update();
     return result;
   }
+
   function chosen(call: () => Promise<boolean>) {
     const mine = (choosing ?? Promise.resolve(true)).then(call).then((good) => {
       if (choosing === mine) {
@@ -475,6 +491,7 @@ export function openChatBox(
     update();
     return mine.then(() => {});
   }
+
   async function ensureDraft() {
     if (draftId) return draftId;
     opening ??= newId();
@@ -497,6 +514,7 @@ export function openChatBox(
     }
     return draftId;
   }
+
   /**
    * Safe to repeat. Only a sure "no" takes back what "Edit" put into the box; without an answer the
    * message may be here or there.

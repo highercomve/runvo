@@ -335,13 +335,16 @@ export function makeLoginJobs(
       succeeded: facts.ending?.known === true && facts.ending.success && !facts.logGap,
     };
   }
+
   async function stop(execution: ExecutionId) {
     await backend.stop(execution, "stopped");
     const state = (await backend.inspect(execution))?.state;
     return state !== "running" && state !== "possibly_started";
   }
+
   const expired = async (execution: ExecutionId): Promise<{ problem: string } | "wait"> =>
     (await stop(execution)) ? { problem: TOO_LATE } : "wait";
+
   const cleanUp = (tx: Tx, execution: ExecutionId) =>
     tx.jobs.add({
       key: `cleanup_check:${execution}`,
