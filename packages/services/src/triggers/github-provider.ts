@@ -117,7 +117,7 @@ export async function githubFacts(
       const answer = await responseObject(response, exactJson);
       // GraphQL tells about a limit in an answer that is otherwise fine.
       if (Array.isArray(answer.errors)) {
-        const words = answer.errors.map((error) => `${record(error).type} ${record(error).message}`.replaceAll("_", " ")).join(" ");
+        const words = answer.errors.map((error) => `${record(error).type} ${record(error).message}`).join(" ");
         await unavailable(new Response(null, { status, headers }), words);
       }
       return answer;

@@ -440,33 +440,10 @@ export function breakableName(text: string): ReactNode {
   });
 }
 
-/** A start that is being checked, kept for a reload of this tab. */
-function savedStart(name: string | undefined) {
-  const key = name && `runvo.start.${name}`;
-  return {
-    get() {
-      try {
-        return (key && sessionStorage.getItem(key)) || undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    set(id: string | undefined) {
-      if (!key) return;
-      try {
-        if (id) sessionStorage.setItem(key, id);
-        else sessionStorage.removeItem(key);
-      } catch {
-        /* Storage can be blocked by browser settings. */
-      }
-    },
-  };
-}
-
-/** Asks until the check of the code is over. Offline it goes on asking. With `keptAs` it also goes on after a reload. */
-export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => void, keptAs?: string) {
-  const [checkingId, setCheckingId] = useState<string | undefined>(() => savedStart(keptAs).get());
-  const [pendingId, setPendingId] = useState(checkingId);
+/** Asks until the check of the code is over. Offline it goes on asking. */
+export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => void) {
+  const [checkingId, setCheckingId] = useState<string | undefined>(undefined);
+  const [pendingId, setPendingId] = useState<string | undefined>(undefined);
   const [offline, setOffline] = useState(false);
   const [reason, setReason] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -485,7 +462,6 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
         timer = setTimeout(() => void poll(), 1000);
         return;
       }
-      savedStart(keptAs).set(undefined);
       setCheckingId(undefined);
       setPendingId(undefined);
       setReason(undefined);
@@ -498,7 +474,7 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [client, checkingId, onStarted, keptAs]);
+  }, [client, checkingId, onStarted]);
 
   return {
     checking: checkingId !== undefined,
@@ -509,7 +485,6 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
     start(id: string) {
       setError(undefined);
       setOffline(false);
-      savedStart(keptAs).set(id);
       setPendingId(id);
       setCheckingId(id);
     },

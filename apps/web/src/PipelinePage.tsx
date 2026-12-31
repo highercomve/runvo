@@ -55,7 +55,7 @@ export function PipelinePage({
     allowNextNavigateRef.current = true;
     onStartedRunRef.current(runId);
   }, []);
-  const startCheck = useStartChecking(client, handleStarted, pipelineId);
+  const startCheck = useStartChecking(client, handleStarted);
 
   const [deleting, setDeleting] = useState(false);
   const [deleteProblems, setDeleteProblems] = useState<c.Problem[]>([]);

@@ -3092,12 +3092,13 @@ test("a public repository is checked with the saved sign-in, and a start waits f
 
 const inThree = (now: number) => String((now + 3 * minute) / 1000);
 const words = { message: "You have exceeded a secondary rate limit." };
-test.each<{ says: string; status: number; body?: object; headers: (now: number) => Record<string, string>; minutes: number; graph?: true }>([
+test.each<{ says: string; status: number; body?: object | string; headers: (now: number) => Record<string, string>; minutes: number; graph?: true }>([
   { says: "the limit of the hour", status: 403, headers: (now) => ({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": inThree(now) }), minutes: 3 },
   { says: "no requests left and no time", status: 403, headers: () => ({ "x-ratelimit-remaining": "0" }), minutes: 1 },
   { says: "too many requests with only a time", status: 429, headers: (now) => ({ "x-ratelimit-reset": inThree(now) }), minutes: 3 },
   { says: "too many requests with two times", status: 429, headers: (now) => ({ "retry-after": "15", "x-ratelimit-reset": inThree(now) }), minutes: 3 },
   { says: "a second limit only in words", status: 403, body: words, headers: (now) => ({ "x-ratelimit-remaining": "4000", "x-ratelimit-reset": inThree(now) }), minutes: 1 },
+  { says: "a limit in plain text", status: 403, body: "API rate-limit exceeded.", headers: () => ({}), minutes: 1 },
   { says: "a limit in words with a time", status: 403, body: words, headers: (now) => ({ "x-ratelimit-reset": inThree(now) }), minutes: 3 },
   {
     says: "a limit in an answer about texts",

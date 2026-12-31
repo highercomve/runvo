@@ -1,5 +1,4 @@
 import type { EventProvider, WebhookEvent } from "@runvo/core";
-import { responseObject } from "@runvo/ports";
 
 export const MINUTE = 60_000;
 
@@ -49,7 +48,7 @@ export function retryTime(headers: Headers, now: number) {
 
 export const GITHUB_LIMIT = "GitHub’s request limit is reached. Runvo tries again by itself.";
 
-const LIMIT_WORDS = /rate limit|abuse detection/i;
+const LIMIT_WORDS = /rate.limit|abuse detection/i;
 
 /** When GitHub answers again, if this answer says that a request limit is reached: the latest time it names, or in a minute if it names none. */
 export async function githubLimitEnd(response: Response, now: number, words = "") {
@@ -57,10 +56,7 @@ export async function githubLimitEnd(response: Response, now: number, words = ""
   const retry = headers.get("retry-after");
   const left = headers.get("x-ratelimit-remaining");
   let limited = status === 429 || LIMIT_WORDS.test(words) || (status === 403 && (retry !== null || left === "0"));
-  if (!limited && status === 403) {
-    const { message } = await responseObject(new Response(response.body)).catch(() => ({ message: undefined }));
-    limited = typeof message === "string" && LIMIT_WORDS.test(message);
-  }
+  if (!limited && status === 403) limited = LIMIT_WORDS.test(await response.text().catch(() => ""));
   if (!limited) return undefined;
   const after = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : (timeOf(retry) ?? 0);
   // With requests left, the reset is of another limit than the one that is reached.

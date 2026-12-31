@@ -803,7 +803,14 @@ export function RunPage({
         <RunRelations run={run} />
         <StartedWith run={run} device={device} />
 
-        <CheckingBanner checking={restartCheck.checking} offline={restartCheck.offline} error={restartCheck.error} onStop={() => restartCheck.stop()} onRetry={() => restartCheck.clearError()} />
+        <CheckingBanner
+          checking={restartCheck.checking}
+          offline={restartCheck.offline}
+          reason={restartCheck.reason}
+          error={restartCheck.error}
+          onStop={() => restartCheck.stop()}
+          onRetry={() => restartCheck.clearError()}
+        />
 
         {decided ? (
           <p ref={decidedRef} tabIndex={-1} role="status" className="text-sm font-semibold">
