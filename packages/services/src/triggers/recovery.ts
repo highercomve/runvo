@@ -2,8 +2,8 @@ import { ok, refuse, type TriggerId } from "@runvo/core";
 import type { Ports, ReadTx, Row } from "@runvo/ports";
 import type { Services } from "../interfaces";
 import { changed } from "../system";
-import { numericId, record, repositoryReceipt } from "./provider";
-import { CHECK_EVERY, CheckStopped, DAY, deliveryOf, githubMessage, gitlabMessage, gitlabTests, hookScopes, MINUTE, recoveryProvider, TEST_WINDOW } from "./recovery-provider";
+import { MINUTE, numericId, record, repositoryReceipt } from "./provider";
+import { CHECK_EVERY, CheckStopped, DAY, deliveryOf, githubMessage, gitlabMessage, gitlabTests, hookScopes, recoveryProvider, TEST_WINDOW } from "./recovery-provider";
 import { active, configured, type makeRepositoryHooks, repositoryHook } from "./repository";
 
 type Recovery = NonNullable<Row<"triggers">["recovery"]>;

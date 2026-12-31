@@ -1,4 +1,4 @@
-# Requires GITHUB_TOKEN for publishing only. Publication starts validation through
+# Requires GITHUB_TOKEN for reading the pull request and publishing. Publication starts validation through
 # its ordinary GitHub pull request trigger (opened or synchronized).
 version: 1
 name: Design review
@@ -18,24 +18,28 @@ steps:
     type: script
     image: "node:24"
     network: [github.com, api.github.com]
+    secrets: [GITHUB_TOKEN]
     env:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
       TARGET: "${{ inputs.target }}"
     run: |
       set -eu
+      # Only the questions to GitHub need the token: git and the pull request's files never see it.
+      token=$GITHUB_TOKEN
+      unset GITHUB_TOKEN
       export TMPDIR=/dev/shm
       work=$(mktemp -d)
       trap 'rm -rf "$work"' EXIT
       url=https://github.com/highercomve/runvo
       main=$(git rev-parse HEAD)
-      node --input-type=module - "$work" <<'SCRIPT'
+      GITHUB_TOKEN="$token" node --input-type=module - "$work" <<'SCRIPT'
       import { writeFileSync } from "node:fs";
-      const { PR, TARGET } = process.env;
+      const { PR, TARGET, GITHUB_TOKEN } = process.env;
       if (!/^(0|[1-9]\d*)$/.test(PR) || !Number.isSafeInteger(Number(PR))) throw Error("Use a pull request number or 0 for main.");
       if (!TARGET || !Number.isFinite(Number(TARGET)) || Number(TARGET) < 0 || Number(TARGET) > 10) throw Error("The target must be from 0 to 10.");
       if (PR !== "0") {
-        const res = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
+        const res = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
         if (!res.ok) throw Error(`GitHub answered ${res.status} for pull request ${PR}.`);
         const { title, head, base, body, state } = await res.json();
         if (head?.repo?.full_name !== "highercomve/runvo" || base?.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are reviewed.");

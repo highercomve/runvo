@@ -68,7 +68,7 @@ function fixture() {
   for (const dir of [origin, workspace, scratch]) mkdirSync(dir);
   writeFileSync(fake, github);
   writeFileSync(join(root, "node"), '#!/bin/sh\nexec "$RUNVO_TEST_BUN" --preload "$GITHUB_FAKE" "$@"\n', { mode: 0o700 });
-  writeFileSync(join(root, "git"), '#!/bin/sh\n[ -z "${GIT_CWD_LOG:-}" ] || pwd >> "$GIT_CWD_LOG"\nexec "$RUNVO_TEST_GIT" "$@"\n', { mode: 0o700 });
+  writeFileSync(join(root, "git"), '#!/bin/sh\n[ "${TEST_STEP:-}" != fetch ] || [ -z "${GITHUB_TOKEN:-}" ] || { echo "Git received the token." >&2; exit 1; }\n[ -z "${GIT_CWD_LOG:-}" ] || pwd >> "$GIT_CWD_LOG"\nexec "$RUNVO_TEST_GIT" "$@"\n', { mode: 0o700 });
   const env = {
     PATH: `${root}:${process.env.PATH}`,
     GIT_CONFIG_NOSYSTEM: "1",
@@ -115,7 +115,7 @@ function fixture() {
     rmSync(output, { force: true });
     rmSync(scratch, { recursive: true, force: true });
     mkdirSync(scratch);
-    const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], { cwd, env: { ...env, PR: "42", ...vars } });
+    const result = Bun.spawnSync(["sh", "-e", "-c", step.run.replaceAll("/tmp/", `${scratch}/`)], { cwd, env: { ...env, TEST_STEP: id, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: "stand-in" }), PR: "42", ...vars } });
     return { code: result.exitCode, log: result.stdout.toString() + result.stderr.toString() };
   };
   const fetchReport = (vars: Record<string, string> = {}) => {

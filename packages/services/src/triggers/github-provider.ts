@@ -35,21 +35,22 @@ export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 
-export async function githubRepository(address: string, path: string, token?: string) {
+export async function githubRepository(address: string, path: string, token?: string, limited?: (headers: Headers) => void) {
   try {
     const response = await fetch(`${githubApi(address)}/repos${path}`, {
       headers: { Accept: "application/vnd.github+json", ...(token && { Authorization: `Bearer ${token}` }) },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
+    if (response.status === 429 || (response.status === 403 && (response.headers.has("retry-after") || response.headers.get("x-ratelimit-remaining") === "0"))) limited?.(response.headers);
     return await responseObject(response, exactJson);
   } catch {
     return undefined;
   }
 }
 
-export async function githubRepositoryId(address: string, path: string, token?: string) {
-  const repo = await githubRepository(address, path, token);
+export async function githubRepositoryId(address: string, path: string, token?: string, limited?: (headers: Headers) => void) {
+  const repo = await githubRepository(address, path, token, limited);
   return providerId(repo?.id) ? repo.id : undefined;
 }
 

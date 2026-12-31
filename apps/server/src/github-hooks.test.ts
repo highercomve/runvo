@@ -3022,3 +3022,59 @@ test("a slow GitHub recovery check cannot schedule a faster check past the hour"
     await tick();
     expect(checks).toEqual([0, 58, 69]);
   }));
+
+test("a public repository is checked with the saved sign-in, and a start waits for GitHub's request limit", () =>
+  use(async (f) => {
+    const originalFetch = fetch;
+    let limited = false;
+    let tokenEnded = false;
+    const asked: boolean[] = [];
+    const answer = async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const signedIn = new Headers(init?.headers).get("authorization") === `Bearer ${f.access}`;
+      asked.push(signedIn);
+      if (limited) return new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String((f.clock.now() + 10 * 60_000) / 1000) } });
+      if (tokenEnded && signedIn) return new Response(null, { status: 401 });
+      return originalFetch(String(input).replace(f.address, f.local), init);
+    };
+    const redirect = spyOn(globalThis, "fetch").mockImplementation(Object.assign(answer, { preconnect: originalFetch.preconnect }));
+    try {
+      value(await f.services.projects["project.trusted_repos.set"](f.who, { project: f.project, repos: [f.base.repository.html_url] }, f.req()));
+      let launches = 0;
+      const launch = f.ports.backend.launch;
+      f.ports.backend.launch = (spec) => {
+        launches++;
+        return launch(spec);
+      };
+      const start = async () => value(await f.services.starts["start.now"](f.who, { pipeline: f.pipeline, inputs: { revision: "main" } }, f.req())).checking ?? "";
+
+      asked.length = 0;
+      await f.services.starts.check(await start());
+      expect(asked).toEqual([true]);
+      expect(launches).toBe(1);
+
+      tokenEnded = true;
+      await f.services.starts.check(await start());
+      expect(asked).toEqual([true, true, false]);
+      expect(launches).toBe(2);
+      tokenEnded = false;
+
+      limited = true;
+      const waiting = await start();
+      await f.services.starts.check(waiting);
+      const questions = asked.length;
+      expect(value(await f.services.starts["start.get"](f.who, { id: waiting }, f.req()))).toMatchObject({
+        state: "checking",
+        reason: "GitHub’s request limit is reached. Runvo tries again by itself.",
+      });
+      f.clock.pass(9 * 60_000);
+      await f.services.starts.check(waiting);
+      expect(asked).toHaveLength(questions);
+      limited = false;
+      f.clock.pass(60_001);
+      await f.services.starts.check(waiting);
+      expect(launches).toBe(3);
+      expect(f.row(waiting)?.reason).toBeUndefined();
+    } finally {
+      redirect.mockRestore();
+    }
+  }, true));

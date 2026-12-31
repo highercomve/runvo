@@ -1,5 +1,7 @@
 import type { EventProvider, WebhookEvent } from "@runvo/core";
 
+export const MINUTE = 60_000;
+
 export async function repositoryReceipt(kind: EventProvider, id: string, delivery: string) {
   return `${kind}:${id}:${await fingerprint(JSON.stringify(["delivery", id, delivery]))}`;
 }
@@ -27,4 +29,19 @@ export function providerOfStart(start: string): EventProvider {
 
 export function providerName(kind: EventProvider) {
   return kind === "gitlab" ? "GitLab" : "GitHub";
+}
+
+export function timeOf(value: unknown) {
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
+/** When a provider lets us ask again, if its answer says so. */
+export function retryTime(headers: Headers, now: number) {
+  const retry = headers.get("retry-after");
+  const reset = headers.get("x-ratelimit-remaining") === "0" ? headers.get("x-ratelimit-reset") : headers.get("ratelimit-remaining") === "0" ? headers.get("ratelimit-reset") : null;
+  if (retry === null && reset === null) return undefined;
+  const after = retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
+  const end = reset === null ? 0 : Number(reset) * 1000;
+  return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
 }

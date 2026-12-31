@@ -19,7 +19,7 @@ import { syncPins } from "../retention";
 import { changed } from "../system";
 import { checkTools } from "../tools";
 import { recordScheduleStartResult } from "../triggers";
-import { providerName, providerOfStart } from "../triggers/provider";
+import { MINUTE, providerName, providerOfStart } from "../triggers/provider";
 import { runStartChanged } from "../triggers/run";
 import { eventLifetime, outsideHold, saveTextConfirmations } from "../triggers/text-review";
 import { checkPinnedRepository, isTrustedRepo, trustedReposKey } from "./github-repository";
@@ -331,7 +331,15 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   }
 
   if (!admitted) {
+    // Looked at every minute, so that a stop doesn't wait for the end of the limit.
+    const waitForLimit = (until: number) =>
+      store.change((tx) => {
+        updateRequest(tx, startId, { limitedUntil: until, reason: "GitHub’s request limit is reached. Runvo tries again by itself." });
+        scheduleCheck(tx, clock, startId, Math.min(until - clock.now(), MINUTE));
+      });
+    if (req.limitedUntil && req.limitedUntil > clock.now()) return waitForLimit(req.limitedUntil);
     const repositoryProblem = await checkPinnedRepository(services, ports, trusted, repoUrl, req, spec.secrets[0]?.value);
+    if (repositoryProblem?.until) return waitForLimit(repositoryProblem.until);
     if (repositoryProblem) {
       await backend.stop(execution, "cancelled");
       return refuseStart(
@@ -387,7 +395,7 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
     }
     store.change((tx) => {
-      updateRequest(tx, startId, { checkAdmitted: true, reason: undefined });
+      updateRequest(tx, startId, { checkAdmitted: true, reason: undefined, limitedUntil: undefined });
       scheduleCheck(tx, clock, startId, launched.facts && (launched.facts.state === "over" || launched.facts.state === "never_started") ? 0 : CHECK_POLL_MS);
     });
     return;

@@ -27,6 +27,7 @@ steps:
   - id: fetch
     type: script
     image: "node:24"
+    secrets: [GITHUB_TOKEN]
     env:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
@@ -34,14 +35,17 @@ steps:
       COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
+      # Only the questions to GitHub need the token: git and the pull request's files never see it.
+      token=$GITHUB_TOKEN
+      unset GITHUB_TOKEN
       work=$(mktemp -d)
       trap 'rm -rf "$work"' EXIT
       cat > "$work/facts.cjs" <<'SCRIPT'
-      const { PR, GIVEN, COMMIT, RUNVO_OUTPUT } = process.env;
+      const { PR, GIVEN, COMMIT, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
       const fs = require("fs");
       (async () => {
         if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
-        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
+        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
         if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
         const { title, body, base, head, state } = await answer.json();
         if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are checked.");
@@ -53,7 +57,7 @@ steps:
         // What earlier validations of this pull request listed and found. Only their own reports count, not what a fixer says about itself.
         const said = [];
         for (let page = 1; !GIVEN; page++) {
-          const comments = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments?per_page=100&page=${page}`, { headers: { accept: "application/vnd.github+json" } });
+          const comments = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments?per_page=100&page=${page}`, { headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
           if (!comments.ok) throw Error(`GitHub answered ${comments.status} for the comments of pull request ${PR}.`);
           const more = await comments.json();
           for (const { author_association, body: text } of more) if (author_association === "OWNER" && /^## Validation: .*\n\n<!-- validated /.test(String(text).replace(/\r/g, ""))) said.push(text.replace(/\r/g, ""));
@@ -74,7 +78,7 @@ steps:
       main=$(git rev-parse "pr-target^{commit}")
       # GitHub tells about a push a moment before all its answers know the new commit.
       for wait in 5 10 15 30 0; do
-        node "$work/facts.cjs" "$main" "$work"
+        GITHUB_TOKEN="$token" node "$work/facts.cjs" "$main" "$work"
         git fetch --quiet "$url" "$(cat "$work/base")" "+refs/pull/$PR/head:refs/tags/pr-head"
         head=$(cat "$work/head")
         if [ "$(git rev-parse pr-head)" = "$head" ]; then
