@@ -18,10 +18,10 @@ import type {
   Tx,
 } from "@runvo/ports";
 import { explainerMask, maskRunText } from "../../connections";
-import { causeOf } from "../../runs/ending";
+import { causeOf, runStopText } from "../../runs/ending";
 import { titleOf } from "../../runs/view";
 import type { PushTask } from "../index";
-import { projectNotices } from "../project";
+import { projectNotices, wantsEnding } from "../project";
 import { activeBot, requeueMessage, saveMessage, telegramPause } from "./poll";
 import { botOf, DAY, MINUTE, openBot, standby, wake } from "./settings";
 
@@ -165,12 +165,12 @@ export function telegramEnding(
   const chosen = projectNotices(tx, run.project, "telegram");
   if (
     !bot ||
-    !(chosen ? chosen.includes(state) : state !== "stopped" && bot.notices.includes(state))
+    !(chosen ? wantsEnding(chosen, state) : state !== "stopped" && wantsEnding(bot.notices, state))
   )
     return;
   const attempt = causeOf(run, state, before);
   const details = {
-    reason: attempt?.reason,
+    reason: state === "stopped" ? (runStopText(tx, run) ?? attempt?.reason) : attempt?.reason,
     ...(attempt?.words && { words: attempt.words }),
     ...(attempt?.agent && { agent: true as const }),
   };
@@ -326,6 +326,7 @@ function section(
     : {
         waiting: "Waiting for you",
         failed: "Run failed",
+        couldnt_check: "Run couldn’t check",
         unclear: "Run stopped as unclear",
         succeeded: "Run succeeded",
         stopped: "Run stopped",
@@ -366,7 +367,7 @@ function section(
     const why = details && failureText(details);
     const reason =
       why && details
-        ? `\n${details.agent ? "Agent: " : ""}${brief(why, details.words ? 220 : 140)}`
+        ? `\n${details.agent ? "Agent: " : ""}${brief(why, state === "stopped" ? 400 : details.words ? 220 : 200)}`
         : "";
     return { text: header + reason + opened };
   }

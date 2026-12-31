@@ -2,7 +2,7 @@ import { z } from "zod";
 import { parseRef } from "../pipeline/expr";
 import { id, ok, refuse, value } from "../types";
 
-export const runEndings = ["succeeded", "failed", "stopped", "unclear"] as const;
+export const runEndings = ["succeeded", "failed", "stopped", "unclear", "couldnt_check"] as const;
 export type RunTriggerEnding = (typeof runEndings)[number];
 const binding = z.union([value, z.strictObject({ from: z.string().max(250) })]);
 

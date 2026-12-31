@@ -64,7 +64,7 @@ export const setupWork = {
 };
 
 export const setupEndingLabels = {
-  failed: "Failed",
+  failed: "Failed or couldn’t check",
   succeeded: "Succeeded",
   waiting: "Waiting for you",
   stopped: "Stopped",

@@ -11,6 +11,7 @@ import { isTerminal, state } from "./state";
 import { fresh } from "./steps";
 import { tap } from "./tap";
 
+export { knownValues } from "./conditions";
 export { canExpireRestartEarly } from "./files";
 export { automaticQuotaPick, canChangeModel } from "./limits";
 

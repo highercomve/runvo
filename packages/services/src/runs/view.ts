@@ -7,6 +7,7 @@ import {
   fixAnswer,
   id,
   isCommitSha,
+  knownValues,
   pipelineText,
   repairPlan,
   resolveTools,
@@ -15,15 +16,15 @@ import {
 } from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
-import { maskRunText } from "../connections";
+import { explainerMask, maskRunText } from "../connections";
 import { unfinished } from "../projects";
 import { newerStart, waitingForOf } from "../queue";
 import { spaceToFree } from "../retention";
 import { formatStartedBy } from "../triggers";
 import { canReadOutside } from "../triggers/text-review";
 import { approvalResults, lastThatRan } from "./change";
+import { runEnding, runStopText, stopText } from "./ending";
 import { explanationView, knownFailure, repairDefault } from "./explainer";
-import { known } from "./launch";
 
 /** Characters of each approval text in the view of a run, which is sent again with every change. */
 const SHOWN = 20_000;
@@ -48,7 +49,7 @@ export function runLineFor(
         (run.trust === "run_as_trusted" && who.key?.may !== "use_everything")))
   )
     return line;
-  const { title: _title, waitingFor: _waiting, ...state } = line;
+  const { title: _title, waitingFor: _waiting, stop: _stop, ...state } = line;
   return { ...state, progress: line.progress.map(({ name, state }) => ({ name, state })) };
 }
 
@@ -58,7 +59,7 @@ const oneLine = (text: string) => text.trim().split("\n", 1)[0]?.slice(0, IN_LIS
 export function titleOf(facts: Run["facts"], mask: (text: string) => string): string | undefined {
   const { compiled, inputs } = facts;
   const { title } = compiled.pipeline;
-  const made = title && pipelineText.fillKnown(title, known(facts));
+  const made = title && pipelineText.fillKnown(title, knownValues(facts));
   if (made?.trim())
     return oneLine(
       mask(made)
@@ -94,14 +95,34 @@ const wordsOf = (attempt: Attempt | undefined) =>
 /** Every id is a UUIDv7, which begins with the time it was made. */
 const madeAt = (id: string) => Number.parseInt(id.replace("-", "").slice(0, 12), 16);
 
+function checkIssue(attempts: Attempt[], attempt: Attempt | undefined) {
+  if (attempt?.couldntCheck) return { reason: attempt.reason };
+  if (attempt?.state === "waiting_input" && attempt.agent?.checkReason)
+    return { reason: attempt.agent.checkReason, retryAt: attempt.agent.tryAt };
+  if (attempt?.state !== "pending" || attempt.nextTryAt === undefined || !attempt.checkRetries)
+    return;
+  const previous = attempts.findLast(
+    (old) => old.step === attempt.step && old.epoch === attempt.epoch && old.id !== attempt.id,
+  );
+  if (previous?.couldntCheck) return { reason: previous.reason, retryAt: attempt.nextTryAt };
+}
+
 function stepLine(
+  tx: ReadTx,
   { step, group }: Compiled["steps"][number],
   attempts: Attempt[],
   executions: Row<"executions">[],
   asks: Row<"asks">[],
+  mask: (text: string) => string,
 ): StepLine {
   const attempt = attempts.findLast((entry) => entry.step === step.id);
-  const reason = attempt && (attempt.reason ?? pauseOf(attempt, undefined));
+  const issue = checkIssue(attempts, attempt);
+  const reason =
+    attempt &&
+    ((attempt.state === "stopped" ? stopText(tx, attempt.stoppedBy) : undefined) ??
+      issue?.reason ??
+      attempt.reason ??
+      pauseOf(attempt, undefined));
   const words = wordsOf(attempt);
   const own = executions
     .filter((entry) => entry.attempt === attempt?.id)
@@ -112,9 +133,10 @@ function stepLine(
     name: step.id,
     ...(group && { group }),
     state: stateOf(attempt),
+    ...(issue && { couldntCheck: true as const, retryAt: issue.retryAt }),
     ...(attempt?.toleratedBy && { continuedAnyway: true as const }),
-    ...(reason && { reason: oneLine(reason) }),
-    ...(words && { words }),
+    ...(reason && { reason: attempt?.state === "stopped" ? mask(reason) : oneLine(mask(reason)) }),
+    ...(words && { words: mask(words) }),
     ...(attempt?.state === "running" &&
       attempt.agent && {
         attempt: attempt.id,
@@ -150,7 +172,11 @@ export function runLine(
     knownHolders,
     who?.key?.may === "use_everything" || who?.entry === "main_agent",
   );
-  const title = titleOf(facts, (text) => (mask ?? maskRunText(tx, vault, id))(text));
+  const runMask = mask ?? maskRunText(tx, vault, id);
+  const hide = explainerMask(tx, vault);
+  const safe = (text: string) => hide(runMask(text));
+  const title = titleOf(facts, runMask);
+  const stop = runStopText(tx, run);
   return {
     id,
     project,
@@ -158,19 +184,23 @@ export function runLine(
     name: facts.compiled.pipeline.name,
     state,
     startedBy,
+    ending: runEnding(run),
+    stop: stop && safe(stop),
     begin,
     ...(end !== undefined && { end }),
     trust,
     ...(waitingFor && { waitingFor }),
     ...(title && { title }),
-    progress: progressOf(facts, executions, asks),
+    progress: progressOf(tx, facts, executions, asks, safe),
   };
 }
 
 function progressOf(
+  tx: ReadTx,
   { compiled, attempts }: Run["facts"],
   executions: Row<"executions">[],
   asks: Row<"asks">[],
+  mask: (text: string) => string,
 ) {
   const latest = new Map<string, string>();
   const states = new Map(attempts.map(({ step, state }) => [step, state]));
@@ -192,7 +222,7 @@ function progressOf(
       return [];
     return [
       {
-        ...stepLine(entry, attempts, executions, asks),
+        ...stepLine(tx, entry, attempts, executions, asks, mask),
         ...(fixResult && { fixResult: true as const }),
       },
     ];
@@ -298,6 +328,19 @@ function stepView(
   const ask = asks.find((item) => item.attempt === attempt?.id);
   const own = executions.filter((entry) => !entry.explanation && entry.step === step.id);
   const current = own.findLast((entry) => entry.attempt === attempt?.id);
+  // While a check waits to be tried again, or was stopped then, its last try is what there is to read.
+  const before =
+    attempt &&
+    !current &&
+    facts.attempts.findLast(
+      (old) =>
+        old.step === step.id &&
+        old.epoch === attempt.epoch &&
+        old.id !== attempt.id &&
+        old.couldntCheck,
+    );
+  const shown =
+    current ?? (before ? own.findLast((entry) => entry.attempt === before.id) : undefined);
   const used = own.findLast(
     (entry) =>
       entry.attempt === attempt?.id && entry.facts && entry.facts.state !== "never_started",
@@ -355,12 +398,15 @@ function stepView(
       },
     ];
   });
+  const issue = checkIssue(facts.attempts, attempt);
   const words = wordsOf(attempt);
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
     (signIn && cli
       ? `Sign in to ${agents?.facts(cli).name ?? cli}. Then this step starts.`
       : undefined) ??
+    (state === "stopped" ? stopText(tx, attempt?.stoppedBy) : undefined) ??
+    issue?.reason ??
     attempt?.reason ??
     (state === "skipped" ? skipReason(entry, facts) : undefined) ??
     (attempt && pauseOf(attempt, current?.notStarted)) ??
@@ -390,8 +436,9 @@ function stepView(
     ...(plain && { failureHelp: plain }),
     ...(fix && { fix: { ...fix, why: mask(fix.why).slice(0, SHOWN) } }),
     state,
+    ...(issue && { couldntCheck: true as const, retryAt: issue.retryAt }),
     ...(tools.length && { tool: tools[0], tools }),
-    ...(reason && { reason }),
+    ...(reason && { reason: mask(reason) }),
     ...(words && { words }),
     ...(current && {
       begin: (own.find((entry) => entry.attempt === attempt?.id) ?? current).begin,
@@ -399,7 +446,7 @@ function stepView(
     ...(current?.end !== undefined && { end: current.end }),
     continuedAnyway: attempt?.toleratedBy !== undefined,
     executions: own.map((entry) => entry.id),
-    ...(current && { currentExecution: current.id }),
+    ...(shown && { currentExecution: shown.id }),
     ...((used?.memories?.entries.length || used?.fittingKnowledge?.length) && {
       memories: [
         ...new Set(
@@ -466,7 +513,11 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
       const view = byName.get(member.id);
       return view ? [view] : [];
     });
-    const failed = members.find((member) => member.state === "failed" && !member.continuedAnyway);
+    const failures = members.filter(
+      (member) => member.state === "failed" && !member.continuedAnyway,
+    );
+    const failed = failures.find((member) => !member.couldntCheck);
+    const unavailable = failures.find((member) => member.couldntCheck);
     const lost = members.find((member) => member.state === "lost" && !member.continuedAnyway);
     const stopped = members.find((member) => member.state === "stopped");
     let state: StepView["state"];
@@ -488,6 +539,9 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
     } else if (lost) {
       state = "lost";
       reason = lost.reason;
+    } else if (unavailable) {
+      state = "failed";
+      reason = unavailable.reason;
     } else if (stopped) {
       state = "stopped";
       reason = stopped.reason;
@@ -501,7 +555,11 @@ function groupsOf(compiled: Compiled, steps: StepView[]): RunView["groups"] {
     } else {
       state = "waiting";
     }
-    groups[item.id] = { state, ...(reason && { reason }) };
+    groups[item.id] = {
+      state,
+      ...(reason && { reason }),
+      ...(state === "failed" && !failed && unavailable && { couldntCheck: true }),
+    };
   }
   return hasAny ? groups : undefined;
 }
@@ -563,6 +621,15 @@ function maskInputs(inputs: Run["facts"]["inputs"], mask: (text: string) => stri
   );
 }
 
+/** Another check that couldn't run keeps a real failure from being repaired. */
+function gapBeside({ attempts }: Run["facts"], step: Attempt["step"]) {
+  const current = new Map(attempts.map((attempt) => [attempt.step, attempt]));
+  const own = current.get(step);
+  if (own?.couldntCheck) return undefined;
+  return [...current.values()].find(({ couldntCheck, toleratedBy }) => couldntCheck && !toleratedBy)
+    ?.step;
+}
+
 export function runView(
   tx: ReadTx,
   run: Run,
@@ -594,7 +661,9 @@ export function runView(
   const executions = tx.table("executions").find({ run: run.id }).reverse();
   const asks = tx.table("asks").find({ run: run.id });
   const users = tx.table("users").find();
-  const mask = maskRunText(tx, vault, run.id);
+  const runMask = maskRunText(tx, vault, run.id);
+  const hide = explainerMask(tx, vault);
+  const mask = (text: string) => hide(runMask(text));
   const safeInputs = maskInputs(inputs, mask);
   const showRepair =
     run.trust === "trusted" &&
@@ -606,7 +675,15 @@ export function runView(
     const view = stepView(tx, entry, run, executions, asks, users, mask, agents);
     if (!showRepair || view.state !== "failed" || entry.step.type !== "script") return view;
     const repair = repairPlan(run.facts, entry.step.id);
-    if (!repair.ok) return view;
+    if (!repair.ok) {
+      const gap = gapBeside(run.facts, entry.step.id);
+      return gap
+        ? {
+            ...view,
+            failureHelp: `An agent can fix this once ${gap} has run. It couldn’t check: restart it first.`,
+          }
+        : view;
+    }
     const { runsAgain, warning, defaults } = repair.value;
     buttons.push({
       name: "fix_failure",

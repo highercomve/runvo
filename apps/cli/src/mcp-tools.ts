@@ -344,17 +344,42 @@ export function externalTools(
                 ...result.value,
                 ...(result.value.items.length && { dataNotice: DATA }),
                 items: result.value.items.map(
-                  ({ id, project, pipeline, name, title, state, trust, begin, end, progress }) => ({
+                  ({
+                    id,
+                    project,
+                    pipeline,
+                    name,
+                    title,
+                    state,
+                    trust,
+                    begin,
+                    end,
+                    progress,
+                    ending,
+                    stop,
+                  }) => ({
                     id,
                     project,
                     pipeline,
                     name,
                     ...(trust === "trusted" && title && { title }),
                     state,
+                    ending,
+                    ...(trust === "trusted" && {
+                      stop,
+                      couldntCheck: progress
+                        .filter((step) => step.couldntCheck)
+                        .map(({ name, reason, retryAt }) => ({ name, reason, retryAt })),
+                    }),
                     ...(trust === "trusted" &&
                       state === "failed" && {
                         failed: progress
-                          .filter((step) => step.state === "failed" && !step.continuedAnyway)
+                          .filter(
+                            (step) =>
+                              step.state === "failed" &&
+                              !step.continuedAnyway &&
+                              !step.couldntCheck,
+                          )
                           .map(({ name, reason, words }) => ({ name, reason, words })),
                       }),
                     trust,
@@ -560,8 +585,9 @@ export function externalTools(
       tool(
         `${action}_run`,
         `${action[0]?.toUpperCase()}${action.slice(1)} a run. Decisions that need the owner are made on the run page or in the Inbox.`,
-        run,
-        async (c, args) => {
+        run.extend({ stopReason: inputs["run.press"].shape.stopReason }),
+        async (c, { id, stopReason }) => {
+          const args = { id };
           const before = await c.call("run.get", args);
           const inspected =
             !before.ok && action === "stop" ? await c.call("run.inspect", args) : undefined;
@@ -571,12 +597,21 @@ export function externalTools(
               ? inspected.value.run.basis
               : undefined;
           if (basis === undefined) return before;
-          const pressed = await c.call("run.press", { ...args, button: `${action}_run`, basis });
+          const pressed = await c.call("run.press", {
+            ...args,
+            button: `${action}_run`,
+            basis,
+            ...(action === "stop" && stopReason && { stopReason }),
+          });
           if (!pressed.ok) return pressed;
           return ok(
             pressed.value.checking
               ? startAnswer(pressed.value)
-              : { state: pressed.value.state, ...startAnswer({ run: pressed.value.id }) },
+              : {
+                  state: pressed.value.state,
+                  stop: pressed.value.stop,
+                  ...startAnswer({ run: pressed.value.id }),
+                },
           );
         },
       ),
@@ -609,6 +644,8 @@ export function externalTools(
             if (needsOwner || finished(run.state))
               return ok({
                 ...describe({ id, state: run.state, hidden, needsOwner }),
+                ending: run.ending,
+                ...(!hidden && { stop: run.stop }),
                 next: "Call get_run for details.",
               });
             const revoked = await Promise.race([

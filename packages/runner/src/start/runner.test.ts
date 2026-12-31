@@ -309,7 +309,10 @@ test.concurrent("create sent and noted, start never sent: also fenced at boot", 
   const t = setUp();
   const execution = t.left("created", "created");
   const runner = await t.boot();
-  expect(await runner.inspect(execution)).toMatchObject({ state: "never_started" });
+  expect(await runner.inspect(execution)).toMatchObject({
+    state: "never_started",
+    couldntCheck: true,
+  });
   await until(() => t.boxes.size === 0);
   expect(t.asked).not.toContain("start");
 });
@@ -350,6 +353,7 @@ test.concurrent("start sent, Docker refused: removed, failed with Docker's messa
   expect(await over(runner, spec.execution)).toMatchObject({
     state: "over",
     why: "no space left on device",
+    final: true,
     ending: { known: true, success: false, reason: "no space left on device" },
   });
   expect(t.boxes.size).toBe(0);
@@ -1993,4 +1997,19 @@ test("a running image check remains visible until its stop reaches Docker", asyn
   expect(await result).toMatchObject({ ok: false });
   expect(t.asked).toContain("kill");
   expect(t.boxes.has(nameOf(execution))).toBe(false);
+});
+
+test("a failed pull of an approved image says what cannot be fetched before the step starts", async () => {
+  const t = setUp();
+  t.docker.imageGone = true;
+  t.images.fetch = async () => {
+    throw new Refused(404, "manifest unknown");
+  };
+  const runner = await t.boot();
+  const spec = specOf();
+  await runner.launch(spec);
+  expect(await over(runner, spec.execution)).toMatchObject({
+    state: "never_started",
+    why: `The image ${IMAGE} can't be fetched: manifest unknown`,
+  });
 });

@@ -62,6 +62,8 @@ export type RunLine = {
   name: string;
   state: c.RunState;
   startedBy: string;
+  ending?: c.RunTriggerEnding;
+  stop?: string;
   begin: c.Time;
   end?: c.Time;
   trust: c.Trust;
@@ -78,6 +80,8 @@ export type StepLine = {
   state: StepView["state"];
   continuedAnyway?: true;
   fixResult?: true;
+  couldntCheck?: true;
+  retryAt?: c.Time;
   reason?: string;
   /** The last line of a script that failed, beside its reason. */
   words?: string;
@@ -96,6 +100,8 @@ export type StepView = {
   name: c.StepName;
   attempt?: c.AttemptId;
   state: c.AttemptState | "waiting";
+  couldntCheck?: true;
+  retryAt?: c.Time;
   reason?: string;
   /** The last line of a script that failed, beside its reason. */
   words?: string;
@@ -168,7 +174,7 @@ export type RunView = RunLine & {
   ref?: string;
   commit?: string;
   steps: StepView[];
-  groups?: Record<c.StepName, { state: StepView["state"]; reason?: string }>;
+  groups?: Record<c.StepName, { state: StepView["state"]; reason?: string; couldntCheck?: true }>;
   diskBytes?: number;
   filesDeleted?: boolean;
   canFreeSpace?: true;
@@ -446,7 +452,9 @@ export type ChatRun = {
   name: string;
   state: c.RunState;
   waitingFor?: "usage_reset";
-  steps: Pick<StepLine, "name" | "state">[];
+  ending?: c.RunTriggerEnding;
+  stop?: string;
+  steps: Pick<StepLine, "name" | "state" | "reason" | "couldntCheck" | "retryAt">[];
 };
 type ChatAsk = Ask & { at?: c.Time; message?: string };
 export type OpenConversation = Conversation & {

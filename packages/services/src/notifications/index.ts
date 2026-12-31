@@ -13,8 +13,8 @@ import { explainerMask, maskRunText } from "../connections";
 import type { Handles } from "../interfaces";
 import { desktopRevocation, ownerOf, revokeKey } from "../people";
 import { unfinished } from "../projects";
-import { causeOf, runEnding } from "../runs/ending";
-import { projectNotices } from "./project";
+import { causeOf, runEnding, runStopText } from "../runs/ending";
+import { projectNotices, wantsEnding } from "./project";
 import { privateRun, telegramAsk, telegramSecret, visibleTelegramText } from "./telegram/messages";
 import { telegramSettings } from "./telegram/settings";
 import { runWebhook, secretWebhook, webhookHandlers } from "./webhooks";
@@ -178,7 +178,7 @@ export function secretNotification(tx: Tx, clock: Clock, user: UserId, card: Row
 }
 
 export function failureNotification(tx: Tx, clock: Clock, before: Row<"runs">, run: Row<"runs">) {
-  if (projectNotices(tx, run.project, "browser")) return;
+  if (projectNotices(tx, run.project, "browser") || runEnding(run) === "couldnt_check") return;
   const user = rules.failed(before.state, run.state, run.by);
   if (!user || standby(tx)) return;
   automatic(
@@ -197,7 +197,7 @@ export function projectBrowserEnding(
   ending: RunTriggerEnding,
 ) {
   const chosen = projectNotices(tx, run.project, "browser");
-  if (!chosen?.includes(ending) || standby(tx)) return;
+  if (!(chosen ? wantsEnding(chosen, ending) : ending === "couldnt_check") || standby(tx)) return;
   const user = ownerOf(tx)?.id;
   if (!user) return;
   automatic(
@@ -379,11 +379,21 @@ export function notificationHandlers(
   };
 }
 
-/** The step that failed and its last words. */
-function whyFailed(tx: ReadTx, vault: Vault | undefined, run: Row<"runs">): { why?: string } {
-  const attempt = causeOf(run, "failed");
-  if (!attempt?.words || privateRun(tx, run)) return {};
-  const text = `${attempt.step}: ${failureText(attempt)}`;
+function whyFailed(
+  tx: ReadTx,
+  vault: Vault | undefined,
+  run: Row<"runs">,
+  ending: RunTriggerEnding = "failed",
+): { why?: string } {
+  if (privateRun(tx, run)) return {};
+  const attempt = causeOf(run, ending);
+  if (ending === "failed" && !attempt?.words) return {};
+  const reason = attempt && failureText(attempt);
+  const text =
+    ending === "stopped"
+      ? (runStopText(tx, run) ?? reason)
+      : attempt && reason && `${attempt.step}: ${reason}`;
+  if (!text) return {};
   return {
     why: visibleTelegramText(explainerMask(tx, vault)(maskRunText(tx, vault, run.id)(text))),
   };
@@ -418,7 +428,7 @@ function message(
       return tx.table("push_subscriptions").get(item.test) ? [{ kind: "test" }] : [];
     if ("failed" in item) {
       const run = tx.table("runs").get(item.failed);
-      return run?.state === "failed"
+      return run?.state === "failed" && runEnding(run) !== "couldnt_check"
         ? [{ kind: "failed", run: item.failed, ...whyFailed(tx, vault, run) }]
         : [];
     }
@@ -430,7 +440,7 @@ function message(
               kind: "ending",
               ending: item.ending,
               run: item.ended,
-              ...(item.ending === "failed" && whyFailed(tx, vault, run)),
+              ...(item.ending !== "succeeded" && whyFailed(tx, vault, run, item.ending)),
             },
           ]
         : [];

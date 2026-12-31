@@ -191,7 +191,7 @@ export async function prepareImage(
     const answer = await backend.prepare_image(image);
     store.change((tx) => {
       const row = tx.table("pipeline_versions").get(version);
-      if (!row) return;
+      if (!row || row.images[image]?.digest) return;
       const found = answer.ok
         ? { digest: answer.value.digest }
         : { problem: answer.problems[0]?.text ?? "The image can't be fetched." };

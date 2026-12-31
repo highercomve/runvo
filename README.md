@@ -131,6 +131,21 @@ flowchart LR
 - **Unclear means ask.** If nobody can know how a step ended, Runvo shows it as "unclear" and waits for you.
 - **Rules are separate from everything else.** What happens next in a run is calculated without a database, a clock or Docker, so tests can try every order of clicks, crashes and late messages.
 
+### When a script cannot run its check
+
+If a prerequisite is unavailable, print one short line that names it and exit with code `75`.
+For example:
+
+```sh
+printf '%s\n' 'Chromium is missing. Install the browser and try again.' >&2
+exit 75
+```
+
+Runvo shows **Couldn’t check** and the script’s last line. If the step allows retries, Runvo
+tries again after one minute and, if needed, five minutes later, within the step’s retry limit.
+Use the check’s usual failure code when the check ran and found a problem. In conditions and run
+triggers, use `couldnt_check` to match the unavailable result.
+
 ### Where to start reading
 
 | To see | Look at |

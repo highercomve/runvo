@@ -69,8 +69,11 @@ export function observe(
     startPublishing(facts, attempt, given, jobs);
   if (event.is === "publish_failed" && attempt.publication === "publishing")
     publishFailed(attempt, event, jobs);
-  if (event.is === "not_saved" && attempt.publication !== "publishing")
+  if (event.is === "not_saved" && attempt.publication !== "publishing") {
+    if (event.reason === "The disk is full." && !attempt.failedAfterPublish)
+      attempt.couldntCheck = true;
     finish(facts, attempt, "failed", event.reason, given, jobs);
+  }
   if (
     event.is === "saved" &&
     attempt.publication === "publishing" &&
@@ -139,6 +142,7 @@ function neverStarted(
     const next = fresh(attempt.step, given, attempt.epoch, attempt.tries);
     next.resumeFrom = attempt.resumeFrom;
     next.when = attempt.when;
+    next.checkRetries = attempt.checkRetries;
     if (attempt.refreshReuse) next.refreshReuse = true;
     next.neverStarted = Math.min((attempt.neverStarted ?? 0) + 1, 6);
     next.nextTryAt = given.now + next.neverStarted * 10_000;
@@ -156,7 +160,10 @@ function launchRefused(
 ) {
   attempt.quiet = true;
   attempt.mayHaveRun = false;
-  if (event.again && !facts.wantStop && !attempt.held && !attempt.stopRequested) {
+  if (event.couldntCheck && !facts.wantStop && !attempt.held && !attempt.stopRequested) {
+    attempt.couldntCheck = true;
+    finish(facts, attempt, "failed", event.reason, given, jobs, false, event.again);
+  } else if (event.again && !facts.wantStop && !attempt.held && !attempt.stopRequested) {
     attempt.state = "pending";
     attempt.nextTryAt = given.now + 60_000;
     jobs.push({ do: "look_again", at: attempt.nextTryAt });
@@ -185,7 +192,22 @@ function scriptEnded(
     finish(facts, attempt, "lost", "The step's result is unclear.", given, jobs, event.filesUnsafe);
   else if (!ending.known || (stopping && !ending.endedBeforeSignal))
     finish(facts, attempt, "stopped", "Stopped.", given, jobs, event.filesUnsafe);
-  else if (!ending.success) {
+  else if (
+    !ending.success &&
+    (event.couldntCheck ||
+      ending.reason === "exit code 75" ||
+      ending.reason === "disk" ||
+      ending.reason === "It ran out of memory.")
+  ) {
+    attempt.couldntCheck = true;
+    const reason =
+      ending.reason === "exit code 75"
+        ? (event.words ?? "The script reported that the check could not run.")
+        : ending.reason === "disk"
+          ? "The disk is full."
+          : (ending.reason ?? "The step could not start.");
+    finish(facts, attempt, "failed", reason, given, jobs);
+  } else if (!ending.success) {
     if (event.words) attempt.words = event.words;
     const entry = entryOf(facts, attempt.step);
     const step = entry?.step;

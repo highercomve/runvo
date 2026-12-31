@@ -56,6 +56,7 @@ if (process.argv.length === 3 && process.argv[2] === "mcp") {
 
 const code = await runCli(process.argv.slice(2), {
   stdout: writeTo(process.stdout),
+  color: Boolean(process.stdout.isTTY && process.env.NO_COLOR === undefined),
   stderr: writeTo(process.stderr),
   readKey: readHiddenKey,
   onInterrupt(handler) {

@@ -725,6 +725,11 @@
 .chat-run-status {
   color: var(--muted);
 }
+p.chat-run-status {
+  padding: 0 0.75rem 0.5rem;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
 .chat-run-name {
   font-weight: 600;
   min-width: 0;

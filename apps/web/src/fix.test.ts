@@ -28,7 +28,7 @@ steps:
         run: ./types.sh
 `;
 
-function fixture(presses?: unknown[]) {
+function fixture(presses?: unknown[], change?: (run: RunView) => void) {
   const source = pipelineText.read(
     yaml.replace("    parallel:", "    fix: { agent: codex }\n    parallel:"),
   );
@@ -80,6 +80,7 @@ function fixture(presses?: unknown[]) {
       ...(step.id === "checks-fix-1" && { fix: { fixed: true, why: "Repaired the parser." } }),
     })),
   };
+  change?.(result);
   return Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -276,3 +277,87 @@ for (const width of [360, 1400]) {
     },
   );
 }
+
+test.skipIf(!browserAvailable)(
+  "the run page shows an unavailable check and when it will retry",
+  async () => {
+    const server = fixture(undefined, (view) => {
+      view.state = "running";
+      const check = view.steps.find(({ name }) => name === "rules");
+      if (!check) throw new Error("Missing the check");
+      check.state = "waiting";
+      check.couldntCheck = true;
+      check.reason = "Chromium is missing.";
+      check.retryAt = 60_000;
+    });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(new URL(`/runs/${run}?step=rules`, server.url).href);
+      await expect(page.getByText("Couldn’t check", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("Chromium is missing.", { exact: false }).first()).toBeVisible();
+      await expect(page.getByText(/Tries again at/)).toBeVisible();
+    } finally {
+      server.stop(true);
+      await browser.close();
+    }
+  },
+);
+
+test.skipIf(!browserAvailable)(
+  "an unavailable parallel group has the unavailable badge",
+  async () => {
+    const server = fixture(undefined, (view) => {
+      view.state = "failed";
+      view.ending = "couldnt_check";
+      view.groups = { checks: { state: "failed", couldntCheck: true } };
+      const rules = view.steps.find(({ name }) => name === "rules");
+      if (!rules) throw Error("Missing check.");
+      rules.couldntCheck = true;
+      rules.continuedAnyway = false;
+    });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(new URL(`/runs/${run}?step=rules`, server.url).href);
+      const group = page.getByText("parallel · 2", { exact: true }).locator("../..");
+      await expect(group.getByText("Couldn’t check", { exact: true })).toBeVisible();
+    } finally {
+      server.stop(true);
+      await browser.close();
+    }
+  },
+);
+
+test.skipIf(!browserAvailable)(
+  "on a small phone the badges of an unavailable optional check leave its name in view",
+  async () => {
+    const server = fixture(undefined, (view) => {
+      for (const step of view.steps) {
+        step.state = "failed";
+        step.couldntCheck = true;
+        step.continuedAnyway = true;
+      }
+    });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 320, height: 700 } });
+      await page.goto(new URL(`/runs/${run}`, server.url).href);
+      const badges = page.getByText("Continued anyway", { exact: true });
+      await badges.first().waitFor();
+      const cut = await page.evaluate(
+        () =>
+          [...document.querySelectorAll("button[aria-pressed]")]
+            .filter((card) => card.textContent?.includes("Continued anyway"))
+            .filter((card) => {
+              const name = card.querySelector(".font-semibold")?.getBoundingClientRect();
+              return card.scrollWidth > card.clientWidth || !name || name.width < 60;
+            }).length,
+      );
+      expect(cut).toBe(0);
+    } finally {
+      server.stop(true);
+      await browser.close();
+    }
+  },
+);

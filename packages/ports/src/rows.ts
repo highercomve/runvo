@@ -70,7 +70,7 @@ export type TelegramItem =
   | { ask: AskId; unclear: { reason?: string; words?: string; agent?: true } }
   | {
       run: RunId;
-      state: TelegramNotice | "stopped";
+      state: TelegramNotice | "stopped" | "couldnt_check";
       step?: string;
       reason?: string;
       words?: string;

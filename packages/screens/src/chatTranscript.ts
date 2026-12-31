@@ -139,7 +139,7 @@ export function chatRunStatus(run: ChatRun, needsAnswer: boolean) {
         : run.waitingFor === "usage_reset"
           ? "Waiting for usage to reset"
           : "Waiting"
-      : words.state(run.state).label;
+      : words.state(run.ending === "couldnt_check" ? run.ending : run.state).label;
   const working = run.steps.findIndex(({ state }) =>
     ["starting", "running", "collecting"].includes(state),
   );

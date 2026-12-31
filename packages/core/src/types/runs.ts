@@ -49,12 +49,16 @@ export type Actor =
 export type Ending =
   { known: true; success: boolean; endedBeforeSignal: boolean; reason?: string } | { known: false };
 
+export type StopRecord = { by: Actor; at: Time; source?: string; reason?: string };
+
 export type Attempt = {
   id: AttemptId;
   step: StepName;
   epoch: number;
   state: AttemptState;
   reason?: string;
+  couldntCheck?: true;
+  checkRetries?: number;
   /**
    * The last line of a script that failed. A fact for people beside the reason: nothing is decided
    * by it.
@@ -102,6 +106,7 @@ export type Attempt = {
   mayHaveRun?: boolean;
   /** The same for the launches before the last one. */
   ranBefore?: boolean;
+  stoppedBy?: StopRecord;
   stopRequested?: boolean;
   stopConfirmed?: boolean;
   publication?: "publishing" | "taking_back";
@@ -137,6 +142,7 @@ export type RunFacts = {
     string,
     Record<number, { run: boolean; saw: Record<string, unknown>; reason?: string }>
   >;
+  stoppedBy?: StopRecord;
   endedAt?: Time;
   restartsExpired?: boolean;
   spaceReleasedAt?: Time;
@@ -174,6 +180,8 @@ export type RunEvent =
       button: ButtonName;
       step?: StepName;
       by: Actor;
+      stopSource?: string;
+      stopReason?: string;
       basis: number;
       sendAgain?: boolean;
       repair?: RepairChoice;
@@ -199,13 +207,22 @@ export type RunEvent =
       attempt: AttemptId;
     }
   /** Echo `launchVersion` from the launch job so a late refusal cannot settle a later dispatch. */
-  | { is: "refused"; attempt: AttemptId; reason: string; again: boolean; launchVersion?: number }
+  | {
+      is: "refused";
+      attempt: AttemptId;
+      reason: string;
+      again: boolean;
+      couldntCheck?: true;
+      launchVersion?: number;
+    }
   /** The execution is quiet and the runner has reported its durable ending. */
   | {
       is: "ended";
       attempt: AttemptId;
       ending: Ending;
       powerCut?: boolean;
+      /** Docker refused to start it, because something on the computer was missing. */
+      couldntCheck?: true;
       filesUnsafe?: true;
       words?: string;
     }

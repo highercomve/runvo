@@ -87,7 +87,9 @@ export function agentRefused(
     {
       is: "gone",
       spool: "read",
-      ...(event.again ? { again: true } : { ending: { state: "failed", reason: event.reason } }),
+      ...(event.again
+        ? { again: true, ...(event.couldntCheck && { checkReason: event.reason }) }
+        : { ending: { state: "failed", reason: event.reason, couldntCheck: event.couldntCheck } }),
     },
     given,
     jobs,

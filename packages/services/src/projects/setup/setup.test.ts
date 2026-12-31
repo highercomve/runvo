@@ -1,5 +1,14 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { type Caller, id, pipelineText, type Result, refuse } from "@runvo/core";
+import {
+  type Caller,
+  id,
+  pipelineText,
+  type Result,
+  type RunId,
+  type RunTriggerEnding,
+  refuse,
+  type WebhookMessage,
+} from "@runvo/core";
 import {
   fakeAgents,
   fakeBackend,
@@ -12,6 +21,7 @@ import {
 import type { Push, Tx } from "@runvo/ports";
 import { makeServices } from "../../index";
 import { sendPush } from "../../notifications";
+import { sendWebhook } from "../../notifications/webhooks";
 import { saveRun } from "../../runs/ending";
 import { addOwner, LOGIN, makeWorld, request, who } from "../../runs/world.test";
 import { suggestSetup } from "./look";
@@ -928,93 +938,111 @@ test("the saved validation trigger starts new commits, delivers a selected failu
   });
 });
 
-test("notification choices are used on real run endings for both channels", async () => {
-  const {
-    ports: { store, clock },
-    services,
-    project,
-  } = await projectFixture();
-  const user = "user" in who.actor ? who.actor.user : undefined;
-  if (!user) throw Error("The owner is missing.");
-  store.change((tx) => {
-    tx.table("push_subscriptions").add({
-      id: "browser",
-      user,
-      device: "browser",
-      session: "session",
-      endpoint: "https://push.example/device",
-      p256dh: clock.secret(),
-      auth: clock.secret(),
+test.each(["succeeded", "failed"] as const)(
+  "project notifications honor the %s selection",
+  async (choice) => {
+    const {
+      ports: { store, clock },
+      services,
+      project,
+    } = await projectFixture();
+    const user = "user" in who.actor ? who.actor.user : undefined;
+    if (!user) throw Error("The owner is missing.");
+    store.change((tx) => {
+      tx.table("push_subscriptions").add({
+        id: "browser",
+        user,
+        device: "browser",
+        session: "session",
+        endpoint: "https://push.example/device",
+        p256dh: clock.secret(),
+        auth: clock.secret(),
+      });
+      tx.table("telegram_bot").add({
+        id: "telegram",
+        generation: "bot",
+        on: true,
+        account: { id: "owner", name: "Owner", user },
+        projects: "all",
+        notices: [],
+      });
     });
-    tx.table("telegram_bot").add({
-      id: "telegram",
-      generation: "bot",
-      on: true,
-      account: { id: "owner", name: "Owner", user },
-      projects: "all",
-      notices: [],
-    });
-  });
-  take(
-    await services.projects["project.setup_save"](
-      who,
-      {
-        project,
-        choices: {
-          pipelines: [],
-          notifications: { telegram: ["succeeded"], browser: ["succeeded"] },
+    take(
+      await services.projects["project.setup_save"](
+        who,
+        {
+          project,
+          choices: {
+            pipelines: [],
+            notifications: { telegram: [choice], browser: [choice] },
+          },
         },
-      },
-      request("notifications"),
-    ),
-  );
-  const target = take(
-    await services.pipelines["pipeline.save"](
-      who,
-      {
-        project,
-        yaml: "version: 1\nname: Test notifications\nsteps:\n  - { id: check, type: script, image: alpine:3, run: ':' }",
-      },
-      request("pipeline"),
-    ),
-  );
-  const start = async (name: string) => {
-    const run = take(
-      await services.starts["start.now"](who, { pipeline: target.id, inputs: {} }, request(name)),
-    ).run;
-    if (!run) throw Error("No run was started.");
-    return run;
-  };
-  const failed = await start("failed");
-  const success = await start("success");
-  store.change((tx) => {
-    for (const [run, state] of [
-      [failed, "failed"],
-      [success, "succeeded"],
-    ] as const) {
-      const row = tx.table("runs").get(run);
-      if (!row) throw Error("No run was saved.");
-      saveRun(tx, clock, row, { ...row, state });
-    }
-  });
-  const setup = take(
-    await services.projects["project.setup"](who, { project }, request("notifications state")),
-  );
-  for (const channel of ["browser", "telegram"])
-    expect(setup.needs.find(({ part }) => part === channel)?.ready).toBe(true);
-  const notices = store.read((tx) => ({
-    browser: tx.table("push_batches").find(),
-    telegram: tx.table("telegram_messages").find(),
-  }));
-  expect(notices.browser).toEqual([
-    expect.objectContaining({ pending: [{ ended: success, ending: "succeeded" }] }),
-  ]);
-  expect(notices.telegram).toEqual([
-    expect.objectContaining({
-      items: [expect.objectContaining({ run: success, state: "succeeded" })],
-    }),
-  ]);
-});
+        request("notifications"),
+      ),
+    );
+    const target = take(
+      await services.pipelines["pipeline.save"](
+        who,
+        {
+          project,
+          yaml: "version: 1\nname: Test notifications\nsteps:\n  - { id: check, type: script, image: alpine:3, run: ':' }",
+        },
+        request("pipeline"),
+      ),
+    );
+    const start = async (name: string) => {
+      const run = take(
+        await services.starts["start.now"](who, { pipeline: target.id, inputs: {} }, request(name)),
+      ).run;
+      if (!run) throw Error("No run was started.");
+      return run;
+    };
+    const failed = await start("failed");
+    const success = await start("success");
+    const missing = await start("missing");
+    store.change((tx) => {
+      for (const [run, state] of [
+        [failed, "failed"],
+        [success, "succeeded"],
+        [missing, "failed"],
+      ] as const) {
+        const row = tx.table("runs").get(run);
+        if (!row) throw Error("No run was saved.");
+        const attempts = row.facts.attempts.map((attempt) => ({
+          ...attempt,
+          state,
+          ...(run === missing && {
+            couldntCheck: true as const,
+            reason: "The browser is missing.",
+          }),
+        }));
+        saveRun(tx, clock, row, { ...row, state, facts: { ...row.facts, attempts } });
+      }
+    });
+    const setup = take(
+      await services.projects["project.setup"](who, { project }, request("notifications state")),
+    );
+    for (const channel of ["browser", "telegram"])
+      expect(setup.needs.find(({ part }) => part === channel)?.ready).toBe(true);
+    const notices = store.read((tx) => ({
+      browser: tx.table("push_batches").find(),
+      telegram: tx.table("telegram_messages").find(),
+    }));
+    const endings: { run: RunId; state: RunTriggerEnding }[] =
+      choice === "succeeded"
+        ? [{ run: success, state: "succeeded" }]
+        : [
+            { run: failed, state: "failed" },
+            { run: missing, state: "couldnt_check" },
+          ];
+    expect(notices.browser.flatMap(({ pending }) => pending)).toEqual(
+      endings.map(({ run, state }) => ({ ended: run, ending: state })),
+    );
+    expect(notices.telegram.flatMap(({ items }) => items)).toEqual(
+      endings.map((ending) => expect.objectContaining(ending)),
+    );
+  },
+);
 
 test("an error saving a trigger rolls back the pipelines, trusted list, choices and audit", async () => {
   const {
@@ -2270,4 +2298,89 @@ test("switching model lists can reset the validator's reviewers and clearing the
   expect(ports.store.read((tx) => tx.table("triggers").find({ kind: "github" })[0]?.on)).toBe(
     false,
   );
+});
+
+test("unavailable reasons are masked in the run list and in webhook deliveries", async () => {
+  const { ports, services, project } = await projectFixture();
+  const { store, clock, vault } = ports;
+  const tokenText = ["sk-ant-", "placeholder-for-redaction"].join("");
+  const reason = `The registry rejected ${tokenText}.`;
+  store.change((tx) => {
+    const table = tx.table("projects");
+    const row = table.get(project);
+    if (!row) throw Error("Missing project.");
+    table.replace(row, {
+      ...row,
+      webhooks: [
+        {
+          id: "address",
+          revision: 1,
+          name: "Run endings",
+          on: true,
+          waits: false,
+          host: "example.org",
+          lastFour: "path",
+          ownNetwork: false,
+          sign: false,
+          sealed: vault.seal("https://example.org/path", "address", 1),
+          endings: ["couldnt_check"],
+          pipelines: "all",
+        },
+      ],
+    });
+  });
+  const pipeline = take(
+    await services.pipelines["pipeline.save"](
+      who,
+      {
+        project,
+        yaml: "version: 1\nname: Mask unavailable\nsteps:\n  - { id: check, type: script, image: alpine:3, run: ':' }",
+      },
+      request("pipeline"),
+    ),
+  );
+  const { run } = take(
+    await services.starts["start.now"](who, { pipeline: pipeline.id, inputs: {} }, request("run")),
+  );
+  if (!run) throw Error("Missing run.");
+  store.change((tx) => {
+    const row = tx.table("runs").get(run);
+    if (!row) throw Error("Missing run.");
+    const attempts = row.facts.attempts.map((attempt) => ({
+      ...attempt,
+      state: "failed" as const,
+      couldntCheck: true as const,
+      reason,
+    }));
+    saveRun(tx, clock, row, { ...row, state: "failed", facts: { ...row.facts, attempts } });
+  });
+  const list = take(await services.runs["run.list"](who, { project }, request("list")));
+  const delivery = store.everything().jobs.find(({ job }) => job.do === "webhook")?.job;
+  if (delivery?.do !== "webhook") throw Error("Missing webhook delivery.");
+  const sent: WebhookMessage[] = [];
+  await sendWebhook(
+    {
+      ...ports,
+      webhooks: {
+        async valid() {
+          return true;
+        },
+        async send(_url, _network, message) {
+          sent.push(message);
+          return 200;
+        },
+      },
+    },
+    delivery,
+    {
+      done: (work) => {
+        if (work) store.change(work);
+      },
+      again: () => {},
+    },
+  );
+  expect([list.items[0]?.progress[0], sent[0]]).toEqual([
+    expect.objectContaining({ reason: "The registry rejected ***" }),
+    expect.objectContaining({ reason: "The registry rejected ***" }),
+  ]);
 });

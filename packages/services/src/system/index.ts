@@ -482,7 +482,7 @@ export const makeSystem: Make<System> = (
       let chatStopped = false;
       change((tx) => {
         recordPauseOn(tx, undefined, now);
-        all().runs.stopAll(tx);
+        all().runs.stopAll(tx, who.actor);
         const chat = all().chat.stopAll(tx);
         chatStopped = chat.length > 0;
         stopLearning(tx, clock, "Learning was stopped.");

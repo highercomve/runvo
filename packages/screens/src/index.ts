@@ -38,6 +38,7 @@ export { openHome } from "./home";
 export { ideaInputValues } from "./ideas";
 export { isStaleAskError, openInbox, openRecoveredMessages, workLimitButtons } from "./inbox";
 export * from "./interfaces";
+export { localTimes } from "./localTimes";
 export { logLineTone, openLog } from "./log";
 export {
   type InlinePart,
@@ -64,12 +65,14 @@ export {
   type PipelineHooks,
 } from "./pipeline";
 export {
+  brokenStep,
   describeDoing,
   describeLive,
   endedRuns,
   isRunOver,
   liveRuns,
   runProgress,
+  uncheckedStep,
 } from "./progress";
 export { openRun, openRunView, type RunHooks } from "./run";
 export {

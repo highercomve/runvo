@@ -108,11 +108,46 @@ test("cancel_previous stops holder until quiet and replaces waiting runs", async
   expect(await world.pass(100, () => world.runner.executions.size === 1)).toBe(true);
 
   const s2 = await start("r2");
+  if (!s2.ok || !s2.value.run || !("user" in who.actor)) throw Error("Missing run or owner.");
+  const r2 = s2.value.run;
+  const user = who.actor.user;
+  world.store.change((tx) => {
+    const queued = tx.table("runs").get(r2);
+    if (!queued) throw Error("Missing queued run.");
+    tx.table("telegram_bot").add({
+      id: "telegram",
+      generation: "bot",
+      on: true,
+      account: { id: "one", name: "Owner", user },
+      projects: "all",
+      notices: [],
+    });
+    tx.table("settings").add({
+      id: `project_notifications:${queued.project}:telegram`,
+      value: ["stopped"],
+    });
+  });
   const s3 = await start("r3");
-  if (!s2.ok || !s2.value.run || !s3.ok || !s3.value.run) throw new Error("start failed");
-  const [r2, r3] = [s2.value.run, s3.value.run];
+  if (!s3.ok || !s3.value.run) throw new Error("start failed");
+  const r3 = s3.value.run;
 
-  expect((await view(r2)).state).toBe("stopped");
+  const replaced = await view(r2);
+  expect(replaced.state).toBe("stopped");
+  expect(replaced.stop).toContain("A newer start replaced it");
+  expect(
+    world.store.read((tx) =>
+      tx
+        .table("telegram_messages")
+        .find()
+        .flatMap(({ items }) => items),
+    ),
+  ).toContainEqual(
+    expect.objectContaining({
+      run: r2,
+      state: "stopped",
+      reason: replaced.stop,
+    }),
+  );
   expect((await view(r3)).waitingFor).toEqual({ id: r1, name: "pr-1" });
 
   expect(
@@ -346,23 +381,24 @@ test("stopping a step of a waiting run starts nothing of that run", async () => 
 
 test("a try that was due earlier doesn't start a run that waits in line, and a run that is quiet at once gives the key away", async () => {
   let refuse = true;
-  const { world, run, press, live } = await setup(
+  const { world, run, press, live, view } = await setup(
     "cancel_previous",
     undefined,
-    undefined,
+    script("one"),
     (backend) => ({
       launch: async (spec) =>
         refuse ? { admitted: false, why: "disk_full", again: true } : backend.launch(spec),
     }),
   );
   const a = await run("a");
-  expect(await world.pass(100, () => world.facts(a).attempts[0]?.nextTryAt !== undefined)).toBe(
+  expect(await world.pass(100, () => world.facts(a).attempts.at(-1)?.nextTryAt !== undefined)).toBe(
     true,
   );
   refuse = false;
   const b = await run("b");
   // Long before the next try of `a` would be due.
   expect(await world.pass(20, () => live(b).length === 1)).toBe(true);
+  expect((await view(a)).stop).toContain("A newer start replaced it");
   await press(a, "resume_run");
   await world.pass(300, () => false);
   expect(live(a)).toEqual([]);

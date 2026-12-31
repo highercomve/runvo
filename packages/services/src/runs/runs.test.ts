@@ -258,13 +258,13 @@ test("files that can't be published go back, and the step has failed", async () 
   ]);
 });
 
-test("a refusal that isn't final is tried again and uses up no try", async () => {
+test("a refusal during an update is tried again and uses up no try", async () => {
   let full = true;
   const { world, until } = await start(pipeline(script("one")), undefined, (runner) => ({
     async launch(spec) {
       if (!full) return runner.launch(spec);
       full = false;
-      return { admitted: false, why: "disk_full", again: true };
+      return { admitted: false, why: "update", again: true };
     },
   }));
   await until("succeeded");
@@ -279,7 +279,12 @@ test("a step tells why it cannot start until its next try succeeds", async () =>
     },
   }));
   await world.pass(40, () => false);
-  expect((await view()).steps[0]).toMatchObject({ state: "waiting", reason: "The disk is full." });
+  expect((await view()).steps[0]).toMatchObject({
+    state: "waiting",
+    reason: "The disk is full.",
+    couldntCheck: true,
+    retryAt: expect.any(Number),
+  });
   expect(world.rows().filter((row) => row.run === run)).toHaveLength(1);
   full = false;
   await until("succeeded");
@@ -420,7 +425,12 @@ test("Stop everything stops each run", async () => {
   await world.pass(50, () => false);
   expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({
     ok: true,
-    value: { items: [{ state: "stopped" }, { state: "stopped" }] },
+    value: {
+      items: ["one", "two"].map(() => ({
+        state: "stopped",
+        stop: expect.stringContaining("Stop everything"),
+      })),
+    },
   });
 });
 
@@ -1207,4 +1217,234 @@ test("a later script can require evidence from artifacts saved by earlier steps"
   const files: { step: string; name: string }[] = JSON.parse(env?.RUNVO_RUN_ARTIFACTS ?? "[]");
   expect(files.map(({ name }) => name).toSorted()).toEqual(names.toSorted());
   expect(new Set(files.map(({ step }) => step))).toEqual(new Set(["one"]));
+});
+
+test.each([
+  ["Docker command over its deadline", "Docker command timed out after 12 seconds."],
+  ["Docker scratch volumes in use", "The step's scratch volumes are still in use."],
+  ["Docker workspace in use", "The step's workspace is still in use."],
+  [
+    "No answer from Docker",
+    "ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+  ],
+  ["No free network", "No execution network subnets available"],
+  ["Taken port", "Bind for 127.0.0.1:8080 failed: port is already allocated"],
+  ["Taken address", "listen tcp 127.0.0.1:8080: bind: address already in use"],
+])("%s shows the reason and needs no code explanation", async (_case, reason) => {
+  const { world, run, view } = await start(pipeline(script("one")), undefined, (runner) => ({
+    async launch(spec) {
+      if (spec.kind !== "script") return runner.launch(spec);
+      return {
+        admitted: true,
+        facts: {
+          execution: spec.execution,
+          state: "never_started",
+          why: reason,
+          log: "complete",
+          result: "none",
+          spool: "complete",
+        },
+      };
+    },
+    async inspect(execution) {
+      return (
+        (await runner.inspect(execution)) ?? {
+          execution,
+          state: "never_started",
+          why: reason,
+          log: "complete",
+          result: "none",
+          spool: "complete",
+        }
+      );
+    },
+  }));
+  expect(await world.pass(1600, () => world.facts(run).state === "failed")).toBe(true);
+  expect(await view()).toMatchObject({
+    ending: "couldnt_check",
+    steps: [{ couldntCheck: true, reason, failureHelp: expect.stringContaining("computer") }],
+  });
+});
+
+test.each([
+  ["no space left on device", "couldnt_check"],
+  ["failed to set up container networking: network runvo-1 not found", "couldnt_check"],
+  ["cannot allocate memory", "couldnt_check"],
+  ['exec: "missing": executable file not found in $PATH', "failed"],
+])("a start that Docker refuses with “%s” ends as %s", async (reason, ending) => {
+  const { world, run, view } = await start(pipeline(script("one")), undefined, (runner) => {
+    const facts = (execution: ExecutionId) => ({
+      execution,
+      state: "over" as const,
+      final: true as const,
+      why: reason,
+      ending: { known: true as const, success: false as const, endedBeforeSignal: false, reason },
+      log: "complete" as const,
+      result: "none" as const,
+      spool: "complete" as const,
+    });
+    const refused = new Set<ExecutionId>();
+    return {
+      async launch(spec) {
+        if (spec.kind !== "script") return runner.launch(spec);
+        refused.add(spec.execution);
+        return { admitted: true, facts: facts(spec.execution) };
+      },
+      inspect: async (execution) =>
+        refused.has(execution) ? facts(execution) : runner.inspect(execution),
+    };
+  });
+  expect(await world.pass(1600, () => world.facts(run).state === "failed")).toBe(true);
+  expect(await view()).toMatchObject({ ending, steps: [{ reason }] });
+});
+
+test("the runner's disk brake reports an unavailable check", async () => {
+  const { world, run, view } = await start(pipeline(script("one")), undefined, (runner) => ({
+    launch: (spec) =>
+      spec.kind === "script"
+        ? Promise.resolve({ admitted: false, why: "disk_full", again: true })
+        : runner.launch(spec),
+  }));
+  expect(await world.pass(1600, () => world.facts(run).state === "failed")).toBe(true);
+  expect(await view()).toMatchObject({
+    ending: "couldnt_check",
+    steps: [{ couldntCheck: true, reason: "The disk is full." }],
+  });
+});
+
+test.each(["before recording the ending", "during backoff"] as const)(
+  "a crash %s preserves the retry and starts it once",
+  async (when) => {
+    const { world, run, program, view } = await start(
+      pipeline(script("one", "    retry: 1\n")),
+      () => "never",
+    );
+    expect(await world.pass(100, () => world.launched("one").length === 1)).toBe(true);
+    const first = execution(world, "one");
+    world.runner.say(first, "Chromium is missing.", "err");
+    world.runner.end(first, { success: false, reason: "exit code 75" });
+    const scheduled = () => world.facts(run).attempts.some((item) => item.nextTryAt !== undefined);
+    if (when === "during backoff") expect(await world.pass(100, scheduled)).toBe(true);
+    program.dead = true;
+    const recovered = world.live();
+    world.boot(recovered);
+    expect(await world.pass(100, scheduled)).toBe(true);
+    // Its log stays in reach while it waits.
+    expect(await view(recovered.services)).toMatchObject({
+      steps: [
+        {
+          couldntCheck: true,
+          retryAt: expect.any(Number),
+          reason: "Chromium is missing.",
+          currentExecution: first,
+        },
+      ],
+    });
+    expect(world.launched("one")).toHaveLength(1);
+    expect(await world.pass(330, () => world.launched("one").length === 2)).toBe(true);
+    expect(await world.pass(50, () => world.launched("one").length > 2)).toBe(false);
+  },
+);
+
+test("a named key can stop a run with a short reason shown on the run and in its list", async () => {
+  const { world, run, services, until, view } = await start(pipeline(script("one")), () => "never");
+  await until("running");
+  const pressed = await services.runs["run.press"](
+    {
+      ...who,
+      entry: "cli",
+      key: { id: "k", name: "Workstation", may: "use_everything", projects: "all" },
+    },
+    {
+      id: run,
+      basis: String(world.facts(run).basis),
+      button: "stop_run",
+      stopReason: "Maintenance",
+    },
+    request("stop with reason"),
+  );
+  expect(pressed.ok).toBe(true);
+  await until("stopped");
+  const stopped = await view();
+  expect(stopped.stop).toContain("Key Workstation");
+  expect(stopped.stop).toContain("Maintenance");
+  expect(stopped.steps[0]?.reason).toBe(stopped.stop);
+  expect(await services.runs["run.list"](who, {}, request("list"))).toMatchObject({
+    ok: true,
+    value: { items: [{ stop: stopped.stop }] },
+  });
+});
+
+test("a retry fetches the image again after the first fetch failed", async () => {
+  let fail = () => {};
+  let calls = 0;
+  const failing = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  const { world, run, until, view } = await start(
+    pipeline(script("one", "    retry: 1\n")),
+    undefined,
+    (runner) => ({
+      async prepare_image(image) {
+        if (++calls !== 1) return runner.prepare_image(image);
+        await failing;
+        return refuse("unavailable", "Registry unavailable.");
+      },
+    }),
+  );
+  expect(await world.pass(100, () => world.facts(run).attempts[0]?.state === "starting")).toBe(
+    true,
+  );
+  fail();
+  expect(await world.pass(100, () => world.facts(run).attempts.length === 2)).toBe(true);
+  expect((await view()).steps[0]).toMatchObject({
+    couldntCheck: true,
+    reason: expect.stringContaining("Registry unavailable"),
+    retryAt: expect.any(Number),
+  });
+  await until("succeeded");
+  expect(calls).toBe(2);
+  expect(world.launched("one")).toHaveLength(1);
+});
+
+test.each(["continue_on_error", "Continue anyway"])(
+  "an unavailable check tolerated by %s leaves a successful run",
+  async (decision) => {
+    const options = decision === "continue_on_error" ? "    continue_on_error: true\n" : "";
+    const { until, press, view } = await start(
+      pipeline(script("one", options), script("after")),
+      (step) => (step === "one" ? { success: false, reason: "exit code 75" } : { success: true }),
+    );
+    if (decision === "Continue anyway") {
+      await until("failed");
+      expect((await view()).ending).toBe("couldnt_check");
+      expect(await press("continue_anyway", "one")).toMatchObject({ ok: true });
+    }
+    await until("succeeded");
+    expect(await view()).toMatchObject({
+      ending: "succeeded",
+      steps: [{ couldntCheck: true, continuedAnyway: true }, { state: "succeeded" }],
+    });
+  },
+);
+
+test("an unavailable required check stops its fail-fast group after its retry", async () => {
+  const group = `  - id: pair\n    fail_fast: true\n    parallel:\n${(script("one", "    retry: 1\n") + script("two")).replace(/^ {2}/gm, "      ")}`;
+  const { world, until, view } = await start(pipeline(group), () => "never");
+  expect(await world.pass(100, () => world.launched("two").length === 1)).toBe(true);
+  const fail = () => {
+    const current = world.launched("one").at(-1);
+    if (!current) throw Error("Missing check execution.");
+    world.runner.end(current.spec.execution, { success: false, reason: "exit code 75" });
+  };
+  fail();
+  expect(await world.pass(330, () => world.launched("one").length === 2)).toBe(true);
+  expect((await view()).steps[1]?.state).toBe("running");
+  fail();
+  await until("failed");
+  expect(await view()).toMatchObject({
+    ending: "couldnt_check",
+    groups: { pair: { state: "failed", couldntCheck: true } },
+    steps: [{ couldntCheck: true }, { state: "stopped" }],
+  });
 });

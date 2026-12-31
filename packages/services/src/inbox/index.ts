@@ -554,6 +554,13 @@ export const makeInbox: Make<Inbox> = (ports, all) => {
         is: "work",
         ask,
         goOn,
+        ...(!goOn && {
+          stoppedBy: {
+            by: who.actor,
+            at: clock.now(),
+            source: who.entry === "telegram" ? "Telegram" : who.entry === "slack" ? "Slack" : "App",
+          },
+        }),
       });
     },
     async "inbox.finish"(who, { id: ask }, request) {

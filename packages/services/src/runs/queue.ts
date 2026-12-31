@@ -10,15 +10,7 @@ export function queueAgain(tx: Tx, clock: Clock, before: Row<"runs">) {
   if (queueKey === undefined || queueState === "holder" || queueState === "waiting") return;
   const run = tx.table("runs").get(id);
   if (!run || !unfinished(run.state)) return;
-  const { hold, seq } = arriveQueue(
-    tx,
-    clock,
-    queueKey,
-    "queue",
-    id,
-    () => {},
-    () => {},
-  );
+  const { hold, seq } = arriveQueue(tx, clock, queueKey, "queue", id, () => {});
   tx.table("runs").replace(run, {
     ...run,
     queueState: hold ? "holder" : "waiting",
@@ -47,7 +39,7 @@ function nextSeq(tx: Tx, queueKey: string): number {
 
 /**
  * Applies `queueRules.arrive` for an arriving or resumed run in the current transaction.
- * For `cancel_previous`, stops the holder (leaving it as holder until quiet) and stops waiting runs through `stopWaiting`.
+ * For `cancel_previous`, stops waiting runs before the holder can give up its key.
  */
 export function arriveQueue(
   tx: Tx,
@@ -55,8 +47,7 @@ export function arriveQueue(
   queueKey: string,
   mode: "cancel_previous" | "queue" | "skip",
   arriving: RunId,
-  stopHolder: (holder: Row<"runs">) => void,
-  stopWaiting: (waited: Row<"runs">) => void,
+  stop: (run: Row<"runs">) => void,
 ): { hold: boolean; skip: boolean; seq: number } {
   const { holder, waiting } = queueLine(tx, queueKey);
   const seq = nextSeq(tx, queueKey);
@@ -67,24 +58,12 @@ export function arriveQueue(
     arriving,
   );
   if (decision.skip) return { hold: false, skip: true, seq };
-  for (const oldId of decision.replace) {
-    if (holder && oldId === holder.id) {
-      stopHolder(holder);
-    } else {
-      const waited = waiting.find((run) => run.id === oldId);
-      if (waited) {
-        const now = clock.now();
-        const stopped = {
-          ...waited,
-          queueState: "replaced" as const,
-          state: "stopped" as const,
-          end: now,
-        };
-        saveRun(tx, clock, waited, stopped);
-        stopWaiting(waited);
-      }
-    }
+  for (const waited of waiting) {
+    if (!decision.replace.includes(waited.id)) continue;
+    tx.table("runs").replace(waited, { ...waited, queueState: "replaced" });
+    stop(waited);
   }
+  if (holder && decision.replace.includes(holder.id)) stop(holder);
   return { hold: decision.hold, skip: false, seq };
 }
 

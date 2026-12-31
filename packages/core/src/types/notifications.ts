@@ -40,7 +40,13 @@ export type PushItem =
 export type PushDelivery = { tag: string; items: PushItem[]; devices: string[]; failures: number };
 export type PushQueue = { pending: PushItem[]; nextAt: Time; active?: PushDelivery };
 
-export const webhookEndings = ["succeeded", "failed", "stopped", "unclear"] as const;
+export const webhookEndings = [
+  "succeeded",
+  "failed",
+  "stopped",
+  "unclear",
+  "couldnt_check",
+] as const;
 export type WebhookEnding = (typeof webhookEndings)[number];
 export type WebhookResult = { at: Time; status: number | "no_answer" | "blocked"; retryAt?: Time };
 
@@ -68,6 +74,7 @@ export type WebhookMessage =
       project: string;
       state: WebhookEnding | "waiting" | "test";
       at: Time;
+      reason?: string;
     }
   | {
       id: string;

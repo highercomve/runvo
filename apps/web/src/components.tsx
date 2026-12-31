@@ -178,7 +178,11 @@ export function Badge({ tone, children }: { tone: keyof typeof toneStyles; child
   );
 }
 
-export function StateBadge({ state }: { state: api.StepView["state"] | c.RunState }) {
+export function StateBadge({
+  state,
+}: {
+  state: api.StepView["state"] | c.RunState | "couldnt_check";
+}) {
   const { tone, label } = words.state(state);
   return <Badge tone={tone}>{label}</Badge>;
 }
@@ -596,12 +600,13 @@ export function PageShell({
 }
 
 const barrierStyles: Record<
-  "waiting" | "passed" | "blocked" | "skipped",
+  "waiting" | "passed" | "blocked" | "unchecked" | "skipped",
   { bg: string; color: string; border: string }
 > = {
   waiting: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
   passed: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },
   blocked: { bg: "var(--bad-soft)", color: "var(--bad)", border: "var(--bad)" },
+  unchecked: { bg: "var(--asks-soft)", color: "var(--asks-ink)", border: "var(--asks)" },
   skipped: { bg: "var(--quiet-soft)", color: "var(--muted)", border: "var(--line)" },
 };
 
@@ -768,6 +773,7 @@ export function CheckingBanner({
 
 function StepCard({
   step,
+  couldntCheck,
   selected,
   interactive,
   continuedAnyway,
@@ -776,6 +782,7 @@ function StepCard({
   onPick,
 }: {
   step: Drawing["rows"][number]["steps"][number];
+  couldntCheck?: true;
   selected: boolean;
   interactive: boolean;
   continuedAnyway: boolean;
@@ -785,7 +792,7 @@ function StepCard({
 }) {
   const inner = (
     <>
-      <div className="min-w-0 w-full">
+      <div className={compact ? "min-w-0 w-full" : "min-w-0 flex-[1_1_9rem]"}>
         <div
           className={`font-semibold text-sm leading-snug ${compact ? "break-words" : "truncate"}`}
         >
@@ -795,8 +802,10 @@ function StepCard({
           {step.type}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-        {step.state ? <StateBadge state={step.state} /> : null}
+      <div
+        className={`flex flex-wrap items-center gap-1.5 ${compact ? "max-w-full [&>span]:whitespace-normal" : "shrink-0"}`}
+      >
+        {step.state ? <StateBadge state={couldntCheck ? "couldnt_check" : step.state} /> : null}
         {continuedAnyway ? <AskPill>Continued anyway</AskPill> : null}
         {canContinueAnyway && !continuedAnyway ? <AskPill>Action needed</AskPill> : null}
       </div>
@@ -805,7 +814,7 @@ function StepCard({
 
   const layoutClass = compact
     ? "card p-2.5 text-left flex flex-col items-start gap-2 w-full min-w-0"
-    : "card p-3 text-left flex items-center justify-between gap-2 w-full min-w-0";
+    : "card p-3 text-left flex flex-wrap items-center justify-between gap-2 w-full min-w-0";
   const selectedStyle = selected
     ? { borderColor: "var(--brand)", boxShadow: "0 0 0 2px var(--brand-soft)" }
     : undefined;
@@ -924,7 +933,9 @@ export function DrawingView({
                       </span>
                     ) : null}
                   </div>
-                  {summary ? <StateBadge state={summary.state} /> : null}
+                  {summary ? (
+                    <StateBadge state={summary.couldntCheck ? "couldnt_check" : summary.state} />
+                  ) : null}
                 </div>
 
                 <div className={`grid gap-2 ${groupCols}`}>
@@ -934,6 +945,7 @@ export function DrawingView({
                       <StepCard
                         key={step.name}
                         step={step}
+                        couldntCheck={stepView?.couldntCheck}
                         selected={step.name === picked}
                         interactive={interactive}
                         continuedAnyway={Boolean(stepView?.continuedAnyway)}
@@ -979,6 +991,7 @@ export function DrawingView({
                     <StepCard
                       key={step.name}
                       step={step}
+                      couldntCheck={stepView?.couldntCheck}
                       selected={step.name === picked}
                       interactive={interactive}
                       continuedAnyway={Boolean(stepView?.continuedAnyway)}

@@ -1,6 +1,7 @@
 import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
 import { failureText } from "@runvo/core";
+import { localTimes } from "./localTimes";
 
 type RunProgress = {
   /** From left to right; the steps of a group are in one column. */
@@ -15,6 +16,8 @@ type RunProgress = {
   next?: string;
   /** The steps that ended the run badly, or failed while it went on. */
   broken: c.StepName[];
+  /** How many of those couldn't check, although the run went on. */
+  unchecked: number;
   /** Why the run ended as it did, or what went wrong although it ended well. */
   note?: string;
 };
@@ -43,26 +46,49 @@ export function describeDoing(
   };
 }
 
-const brokenOf = ({ state, progress }: api.RunLine) =>
-  state === "failed" || state === "interrupted"
-    ? progress.find(
-        (step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway,
-      )
-    : undefined;
+/** The check that couldn't run and matters most now: one that is tried again comes first. */
+export const uncheckedStep = ({ progress }: Pick<api.RunLine, "progress">) =>
+  progress.find((step) => step.couldntCheck && step.retryAt !== undefined) ??
+  progress.find((step) => step.couldntCheck && !step.continuedAnyway) ??
+  progress.find((step) => step.couldntCheck);
+
+/** The step that ended a run badly. A real failure counts before a check that couldn't run. */
+export function brokenStep({ state, progress }: Pick<api.RunLine, "state" | "progress">) {
+  if (state !== "failed" && state !== "interrupted") return undefined;
+  const steps = progress.filter(
+    (step) => (step.state === "failed" || step.state === "lost") && !step.continuedAnyway,
+  );
+  return steps.find((step) => !step.couldntCheck) ?? steps[0];
+}
 
 const allowedFailures = (progress: api.StepLine[]) =>
-  progress.filter((step) => step.continuedAnyway && !step.fixResult);
+  progress.filter((step) => step.continuedAnyway && !step.fixResult && !step.couldntCheck);
+
+const allowedGaps = (progress: api.StepLine[]) =>
+  progress.filter((step) => step.continuedAnyway && !step.fixResult && step.couldntCheck);
 
 function noteOf(run: api.RunLine): string | undefined {
   const { state, progress } = run;
+  if (run.stop) return localTimes(run.stop);
+  const issue = progress.find((step) => step.couldntCheck && !step.continuedAnyway);
+  if (run.ending === "couldnt_check" && issue)
+    return `${issue.name}: ${issue.reason ?? "Couldn’t check."}`;
   const allowed = allowedFailures(progress).map(({ name, words }) =>
     words === undefined ? name : `${name} (${failureText({ words })})`,
   );
-  if (state === "succeeded")
-    return allowed.length ? `${allowed.join(", ")} failed, and the run went on` : undefined;
+  if (state === "succeeded") {
+    const gaps = allowedGaps(progress).map(({ name, reason }) =>
+      reason === undefined ? name : `${name} (${reason})`,
+    );
+    const parts = [
+      allowed.length && `${allowed.join(", ")} failed`,
+      gaps.length && `${gaps.join(", ")} couldn’t check`,
+    ].filter(Boolean);
+    return parts.length ? `${parts.join("; ")}, and the run went on` : undefined;
+  }
   const stopped = progress.find((step) => step.state === "stopped");
   if (state === "stopped") return stopped && `Stopped at ${stopped.name}`;
-  const broken = brokenOf(run);
+  const broken = brokenStep(run);
   return (
     broken &&
     `${broken.name}: ${failureText(broken) ?? (broken.state === "lost" ? "It is unclear how it ended." : "It failed.")}`
@@ -80,8 +106,8 @@ export function runProgress(run: api.RunLine): RunProgress {
   const next = columns.find(({ steps }) => steps.every(({ state }) => state === "waiting"));
   const broken =
     run.state === "succeeded"
-      ? allowedFailures(run.progress)
-      : [brokenOf(run)].filter((step) => step !== undefined);
+      ? [...allowedFailures(run.progress), ...allowedGaps(run.progress)]
+      : [brokenStep(run)].filter((step) => step !== undefined);
   const note = isRunOver(run) ? noteOf(run) : undefined;
   return {
     columns,
@@ -97,6 +123,7 @@ export function runProgress(run: api.RunLine): RunProgress {
     asking: run.progress.filter(({ ask }) => ask),
     ...(next && { next: next.steps.map(({ name }) => name).join(", ") }),
     broken: broken.map(({ name }) => name),
+    unchecked: run.state === "succeeded" ? allowedGaps(run.progress).length : 0,
     ...(note && { note }),
   };
 }

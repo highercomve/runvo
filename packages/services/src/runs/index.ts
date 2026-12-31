@@ -128,29 +128,14 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       let queueSeq: number | undefined;
       let hold = true;
       if (queueKey !== undefined && queueMode) {
-        const arrived = arriveQueue(
-          tx,
-          clock,
-          queueKey,
-          queueMode,
-          id,
-          (holder) => {
-            apply(tx, clock, holder.id, {
-              is: "tap",
-              button: "stop_run",
-              by: { service: "app", id: "concurrency" },
-              basis: holder.facts.basis,
-            });
-          },
-          (waited) => {
-            apply(tx, clock, waited.id, {
-              is: "tap",
-              button: "stop_run",
-              by: { service: "app", id: "concurrency" },
-              basis: waited.facts.basis,
-            });
-          },
-        );
+        const arrived = arriveQueue(tx, clock, queueKey, queueMode, id, (previous) => {
+          apply(tx, clock, previous.id, {
+            is: "tap",
+            button: "stop_run",
+            by: { service: "app", id: "concurrency" },
+            basis: previous.facts.basis,
+          });
+        });
         hold = arrived.hold;
         queueState = hold ? "holder" : "waiting";
         queueSeq = arrived.seq;
@@ -189,14 +174,15 @@ export const makeRuns: Make<Runs> = (ports, all) => {
       else advanceQueue(tx, clock, queueKey);
       return id;
     },
-    stopAll(tx) {
+    stopAll(tx, by = { service: "app", id: "stop_everything" }) {
       for (const row of tx.table("executions").find({ logOver: false }))
         if (row.explanation) stopExplanation(tx, clock, row);
       for (const row of unfinishedRuns(tx)) {
         apply(tx, clock, row.id, {
           is: "tap",
           button: "stop_run",
-          by: { service: "app", id: "stop_everything" },
+          by,
+          stopSource: "Stop everything",
           basis: row.facts.basis,
         });
       }
@@ -272,6 +258,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
               trust,
               name,
               steps,
+              ending: runEnding(row),
               basis: String(row.facts.basis),
             },
             questions: [],
@@ -301,7 +288,18 @@ export const makeRuns: Make<Runs> = (ports, all) => {
     "run.page": (_who, input) => readRunPage(ports, input),
     async "run.press"(
       who,
-      { id, button, step, basis, sendAgain, failedAttempt, explanation, repair, nextModel },
+      {
+        id,
+        button,
+        step,
+        basis,
+        sendAgain,
+        failedAttempt,
+        explanation,
+        repair,
+        nextModel,
+        stopReason,
+      },
       request,
     ) {
       if (
@@ -606,6 +604,27 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             is: "tap" as const,
             button,
             by: who.actor,
+            stopSource: who.key
+              ? `Key ${who.key.name}`
+              : who.fromChat
+                ? "Chat"
+                : {
+                    app: "App",
+                    public_app: "App",
+                    cli: "CLI",
+                    telegram: "Telegram",
+                    slack: "Slack",
+                    main_agent: "Chat",
+                    email_link: "Email",
+                    service: undefined,
+                  }[who.entry],
+            ...((button === "stop_run" || button === "stop_step") &&
+              stopReason && {
+                stopReason: explainerMask(
+                  tx,
+                  ports.vault,
+                )(maskRunText(tx, ports.vault, id)(stopReason)).replace(/\s+/g, " "),
+              }),
             basis: basis === String(row.facts.basis) ? row.facts.basis : -1,
             ...(step && { step }),
             ...(sendAgain !== undefined && { sendAgain }),

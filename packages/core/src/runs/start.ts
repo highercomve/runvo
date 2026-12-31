@@ -134,6 +134,7 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
         : prompt.value,
       given,
     );
+    attempt.agent.checkRetries = attempt.checkRetries;
   }
   attempt.state = "starting";
   if (attempt.mayHaveRun) attempt.ranBefore = true;

@@ -88,8 +88,9 @@ export function drawPipelineYaml(yaml: string): { drawing?: Drawing; problems: c
 export type GroupSummary = {
   state: api.StepView["state"];
   reason?: string;
+  couldntCheck?: true;
   failFast: boolean;
-  barrier: "waiting" | "passed" | "blocked" | "skipped";
+  barrier: "waiting" | "passed" | "blocked" | "unchecked" | "skipped";
   barrierText: string;
   blockedBy: c.StepName[];
 };
@@ -110,7 +111,7 @@ export function summarizeGroup(
   memberNames: c.StepName[],
   stepMap: Map<c.StepName, api.StepView>,
   compiled: api.RunView["compiled"],
-  serverGroup?: { state: api.StepView["state"]; reason?: string },
+  serverGroup?: NonNullable<api.RunView["groups"]>[string],
 ): GroupSummary {
   const firstMember = memberNames[0];
   const failFast =
@@ -155,7 +156,12 @@ export function summarizeGroup(
     barrier = "passed";
     barrierText = anyActive ? "Waiting for active steps" : "All done · the next step can go on";
   } else if (blockedBy.length > 0) {
-    barrier = "blocked";
+    const blockers = members.filter((m) => blockedBy.includes(m.name));
+    // A stopped neighbor of a check that couldn't run is no failure either.
+    const unchecked =
+      blockers.some((m) => m.couldntCheck) &&
+      blockers.every((m) => m.couldntCheck || m.state === "stopped");
+    barrier = unchecked ? "unchecked" : "blocked";
     barrierText = `Blocked by ${blockedBy.join(", ")}`;
   } else {
     barrier = "waiting";
@@ -165,6 +171,7 @@ export function summarizeGroup(
   if (serverGroup) {
     return {
       state: serverGroup.state,
+      ...(serverGroup.couldntCheck && { couldntCheck: true }),
       ...(serverGroup.reason !== undefined && { reason: serverGroup.reason }),
       failFast,
       barrier,
@@ -182,7 +189,19 @@ export function summarizeGroup(
   else if (allSkipped) state = "skipped";
   else if (allCleared) state = "succeeded";
 
-  return { state, failFast, barrier, barrierText, blockedBy };
+  const failures = members.filter((m) => m.state === "failed" && blockedBy.includes(m.name));
+  return {
+    state,
+    failFast,
+    barrier,
+    barrierText,
+    blockedBy,
+    ...(state === "failed" &&
+      failures.length > 0 &&
+      failures.every((m) => m.couldntCheck) && {
+        couldntCheck: true,
+      }),
+  };
 }
 
 function findGroupName(

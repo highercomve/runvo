@@ -51,10 +51,40 @@ const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | u
     .get(run)
     ?.facts.attempts.find((entry) => entry.id === attempt);
 
-/**
- * The runner noted these before it ended an agent, also if nobody knows how the agent itself ended.
- */
-const RUNNER_ENDS = ["log_limit", "disk"];
+// These messages are from the runner, before the step's program could start.
+const availabilityProblems = [
+  /^disk$|^The image .* can't be fetched:|^This CLI image isn't available\./i,
+  /timed? ?out|timeout|volumes? .*is in use|(?:scratch volumes|workspace) (?:are|is) still in use|address already in use|port is already allocated/i,
+  /no space left on device|disk quota exceeded|out of memory|cannot allocate memory/i,
+  /connection (refused|reset)|ECONN(REFUSED|RESET)|unable to connect|network is unreachable|no route to host/i,
+  /network \S+ not found|failed to set up container networking|Docker could not create the network|No execution network subnets available/i,
+  /temporary failure in name resolution|runner (?:gave up on it|was restarted) before it could start/i,
+];
+
+// The runner can know what it did even if nobody knows how the agent itself ended.
+const memoryLimit = "It ran out of memory.";
+const RUNNER_ENDS = ["log_limit", "disk", memoryLimit];
+
+const isUnavailable = (reason: string) =>
+  availabilityProblems.some((problem) => problem.test(reason));
+
+/** Docker refused the start itself, for a reason that lies with the computer. */
+const refusedStart = ({ state, final, ending }: ExecutionFacts) =>
+  state === "over" &&
+  final &&
+  ending?.known &&
+  !ending.success &&
+  isUnavailable(ending.reason ?? "");
+
+function runnerAgentEnding(reason: string, refused = false) {
+  return {
+    state: "failed" as const,
+    reason: reason === "disk" ? "The disk is full." : reason,
+    ...((refused || reason === "disk" || reason === memoryLimit) && {
+      couldntCheck: true as const,
+    }),
+  };
+}
 
 /** What the agent did in the conversation that can't be loaded, as it was kept: masked. */
 function historyOf(
@@ -124,9 +154,12 @@ function gone(
     spool: read ? "read" : "unreadable",
     ...(unclear && { ending: { state: "lost", reason: "The step's result is unclear." } }),
     ...(byRunner && {
-      ending: { state: "failed", reason: ending.reason ?? "The runner stopped this step." },
+      ending: runnerAgentEnding(
+        ending.reason ?? "The runner stopped this step.",
+        refusedStart(facts),
+      ),
     }),
-    ...(noted && { ending: { state: "failed", reason: noted } }),
+    ...(noted && { ending: runnerAgentEnding(noted) }),
     ...(facts.filesUnsafe && { filesUnsafe: true }),
     ...(wantsHistory && { history: historyOf(tx, row.run, step, agent.session) }),
   };
@@ -351,6 +384,25 @@ export function makeFollow(
       });
     // Only we ask for a clean-up, and only after the log is saved: this database is an old copy.
     if (facts.cleaned) await system().lock(CLEANED);
+    if (
+      facts.state === "never_started" &&
+      facts.why &&
+      !row.stopReason &&
+      (facts.couldntCheck || isUnavailable(facts.why))
+    ) {
+      tell(
+        {
+          is: "refused",
+          attempt,
+          reason: facts.why === "disk" ? "The disk is full." : facts.why,
+          again: !facts.final,
+          couldntCheck: true,
+          ...(row.launchVersion !== undefined && { launchVersion: row.launchVersion }),
+        },
+        { logOver: true, end: clock.now() },
+      );
+      return true;
+    }
     if (facts.state === "never_started" && row.agent) {
       const again = !facts.final || row.stopReason !== undefined;
       tell(
@@ -430,6 +482,7 @@ export function makeFollow(
         attempt,
         ending: powerCut ? { known: false } : ending,
         powerCut,
+        ...(refusedStart(facts) && { couldntCheck: true as const }),
         ...(filesUnsafe && { filesUnsafe }),
         ...(words && { words }),
       },

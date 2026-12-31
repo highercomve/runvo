@@ -41,8 +41,17 @@ steps:
         - tests/fakes/package.json
     run: |
       set -eu
-      npm install --loglevel error --prefix /tmp/bun bun@1.5.0
-      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
+      npm install --loglevel error --prefix /tmp/bun bun@1.5.0 || {
+        echo "Bun could not be installed. Check access to the npm registry and available disk space." >&2
+        exit 75
+      }
+      /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc > /tmp/install.log 2>&1 || {
+        cat /tmp/install.log
+        # A lock file that doesn't fit is a fault of the code. A registry that doesn't answer isn't.
+        grep -qE 'downloading tarball|GET .* - (429|5[0-9][0-9])|[Nn]o ?[Ss]pace ?[Ll]eft|ENOSPC' /tmp/install.log || exit 1
+        echo "The packages could not be downloaded. Check access to the npm registry and available disk space." >&2
+        exit 75
+      }
 
   - id: build
     type: agent
@@ -171,7 +180,10 @@ steps:
           memory: 3g
         run: |
           set -e
-          npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+          npm install --loglevel error --prefix /tmp/bun bun@1.5.0 || {
+            echo "Bun could not be installed. Check access to the npm registry and available disk space." >&2
+            exit 75
+          }
           export PATH="/tmp/bun/node_modules/.bin:$PATH"
           TMPDIR=/dev/shm bun test --timeout 120000 packages/services plan/pipelines
 
@@ -268,7 +280,10 @@ steps:
       fi
       PR="$pr" node -e '
         const { TITLE, TASK, REPORT, FIXES, CHECKS, BRANCH, PR } = process.env;
-        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${CHECKS}\n\nPage changes get a browser evidence table from pull request validation.`.slice(0, 60000);
+        const unavailable = CHECKS.split(", ").filter((check) => check.endsWith(" couldnt_check"));
+        const checked = CHECKS.split(", ").filter((check) => !unavailable.includes(check));
+        const missing = unavailable.length ? "\n\nCouldn’t check: " + unavailable.map((check) => check.split(" ")[0]).join(", ") + "." : "";
+        const body = `${TASK}\n\n## Report\n${REPORT}\n\n## After the review\n${FIXES}\n\nChecks: ${checked.join(", ") || "none completed"}.${missing}\n\nPage changes get a browser evidence table from pull request validation.`.slice(0, 60000);
         console.log(JSON.stringify(PR ? { title: TITLE, body } : { title: TITLE, head: `runvo/${BRANCH}`, base: "main", draft: /failed|lost/.test(CHECKS), body }));
       ' > /tmp/request.json
       if [ -n "$pr" ]; then

@@ -1,15 +1,23 @@
-import type { Operations, StepView } from "@runvo/api";
+import type { Operations, RunLine, StepView } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { ExecutionId, LogLine, Problem, RunId, RunState } from "@runvo/core";
 
 export type Followed =
-  | { is: "step"; step: string; state: StepView["state"]; reason?: string; words?: string }
+  | {
+      is: "step";
+      step: string;
+      state: StepView["state"];
+      reason?: string;
+      words?: string;
+      couldntCheck?: true;
+      retryAt?: number;
+    }
   /** The run goes on only after a decision in the app. */
   | { is: "waiting" }
   /** `step`: whose lines these are, when the run has more than one. */
   | { is: "lines"; execution: ExecutionId; step?: string; lines: LogLine[] }
   | { is: "gap"; execution: ExecutionId; why: string }
-  | { is: "over"; state: RunState }
+  | ({ is: "over" } & Pick<RunLine, "state" | "ending" | "stop">)
   | { is: "failed"; problems: Problem[] };
 
 type Log = { step?: string; next: number; over: boolean; failures: number; gap?: string };
@@ -119,16 +127,20 @@ export async function* followRun(
               failures: 0,
             });
 
-      const changed = run.steps.filter((step) => shown.get(step.name) !== step.state);
+      const shownState = (step: StepView) =>
+        JSON.stringify([step.state, step.couldntCheck, step.retryAt]);
+      const changed = run.steps.filter((step) => shown.get(step.name) !== shownState(step));
       const tell = function* (steps: StepView[]): Generator<Followed> {
-        for (const { name, state, reason, words } of steps) {
-          shown.set(name, state);
+        for (const step of steps) {
+          const { name, state, reason, words, couldntCheck, retryAt } = step;
+          shown.set(name, shownState(step));
           yield {
             is: "step",
             step: name,
             state,
             ...(reason && { reason }),
             ...(words && { words }),
+            ...(couldntCheck && { couldntCheck, retryAt }),
           };
         }
       };
@@ -176,7 +188,7 @@ export async function* followRun(
         if (!unfinished.length || ++triesAtEnd >= TRIES) {
           for (const [execution] of unfinished)
             yield { is: "gap", execution, why: "The end of this log isn't there yet." };
-          yield { is: "over", state: run.state };
+          yield { is: "over", state: run.state, ending: run.ending, stop: run.stop };
           return;
         }
         lookSoon();

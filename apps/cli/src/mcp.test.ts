@@ -112,6 +112,33 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
       { name: "verdict", reason: "exit code 1", words: "main moved." },
     ]);
     expect(runs).not.toContain("outside");
+    server.answers["run.list"] = () => ({
+      items: [
+        {
+          ...failed,
+          ending: "couldnt_check",
+          progress: [
+            { name: "types", state: "failed", couldntCheck: true, reason: "The disk is full." },
+          ],
+        },
+      ],
+    });
+    call(41, "list_runs", {});
+    expect(JSON.parse((await receive()).result.content[0].text).items[0]).toMatchObject({
+      ending: "couldnt_check",
+      failed: [],
+      couldntCheck: [{ name: "types", reason: "The disk is full." }],
+    });
+    const stop = "Stopped by Owner · Key Laptop · Maintenance";
+    server.answers["run.press"] = (input) => {
+      expect(input).toMatchObject({ id: RUN, button: "stop_run", stopReason: "Maintenance" });
+      return { id: RUN, state: "stopped", stop };
+    };
+    call(42, "stop_run", { id: RUN, stopReason: "Maintenance" });
+    expect(JSON.parse((await receive()).result.content[0].text)).toMatchObject({
+      state: "stopped",
+      stop,
+    });
     server.answers["run.inspect"] = () => ({
       run: { id: RUN, state: "running" },
       questions: [],

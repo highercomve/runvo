@@ -90,6 +90,7 @@ export type ShimEvent = { number: number; at: c.Time } & (
       nativeTurn?: string;
       cutOff?: true;
       promptRefused?: true;
+      couldntCheck?: true;
       /**
        * `work_limit`: paused after its running calls had ended. `timeout`: `seconds` were used up,
        * and the shim ends too.

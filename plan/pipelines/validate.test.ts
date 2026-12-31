@@ -30,7 +30,7 @@ function verdict(given: { marks: (string | null)[]; claude?: string; codex?: str
   const folder = mkdtempSync(join(tmpdir(), "runvo-verdict-"));
   const results = (one = "met") => JSON.stringify({ results: [{ id: "R1", verdict: one, evidence: given.evidence ?? "Seen." }] });
   try {
-    const { stdout, stderr } = Bun.spawnSync([process.execPath, "-e", `${github}${script}`], {
+    const { stdout, stderr, exitCode } = Bun.spawnSync([process.execPath, "-e", `${github}${script}`], {
       env: {
         PATH: process.env.PATH,
         MARKS: JSON.stringify(given.marks),
@@ -53,7 +53,7 @@ function verdict(given: { marks: (string | null)[]; claude?: string; codex?: str
     });
     const said = stdout.toString() + stderr.toString();
     expect(said).toContain("POST issues/42/comments");
-    return { said, merged: said.includes("PUT pulls/42/merge") };
+    return { said, merged: said.includes("PUT pulls/42/merge"), exitCode };
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -234,7 +234,36 @@ test("the parallel try group follows the checks and skips without a page change"
   expect(prepare.when).toEqual({ "steps.try-scope.output.required": true });
   expect(group.when).toEqual({ "steps.try-browser.status": "succeeded" });
   expect(group.parallel.map(({ id }) => id)).toEqual(["try-phone", "try-much", "try-interruptions", "try-access"]);
-  expect(group.parallel.every((step) => step.type === "agent" && step.workspace === "read_only" && step.max_tool_calls === 150)).toBe(true);
+  expect(group.parallel.every((step) => step.type === "agent" && step.workspace === "read_only" && step.max_tool_calls === 300)).toBe(true);
   const duration = (step: { timeout?: string }) => parseDuration(step.timeout ?? "") ?? Infinity;
   expect(duration(scope) + duration(prepare) + Math.max(...group.parallel.map((step) => duration("timeout" in step ? step : {})))).toBeLessThanOrEqual(25 * 60_000);
+});
+
+test("unavailable checks are named apart and hold the merge without blaming the change", () => {
+  const unavailable = verdict({ marks: ["error"], types: "couldnt_check" });
+  expect(unavailable.merged).toBe(false);
+  expect(unavailable.exitCode).toBe(75);
+  expect(unavailable.said).toContain("Nothing wrong found, but not everything could be proved");
+  expect(unavailable.said).toContain("Couldn’t check: types, Docker tests.");
+  expect(unavailable.said).not.toContain("Does not do what was asked");
+
+  const failed = verdict({ marks: ["failure"], types: "couldnt_check" });
+  expect(failed.said).toContain("Does not do what was asked");
+  expect(failed.said).toContain("Couldn’t check: types.");
+});
+
+test.each([
+  ["validate", "tests"],
+  ["feature", "services"],
+  ["fix", "services"],
+])("%s reports an npm outage before running %s", async (name, check) => {
+  const definition = pipelineText.read(await Bun.file(join(import.meta.dir, `${name}.yml`)).text());
+  if (!definition.ok) throw Error("Invalid pipeline YAML");
+  const step = definition.value.steps
+    .flatMap((item) => "parallel" in item ? item.parallel : [item])
+    .find(({ id }) => id === check);
+  if (step?.type !== "script") throw Error(`Missing script ${check}`);
+  const result = Bun.spawnSync(["sh", "-c", `npm() { return 1; }\n${step.run}`]);
+  expect(result.exitCode).toBe(75);
+  expect(result.stderr.toString()).toContain("Check access to the npm registry");
 });

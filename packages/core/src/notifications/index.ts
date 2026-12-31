@@ -125,7 +125,9 @@ export const notificationRules = {
           ? "Run failed"
           : first.ending === "unclear"
             ? "Run ended unclear"
-            : `Run ${first.ending}`;
+            : first.ending === "couldnt_check"
+              ? "Run couldn’t check"
+              : `Run ${first.ending}`;
       return {
         title,
         body: first.why ? `${state}\n${first.why}` : state,

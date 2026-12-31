@@ -3,14 +3,14 @@ import { pipelineText } from "../pipeline";
 import { type Attempt, id, type RunEvent, type RunFacts } from "../types";
 import { runRules } from ".";
 
-function story(fields = "", group = true) {
+function story(fields = "", group = true, optional = true) {
   let serial = 1;
   const given = {
     now: 1000,
     newId: () => `01890f3d-4f4a-7000-8000-${String(serial++).padStart(12, "0")}`,
   };
-  const member = `      - id: a\n        type: script\n        image: alpine\n        run: "false"\n        continue_on_error: true\n${fields}`;
-  const yaml = `version: 1\nname: test\nsteps:\n${group ? `  - id: pair\n    parallel:\n${member}      - { id: b, type: script, image: alpine, run: "true" }\n` : `  - id: a\n    type: script\n    image: alpine\n    run: "false"\n    continue_on_error: true\n${fields}`}  - { id: after, type: script, image: alpine, run: "true" }\n`;
+  const member = `      - id: a\n        type: script\n        image: alpine\n        run: "false"\n        continue_on_error: ${optional}\n${fields}`;
+  const yaml = `version: 1\nname: test\nsteps:\n${group ? `  - id: pair\n    parallel:\n${member}      - { id: b, type: script, image: alpine, run: "true" }\n` : `  - id: a\n    type: script\n    image: alpine\n    run: "false"\n    continue_on_error: ${optional}\n${fields}`}  - { id: after, type: script, image: alpine, run: "true" }\n`;
   const parsed = pipelineText.read(yaml);
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.problems));
   const compiled = pipelineText.compile(parsed.value);
@@ -43,6 +43,10 @@ function story(fields = "", group = true) {
       return facts;
     },
     latest,
+    advance: (ms: number) => {
+      given.now += ms;
+      return event({ is: "time" });
+    },
     event,
     fail,
   };
@@ -203,4 +207,135 @@ test("only a final safe grouped failure with a workspace collects files", () => 
     expect(s.latest("a").state).toBe(unsafe ? "lost" : "failed");
     expect(s.latest("a").files).toBeUndefined();
   }
+});
+
+function unavailable(s: ReturnType<typeof story>, reason = "A browser is missing.") {
+  return s.event({
+    is: "ended",
+    attempt: s.latest("a").id,
+    ending: { known: true, success: false, endedBeforeSignal: true, reason: "exit code 75" },
+    words: reason,
+  });
+}
+
+test("exit 75 keeps the reason and retries at one and five minutes", () => {
+  const s = story("    retry: 3\n", false);
+  s.event({ is: "time" });
+  expect(unavailable(s)).toContainEqual({ do: "look_again", at: 61_000 });
+  expect(s.facts.attempts[0]).toMatchObject({
+    state: "failed",
+    couldntCheck: true,
+    reason: "A browser is missing.",
+  });
+  expect(s.advance(59_999).some((job) => job.do === "launch")).toBe(false);
+  expect(s.advance(1)).toContainEqual(expect.objectContaining({ do: "launch" }));
+  expect(unavailable(s)).toContainEqual({ do: "look_again", at: 361_000 });
+  expect(s.advance(299_999).some((job) => job.do === "launch")).toBe(false);
+  expect(s.advance(1)).toContainEqual(expect.objectContaining({ do: "launch" }));
+  unavailable(s);
+  expect(s.latest("a")).toMatchObject({ state: "failed", couldntCheck: true, tries: 2 });
+});
+
+test("a stop cancels a scheduled infrastructure retry", () => {
+  const s = story("    retry: 2\n", false);
+  s.event({ is: "time" });
+  unavailable(s, "No space left on device.");
+  expect(s.latest("a")).toMatchObject({ state: "pending", nextTryAt: 61_000 });
+  s.event({
+    is: "tap",
+    button: "stop_run",
+    by: { service: "app", id: "owner" },
+    basis: s.facts.basis,
+  });
+  expect(s.advance(310_000).some((job) => job.do === "launch")).toBe(false);
+  expect(s.latest("a").state).toBe("stopped");
+});
+
+test("a check without retry permission stays ended", () => {
+  const s = story("", false);
+  s.event({ is: "time" });
+  unavailable(s);
+  expect(s.latest("a")).toMatchObject({ state: "failed", couldntCheck: true, tries: 0 });
+  expect(s.advance(310_000)).not.toContainEqual(
+    expect.objectContaining({ do: "launch", attempt: s.latest("a").id }),
+  );
+});
+
+test("a required check that could not run skips its fixer and still blocks later work", () => {
+  const s = story("    fix: { agent: codex }\n", false, false);
+  s.event({ is: "time" });
+  unavailable(s);
+  for (let i = 0; i < 8; i++) s.event({ is: "time" });
+  expect(s.latest("a-fix-1").state).toBe("skipped");
+  expect(s.latest("a-result")).toMatchObject({ state: "failed", couldntCheck: true });
+  expect(s.latest("after").state).toBe("pending");
+});
+
+test("a late exit 75 cannot queue a retry after Stop", () => {
+  const s = story("    retry: 2\n", false);
+  s.event({ is: "time" });
+  s.event({
+    is: "tap",
+    button: "stop_run",
+    by: { service: "app", id: "owner" },
+    basis: s.facts.basis,
+  });
+  unavailable(s);
+  expect(s.facts.attempts.filter(({ step }) => step === "a")).toHaveLength(1);
+  expect(s.advance(300_000).some((job) => job.do === "launch")).toBe(false);
+});
+
+test("an unknown ending is still unclear even when the check allows a retry", () => {
+  const s = story("    retry: 2\n", false);
+  s.event({ is: "time" });
+  s.event({
+    is: "ended",
+    attempt: s.latest("a").id,
+    ending: { known: false },
+    words: "Chromium is missing.",
+  });
+  expect(s.latest("a").state).toBe("lost");
+  expect(s.latest("a").couldntCheck).toBeUndefined();
+  expect(s.advance(400_000).some((job) => job.do === "launch")).toBe(false);
+});
+
+test("a downstream step records the stop that ended it after a run resumes", () => {
+  const s = story("", false);
+  const alice = { service: "app", id: "alice" } as const;
+  const bob = { service: "app", id: "bob" } as const;
+  s.advance(0);
+  const attempt = s.latest("a").id;
+  s.event({
+    is: "tap",
+    button: "stop_run",
+    basis: s.facts.basis,
+    by: alice,
+    stopReason: "First stop",
+  });
+  s.event({
+    is: "ended",
+    attempt,
+    ending: { known: true, success: true, endedBeforeSignal: true },
+  });
+  s.event({ is: "publishing", attempt });
+  const files = s.latest("a").publicationFile;
+  s.event({ is: "saved", attempt, files, output: "" });
+  s.event({ is: "tap", button: "resume_run", basis: s.facts.basis, by: alice });
+  s.advance(1000);
+  const after = s.latest("after");
+  expect(after.state).toBe("starting");
+  s.event({
+    is: "tap",
+    button: "stop_run",
+    basis: s.facts.basis,
+    by: bob,
+    stopReason: "Second stop",
+  });
+  s.event({
+    is: "ended",
+    attempt: after.id,
+    ending: { known: true, success: false, endedBeforeSignal: false },
+  });
+  expect(s.latest("after").stoppedBy).toEqual(s.facts.stoppedBy);
+  expect(s.latest("after").stoppedBy).toMatchObject({ by: bob, at: 2000, reason: "Second stop" });
 });

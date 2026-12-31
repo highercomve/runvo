@@ -31,7 +31,7 @@ import { chatNotification } from "../notifications";
 import { ownerOf } from "../people";
 import { savedInputsOf } from "../pipelines";
 import { queueKeyOf, queueStops } from "../queue";
-import { titleOf } from "../runs/view";
+import { runLine, titleOf } from "../runs/view";
 import { trustedReposKey } from "../starts/github-repository";
 import { resolveWorkspace } from "../starts/request";
 import { globalPaused, pausedIn } from "../system";
@@ -169,15 +169,30 @@ export function chatCards(tx: ReadTx, conversation: ConversationId, now: number,
     const waitsForReset = [...latest.values()].some(
       ({ state, modelPick }) => state === "waiting_input" && modelPick?.quota && !modelPick.choice,
     );
+    const line = runLine(tx, row, vault);
     runs.set(row.id, {
       id: row.id,
       name: titleOf(row.facts, maskRunText(tx, vault, row.id)) ?? compiled.pipeline.name,
       message,
       at,
       state: row.state,
+      ending: line.ending,
+      ...(row.trust === "trusted" && { stop: line.stop }),
       ...(waitsForReset && { waitingFor: "usage_reset" as const }),
       steps: compiled.steps.flatMap(({ step, repair, recheck, fixResult }) => {
         if ((repair || recheck || fixResult) && !needed.has(step.id)) return [];
+        const visible = line.progress.find(({ name }) => name === step.id);
+        if (row.trust === "trusted" && visible) {
+          const { name, state, reason, couldntCheck, retryAt } = visible;
+          return [
+            {
+              name,
+              state,
+              ...(reason && { reason }),
+              ...(couldntCheck && { couldntCheck, retryAt }),
+            },
+          ];
+        }
         return [{ name: step.id, state: latest.get(step.id)?.state ?? "waiting" }];
       }),
     });
@@ -583,7 +598,11 @@ export function chatTools(
       const restarting =
         operation === "run.press" && inputs["run.press"].parse(card.input).button === "restart_run";
       const starts = startsPipeline(operation) || restarting;
-      const caller = starts ? { ...who, chatStart: card.conversation, chatStops: card.stops } : who;
+      const caller = {
+        ...who,
+        fromChat: true as const,
+        ...(starts && { chatStart: card.conversation, chatStops: card.stops }),
+      };
       const done = await all().door.handle(
         { ...asVisitor(caller), chatApproved: true },
         operation,

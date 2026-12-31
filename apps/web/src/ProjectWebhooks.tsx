@@ -310,7 +310,7 @@ export function ProjectWebhooks({ client, project }: { client: Client; project: 
                           })
                         }
                       />
-                      {ending}
+                      {ending === "couldnt_check" ? "Couldn’t check" : ending}
                     </label>
                   ))}
                 </div>

@@ -32,6 +32,12 @@ export function stopSiblings(
   const members = new Set(membersOf(facts, groupId));
   for (const sibling of current(facts)) {
     if (sibling.id === attempt.id || !members.has(sibling.step)) continue;
+    if (sibling.state === "pending" || active(sibling))
+      sibling.stoppedBy ??= {
+        by: { service: "app", id: "fail_fast" },
+        at: given.now,
+        source: `Step ${attempt.step} ended in the same group`,
+      };
     if (sibling.agent && (active(sibling) || sibling.state === "pending")) {
       stopAgent(facts, sibling, given, jobs);
     } else if (sibling.state === "pending") {
@@ -71,6 +77,7 @@ export function finish(
   given: Given,
   jobs: RunJob[],
   filesUnsafe = false,
+  neverRan = false,
 ) {
   attempt.state = outcome;
   attempt.reason = attempt.failedAfterPublish ?? reason;
@@ -82,20 +89,28 @@ export function finish(
   const step = entry?.step;
   const replaySafe = step?.type === "script" && step.replay_safe;
   const limit =
-    step?.type === "agent" && attempt.agent?.ending?.retry
+    step?.type === "agent" && (attempt.couldntCheck || attempt.agent?.ending?.retry)
       ? (step.retry ?? 0)
       : tryLimit(step?.type === "script" ? step : undefined);
+  const checks = attempt.agent?.checkRetries ?? attempt.checkRetries;
   if (
     // biome-ignore format: tests/models look for this exact text
     !facts.wantStop && !attempt.held && !attempt.stopRequested && !willBeReplaced(facts, attempt) && (outcome === "failed" ||
       (outcome === "lost" && replaySafe)) &&
-    attempt.tries < limit
+    (neverRan || attempt.tries < limit) &&
+    (!attempt.couldntCheck || ((checks ?? 0) < 2 && !attempt.agent?.inDoubt.length))
   ) {
     release(attempt, jobs);
-    const next = fresh(attempt.step, given, attempt.epoch, attempt.tries + 1);
+    const next = fresh(attempt.step, given, attempt.epoch, attempt.tries + (neverRan ? 0 : 1));
     if (step?.type === "agent") releaseSource(facts, attempt, jobs);
     else next.resumeFrom = attempt.resumeFrom;
     next.when = attempt.when;
+    next.checkRetries = checks;
+    if (attempt.couldntCheck) {
+      next.checkRetries = (checks ?? 0) + 1;
+      next.nextTryAt = given.now + (next.checkRetries === 1 ? 60_000 : 300_000);
+      jobs.push({ do: "look_again", at: next.nextTryAt });
+    }
     if (attempt.refreshReuse) next.refreshReuse = true;
     delete attempt.resumeFrom;
     facts.attempts.push(next);
@@ -170,6 +185,8 @@ export function updateAgent(
     jobs.push({ ...job, attempt: attempt.id, launchVersion: attempt.launchVersion ?? 0 });
   attempt.quiet = changed.facts.box === "off";
   attempt.state = agentRules.state(changed.facts);
+  if (changed.facts.ending?.state === "stopped" && changed.facts.ending.stoppedBy)
+    attempt.stoppedBy = changed.facts.ending.stoppedBy;
   if (attempt.state === "collecting" && changed.facts.result) {
     attempt.output = changed.facts.result.output;
     jobs.push({ do: "collect", attempt: attempt.id });
@@ -178,6 +195,8 @@ export function updateAgent(
     (attempt.state === "lost" || attempt.state === "failed" || attempt.state === "stopped") &&
     before !== attempt.state
   ) {
+    if (attempt.state === "failed" && changed.facts.ending?.couldntCheck)
+      attempt.couldntCheck = true;
     finish(
       facts,
       attempt,

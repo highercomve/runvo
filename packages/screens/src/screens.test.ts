@@ -713,6 +713,12 @@ steps:
   expect(blocked.barrier).toBe("blocked");
   expect(blocked.blockedBy).toEqual(["lint_and_format_check"]);
   expect(blocked.barrierText).toContain("lint_and_format_check");
+  const uncheckedMap = new Map(
+    [...blockedMap].map(([name, step]) => [name, { ...step, couldntCheck: true as const }]),
+  );
+  expect(summarizeGroup([...uncheckedMap.keys()], uncheckedMap, compiled).barrier).toBe(
+    "unchecked",
+  );
 
   const continuedMap = new Map([
     [
@@ -974,6 +980,27 @@ test("starter pipeline uses alpine with RUNVO_OUTPUT/RUNVO_ARTIFACTS and Save on
   expect(screen.now().dirty).toBe(true);
   expect(screen.now().canSave).toBe(true);
 
+  screen.close();
+});
+
+test.each([
+  ["a real failure before a check that couldn't run", "failed", "rules"],
+  ["a check that is tried again before an allowed gap", "running", "volume"],
+] as const)("a run opens on %s", async (_case, state, expected) => {
+  const gap = { state: "failed" as const, couldntCheck: true as const, executions: [] };
+  const current = sampleRun({
+    state,
+    steps: [
+      { ...gap, name: "types", continuedAnyway: state === "running" },
+      state === "failed"
+        ? { name: "rules", state: "failed", continuedAnyway: false, executions: [] }
+        : { ...gap, name: "volume", state: "waiting", retryAt: 1, continuedAnyway: false },
+    ],
+  });
+  const client = fakeClient({ "run.get": () => ok(current) });
+  const screen = openRunView(client, fakeDevice(), current.id);
+  await flush();
+  expect(screen.now().picked).toBe(expected);
   screen.close();
 });
 

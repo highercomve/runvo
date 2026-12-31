@@ -101,6 +101,7 @@ export function factsOf(row: Entry): ExecutionFacts {
       state: "never_started",
       why: outcome.why,
       ...(row.refused && { final: true as const }),
+      ...(row.couldntCheck && { couldntCheck: true as const }),
       log: "complete",
       result: "none",
       spool: "complete",
@@ -121,6 +122,7 @@ export function factsOf(row: Entry): ExecutionFacts {
     execution,
     state: "over",
     ...outcome,
+    ...(row.refused && { final: true as const }),
     log: row.logLost ? "lost" : outcome.log,
     spool: outcome.spool ?? "complete",
     logGap,
@@ -478,8 +480,13 @@ export function makeRunner(
       return await images.look(image);
     } catch (error) {
       if (!isGone(error)) throw error;
-      await images.fetch(image);
-      return images.look(image);
+      try {
+        await images.fetch(image);
+        return await images.look(image);
+      } catch (problem) {
+        const reason = problem instanceof Error ? problem.message : String(problem);
+        throw new Error(`The image ${image} can't be fetched: ${reason}`, { cause: problem });
+      }
     }
   }
 
@@ -661,7 +668,7 @@ export function makeRunner(
         return false;
       }
       if (diskLevelNow !== undefined) {
-        journal.write(fenced(row, "disk"));
+        journal.write(fenced(row, "disk", true));
         return false;
       }
       const sent: Entry = { ...row, state: "start_sent", sentAt: Date.now() };
@@ -813,7 +820,7 @@ export function makeRunner(
     await gate.through(async () => {
       for (const row of unsent())
         if (!beginnings.has(row.execution))
-          journal.write(fenced(row, "The runner gave up on it before it could start."));
+          journal.write(fenced(row, "The runner gave up on it before it could start.", true));
     });
     for (const row of journal.open()) if (isSent(row)) void follow(row.execution);
     for (const row of journal.uncleaned()) {

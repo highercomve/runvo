@@ -1,7 +1,13 @@
 import type { Ask, ChatRun } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { RunId } from "@runvo/core";
-import { chatRunStatus, type chatTranscript, showHiddenChars, words } from "@runvo/screens";
+import {
+  chatRunStatus,
+  type chatTranscript,
+  localTimes,
+  showHiddenChars,
+  words,
+} from "@runvo/screens";
 import { useEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard";
 import { browserDevice } from "./device";
@@ -77,12 +83,19 @@ export function ChatRunLine({
         {progress ? ` · ${progress}` : ""}
       </span>
       <ul id={`chat-steps-${run.id}`} className="chat-run-steps" hidden={!open}>
-        {run.steps.map(({ name, state }) => (
-          <li key={name}>
-            {showHiddenChars(name)} · {state === "pending" ? "Waiting" : words.state(state).label}
+        {run.steps.map(({ name, state, couldntCheck, reason }) => (
+          <li key={name} style={couldntCheck ? { color: "var(--asks-ink)" } : undefined}>
+            {showHiddenChars(name)} ·{" "}
+            {couldntCheck
+              ? "Couldn’t check"
+              : state === "pending"
+                ? "Waiting"
+                : words.state(state).label}
+            {reason ? ` · ${showHiddenChars(localTimes(reason))}` : ""}
           </li>
         ))}
       </ul>
+      {run.stop ? <p className="chat-run-status">{showHiddenChars(localTimes(run.stop))}</p> : null}
       {asks.map((ask) => (
         <ChatRunAsk
           key={ask.id}

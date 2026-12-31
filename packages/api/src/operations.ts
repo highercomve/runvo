@@ -120,6 +120,7 @@ const descriptions: Record<string, string> = {
   endings: "Run outcomes that match or send notifications.",
   entry: "Title, applicability and body of the knowledge entry.",
   explanation: "ID of the failure explanation to act on.",
+  stopReason: "Optional reason for stopping a run or step, up to 200 characters.",
   failedAttempt: "ID of the failed attempt to act on.",
   favorite: "Whether this model choice is a favorite.",
   files: "Skill files to save or IDs of files uploaded for a message.",

@@ -199,7 +199,7 @@ function conversation(options: StartOptions): AgentSession {
 
   function end(
     how: End["how"],
-    more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused"> = {},
+    more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused" | "couldntCheck"> = {},
   ) {
     for (const [id, ask] of asks) if (!ask.answered?.allow) settle(id);
     // What you allowed and what never told its end isn't settled: its call is in `open`, and nobody
@@ -472,7 +472,13 @@ function conversation(options: StartOptions): AgentSession {
     // A bare 429 is temporary overload. A subscription error may omit the reset.
     if (from.api_error_status === 429 && (turn.until || from.api_error === "usage_limit_reached"))
       return end("quota", { ...said, ...(turn.until && { until: turn.until }) });
-    end("error", said);
+    const status = from.api_error_status;
+    end("error", {
+      ...said,
+      ...((status === 429 || (status !== undefined && status >= 500 && status < 600)) && {
+        couldntCheck: true,
+      }),
+    });
   }
 
   function on(from: Message) {

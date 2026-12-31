@@ -117,7 +117,7 @@ export interface Runs extends Handles<"run"> {
   ): c.Result<null> /** At boot, regularly, and after losing the runner. */;
   reconcile(): Promise<void> /** Takes jobs until stopped. */;
   work(): { stop(): Promise<void> };
-  stopAll(tx: Tx): void;
+  stopAll(tx: Tx, by?: c.Actor): void;
 }
 /** Everything that waits for a person, whatever asked. */
 export interface Inbox extends Handles<"inbox"> {

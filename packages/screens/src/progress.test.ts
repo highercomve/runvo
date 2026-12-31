@@ -49,6 +49,25 @@ test("a run that is over says where it broke, and what it went on without", () =
   expect(of("succeeded", { name: "test", state: "succeeded" }).note).toBeUndefined();
 });
 
+test("a real failure is named before a check that couldn't run, and an allowed gap isn't hidden", () => {
+  const gap: StepLine = {
+    name: "types",
+    state: "failed",
+    couldntCheck: true,
+    reason: "volume is in use",
+  };
+  expect(of("failed", gap, { name: "rules", state: "failed", reason: "exit 1" })).toMatchObject({
+    broken: ["rules"],
+    note: "rules: exit 1",
+  });
+  const allowed = { ...gap, continuedAnyway: true as const };
+  expect(of("succeeded", allowed, { name: "test", state: "succeeded" })).toMatchObject({
+    broken: ["types"],
+    unchecked: 1,
+    note: "types (volume is in use) couldn’t check, and the run went on",
+  });
+});
+
 test("what needs the owner comes before what runs, and the line is in its order", () => {
   const run = (
     n: number,

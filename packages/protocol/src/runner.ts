@@ -356,8 +356,13 @@ export type ExecutionFacts = {
   spool: "complete" | "lost" | number;
   /** Over and cleaned up: nothing of it is left but this answer. */
   cleaned?: true;
-  /** Set when `never_started` came from a final refusal (Docker refused it, unusable image). */
+  /**
+   * Set when `never_started` came from a final refusal (Docker refused it, unusable image), or when
+   * Docker refused the start itself, so that the program never ran.
+   */
   final?: true;
+  /** The runner proved the program never started and recorded an availability problem. */
+  couldntCheck?: true;
   checkoutMissing?: true;
   /** True when the step's files couldn't be synced safely to disk. */
   filesUnsafe?: true;

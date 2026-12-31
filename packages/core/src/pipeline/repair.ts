@@ -31,7 +31,8 @@ export function repairPlan(facts: RunFacts, target: string | undefined, choice?:
   const byId = new Map(steps.map((entry) => [entry.step.id, entry]));
   const latest = new Map(facts.attempts.map((attempt) => [attempt.step, attempt]));
   const entry = target && byId.get(target);
-  if (!entry || entry.step.type !== "script" || latest.get(entry.step.id)?.state !== "failed")
+  const attempt = entry ? latest.get(entry.step.id) : undefined;
+  if (!entry || entry.step.type !== "script" || attempt?.state !== "failed" || attempt.couldntCheck)
     return refuse("not_allowed", "Choose a failed script check.");
   if (facts.restartsExpired) return refuse("not_allowed", "The files for this run have expired.");
   if (
@@ -71,7 +72,7 @@ export function repairPlan(facts: RunFacts, target: string | undefined, choice?:
   const previous = checks.map(({ id }) => lastCheck(id));
   if (
     (!entry.fixResult && !previous.includes(entry.step.id)) ||
-    !previous.some((id) => latest.get(id)?.state === "failed")
+    !previous.some((id) => latest.get(id)?.state === "failed" && !latest.get(id)?.couldntCheck)
   )
     return refuse("not_allowed", "Choose the latest failed check.");
 
@@ -107,7 +108,11 @@ export function repairPlan(facts: RunFacts, target: string | undefined, choice?:
       (attempt.state !== "succeeded" &&
         attempt.state !== "skipped" &&
         !attempt.toleratedBy &&
-        !(attempt.state === "failed" && byId.get(id)?.step.type === "script"))
+        !(
+          attempt.state === "failed" &&
+          !attempt.couldntCheck &&
+          byId.get(id)?.step.type === "script"
+        ))
     )
       return refuse("not_allowed", `Settle the step ${id} first.`);
   }
