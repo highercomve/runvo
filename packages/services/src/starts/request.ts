@@ -1,7 +1,7 @@
 import { type Caller, type Compiled, ok, parseRepoUrl, pipelineText, policyRules, queueRules, type RequestId, type Result, type RunId, refuse, trustRules, type Value } from "@runvo/core";
 import type { Clock, Row, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
-import { queueKeyOf, queueLine } from "../queue";
+import { latestCheckedStart, queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { checkTools } from "../tools";
@@ -125,6 +125,17 @@ export function startRun(
 
   const scheduleId = scheduleOf(by);
   if (workspace.value) {
+    if (tapped && "user" in by && saved.compiled.pipeline.concurrency?.on_conflict === "cancel_previous") {
+      const key = queueKeyOf(id, saved.compiled, inputs.value);
+      if (!key.ok) return key;
+      if (key.value !== undefined) {
+        const settings = tx.table("settings");
+        const marker = { id: latestCheckedStart(key.value), value: startKey };
+        const earlier = settings.get(marker.id);
+        if (earlier) settings.replace(earlier, marker);
+        else settings.add(marker);
+      }
+    }
     keep({
       id: startKey,
       pipeline: id,

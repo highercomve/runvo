@@ -208,7 +208,9 @@ export const makePeople: Make<People> = (ports) => {
       const id = userOf(who);
       const user = id && store.read((tx) => tx.table("users").get(id));
       // The CSRF value belongs to the session, which only the Door knows.
-      return user ? ok({ id: user.id, name: user.name, entry: who.entry, csrf: "" }) : refuse("signed_out", "Please sign in.");
+      return user
+        ? ok({ id: user.id, name: user.name, entry: who.entry, ...(who.key && { keyMay: who.key.may }), ...(who.key?.propose && { keyPropose: true as const }), csrf: "" })
+        : refuse("signed_out", "Please sign in.");
     },
     async "person.sign_out"(who, { everywhere }) {
       const user = userOf(who);

@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "check": "bun tests/check.ts",
-    "fix": "biome check --write packages apps tests",
+    "fix": "biome check --write packages apps deploy tests",
     "try": "bun tests/try/main.ts",
     "shots": "bun tests/design/shots.ts",
     "test:web": "sh tests/web.sh",

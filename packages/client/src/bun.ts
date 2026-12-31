@@ -4,9 +4,23 @@ import { KEY } from "./client";
 import type { Platform } from "./interfaces";
 
 /** `keepIn` is a file that only its user can read. */
-export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: string; keepIn: string; onMaintenance?: () => void; key?: string }): Platform => {
+export const bunPlatform = ({
+  server,
+  keepIn,
+  onMaintenance,
+  key,
+  localSession,
+  signal,
+}: {
+  server: string;
+  keepIn?: string;
+  onMaintenance?: () => void;
+  key?: string;
+  localSession?: boolean;
+  signal?: AbortSignal;
+}): Platform => {
   const at = (path: string) => new URL(path, server);
-  const kept = async (): Promise<Record<string, string>> => ((await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
+  const kept = async (): Promise<Record<string, string>> => (keepIn && (await Bun.file(keepIn).exists()) ? Bun.file(keepIn).json() : {});
   /** Read once: another program may keep a key for another server in the file meanwhile. */
   let own = key === undefined ? undefined : Promise.resolve<string | undefined>(key);
   const ownKey = () => {
@@ -19,6 +33,7 @@ export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: st
     return key ? { authorization: `Bearer ${key}` } : {};
   };
   const web = browserPlatform();
+  let cookie = "";
   return {
     ...web,
     upload(path, body, headers, sent) {
@@ -34,7 +49,15 @@ export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: st
     },
     async request(path, options) {
       for (;;) {
-        const response = await fetch(at(path), { ...options, signal: AbortSignal.timeout(60_000), redirect: "error" });
+        const url = at(path);
+        const headers = new Headers(options.headers);
+        if (localSession && url.origin === new URL(server).origin) {
+          headers.set("origin", url.origin);
+          if (cookie) headers.set("cookie", cookie);
+        }
+        const timeout = AbortSignal.timeout(signal ? 10_000 : 60_000);
+        const response = await fetch(url, { ...options, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: "error" });
+        if (localSession && url.origin === new URL(server).origin) cookie = response.headers.get("set-cookie")?.split(";")[0] ?? cookie;
         if (!onMaintenance || response.status !== 503 || response.headers.get("x-runvo-maintenance") !== "1") return { status: response.status, body: await response.text() };
         await response.body?.cancel();
         onMaintenance();
@@ -54,6 +77,7 @@ export const bunPlatform = ({ server, keepIn, onMaintenance, key }: { server: st
       get: async (name) => (name === KEY ? ownKey() : (await kept())[name]),
       async set(name, value) {
         if (name === KEY) own = Promise.resolve(value);
+        if (!keepIn) return;
         const all = await kept();
         if (value === undefined) delete all[name];
         else all[name] = value;

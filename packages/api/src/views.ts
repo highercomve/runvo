@@ -143,6 +143,7 @@ export type RunDrawing = {
 /** `basis` names what the page showed. A button sends it back, and the server refuses if the run has moved on. */
 export type RunView = RunLine & {
   outsideReason?: string;
+  replacedByStart?: true;
   review?: string;
   idea?: { id: c.KnowledgeId; project: c.ProjectId | null };
   version: number;
@@ -600,7 +601,15 @@ export interface Outputs {
   "notification.desktop_switch": null;
   "notification.desktop_read": { through: string; checkpoint?: string; messages: c.PushMessage[] };
   "notification.test": null;
-  "person.me": { id: c.UserId; name: string; entry: c.Entry /** Sent back in the header `x-runvo-csrf` with every write. */; csrf: string };
+  "person.me": {
+    id: c.UserId;
+    name: string;
+    entry: c.Entry;
+    keyMay?: c.KeyScope["may"];
+    keyPropose?: true;
+    /** Sent back in the header `x-runvo-csrf` with every write. */
+    csrf: string;
+  };
   "person.sign_in": null;
   "person.sign_out": null;
   "person.pair": { code: string; until: c.Time };
@@ -618,6 +627,7 @@ export interface Outputs {
     updating?: true;
     signedIn: boolean;
     paused?: { since?: c.Time; until?: c.Time; note?: string };
+    lastStopAt?: c.Time;
     stopping?: { left: number; done: boolean; unclear?: number };
     locked?: string;
     standby?: { backupAt?: c.Time; originals: string[]; recoveryMissing?: boolean };

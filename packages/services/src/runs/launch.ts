@@ -213,6 +213,11 @@ export function launchSpec(tx: ReadTx, run: Row<"runs">, attempt: Attempt, execu
   if (program === "wait" || !program.ok) return program;
   const env = environment(step, facts);
   if (!env.ok) return env;
+  // Supply the run's start time when requested. Other scripts keep their usual environment and reuse keys.
+  if (step.type === "script") {
+    if (Object.hasOwn(env.value, "RUNVO_RUN_BEGIN")) env.value.RUNVO_RUN_BEGIN = String(run.begin);
+    if (Object.hasOwn(env.value, "RUNVO_RUN_ID")) env.value.RUNVO_RUN_ID = run.id;
+  }
   delete env.value.RUNVO_FAILED_SIBLINGS;
   if (step.type === "script") {
     const requested = env.value.RUNVO_ARTIFACT_STEPS;
