@@ -1,9 +1,9 @@
 import { type ProjectId, type ProviderId, providerId } from "@runvo/core";
 import type { Ports, Row } from "@runvo/ports";
 import type { Services } from "../interfaces";
-import { githubRepositoryId } from "../triggers/github-provider";
+import { askGithubRepository } from "../triggers/github-provider";
 import { gitlabRepositoryId } from "../triggers/gitlab-provider";
-import { MINUTE, providerOfStart, retryTime } from "../triggers/provider";
+import { githubLimitEnd, providerOfStart } from "../triggers/provider";
 
 /** Setting key for repository approvals. */
 export const trustedReposKey = (project: ProjectId): string => `trusted_repos:${project}`;
@@ -89,11 +89,6 @@ export async function checkPinnedRepository(
       ? undefined
       : ({ provider: "gitlab", unavailable: actual === undefined } as const);
   }
-  let until: number | undefined;
-  const ask = (token?: string) =>
-    githubRepositoryId(pinned.origin, path, token, (headers) => {
-      until = retryTime(headers, clock.now()) ?? clock.now() + MINUTE;
-    });
   // GitHub answers only 60 questions an hour without a sign-in, so a public repository also uses a saved one.
   const saved = () =>
     store.read((tx) => {
@@ -109,9 +104,18 @@ export async function checkPinnedRepository(
     });
   const own = checkoutToken ?? hookToken();
   const token = own ?? saved();
-  let actual = await ask(token);
-  // The saved sign-in may have ended. A public repository needs none.
-  if (actual === undefined && until === undefined && token && !own) actual = await ask();
-  if (actual === pinned.id) return undefined;
-  return { provider: "github", unavailable: actual === undefined, until } as const;
+  const ask = (sent?: string) => askGithubRepository(pinned.origin, path, sent);
+  let answer = await ask(token);
+  let until =
+    "failed" in answer && answer.response && (await githubLimitEnd(answer.response, clock.now()));
+  // The saved sign-in may have ended, or not reach this repository. A public one needs none.
+  if (!until && token && !own && "failed" in answer && [401, 403, 404].includes(answer.failed)) {
+    answer = await ask();
+    until =
+      "failed" in answer && answer.response && (await githubLimitEnd(answer.response, clock.now()));
+  }
+  if ("failed" in answer) return { provider: "github", unavailable: true, until } as const;
+  return answer.repo.id === pinned.id
+    ? undefined
+    : ({ provider: "github", unavailable: !providerId(answer.repo.id) } as const);
 }

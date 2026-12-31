@@ -63,3 +63,26 @@ export function retryTime(headers: Headers, now: number) {
     Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE,
   );
 }
+
+export const GITHUB_LIMIT = "GitHub’s request limit is reached. Runvo tries again by itself.";
+
+const LIMIT_WORDS = /rate.limit|abuse detection/i;
+
+/** When GitHub answers again, if this answer says that a request limit is reached: the latest time it names, or in a minute if it names none. */
+export async function githubLimitEnd(response: Response, now: number, words = "") {
+  const { status, headers } = response;
+  const retry = headers.get("retry-after");
+  const left = headers.get("x-ratelimit-remaining");
+  let limited =
+    status === 429 ||
+    LIMIT_WORDS.test(words) ||
+    (status === 403 && (retry !== null || left === "0"));
+  if (!limited && status === 403) limited = LIMIT_WORDS.test(await response.text().catch(() => ""));
+  if (!limited) return undefined;
+  const after = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : (timeOf(retry) ?? 0);
+  // With requests left, the reset is of another limit than the one that is reached.
+  const reset =
+    left === null || left === "0" ? Number(headers.get("x-ratelimit-reset")) * 1000 || 0 : 0;
+  const end = Math.max(after, reset);
+  return end > now ? end : now + MINUTE;
+}

@@ -1013,6 +1013,8 @@ export function RunPage({
         <CheckingBanner
           checking={restartCheck.checking}
           offline={restartCheck.offline}
+          waitingStopped={restartCheck.waitingStopped}
+          reason={restartCheck.reason}
           error={restartCheck.error}
           onStop={() => restartCheck.stop()}
           onRetry={() => restartCheck.clearError()}

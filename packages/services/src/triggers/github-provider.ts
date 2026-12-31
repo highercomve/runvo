@@ -52,12 +52,12 @@ export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 
-export async function githubRepository(
+/** What GitHub says about a repository. `failed` is its status when it gave no answer, and 0 when it could not be reached. */
+export async function askGithubRepository(
   address: string,
   path: string,
   token?: string,
-  limited?: (headers: Headers) => void,
-) {
+): Promise<{ repo: Record<string, unknown> } | { failed: number; response?: Response }> {
   try {
     const response = await fetch(`${githubApi(address)}/repos${path}`, {
       headers: {
@@ -67,36 +67,31 @@ export async function githubRepository(
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    if (
-      response.status === 429 ||
-      (response.status === 403 &&
-        (response.headers.has("retry-after") ||
-          response.headers.get("x-ratelimit-remaining") === "0"))
-    )
-      limited?.(response.headers);
-    return await responseObject(response, exactJson);
+    return response.ok
+      ? { repo: await responseObject(response, exactJson) }
+      : { failed: response.status, response };
   } catch {
-    return undefined;
+    return { failed: 0 };
   }
 }
 
-export async function githubRepositoryId(
-  address: string,
-  path: string,
-  token?: string,
-  limited?: (headers: Headers) => void,
-) {
-  const repo = await githubRepository(address, path, token, limited);
+export async function githubRepository(address: string, path: string, token?: string) {
+  const answer = await askGithubRepository(address, path, token);
+  if ("repo" in answer) return answer.repo;
+  await answer.response?.body?.cancel();
+  return answer.failed ? {} : undefined;
+}
+
+export async function githubRepositoryId(address: string, path: string, token?: string) {
+  const repo = await githubRepository(address, path, token);
   return providerId(repo?.id) ? repo.id : undefined;
 }
 
 const loginFields = "login __typename ... on User { databaseId } ... on Bot { databaseId }";
 const edits = `body lastEditedAt editor { ${loginFields} } author { ${loginFields} }`;
-
 const parent = `${edits} title timelineItems(last: 1, itemTypes: [RENAMED_TITLE_EVENT]) {
   nodes { ... on RenamedTitleEvent { currentTitle createdAt actor { ${loginFields} } } }
 }`;
-
 const contentQuery = `query($subject: ID!, $comment: ID!) {
   subject: node(id: $subject) { ... on Issue { ${parent} } ... on PullRequest { ${parent} } }
   comment: node(id: $comment) {
@@ -139,7 +134,7 @@ export async function githubFacts(
   token: string,
   repository: string,
   delivery: RepositoryDelivery,
-  unavailable: () => void,
+  unavailable: (response?: Response, words?: string) => Promise<void>,
   fresh = false,
 ): Promise<RepositoryFacts | undefined> {
   const prefix = githubApi(address);
@@ -158,10 +153,20 @@ export async function githubFacts(
         signal,
         ...(body && { method: "POST", body: JSON.stringify(body) }),
       });
-      if (response.status >= 500 || response.status === 429) unavailable();
-      return await responseObject(response, exactJson);
+      if (response.status >= 500) await unavailable();
+      if (response.status === 403 || response.status === 429) await unavailable(response.clone());
+      const { status, headers } = response;
+      const answer = await responseObject(response, exactJson);
+      // GraphQL tells about a limit in an answer that is otherwise fine.
+      if (Array.isArray(answer.errors)) {
+        const words = answer.errors
+          .map((error) => `${record(error).type} ${record(error).message}`)
+          .join(" ");
+        await unavailable(new Response(null, { status, headers }), words);
+      }
+      return answer;
     } catch {
-      unavailable();
+      await unavailable();
       return {};
     }
   }
