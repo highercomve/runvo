@@ -1,16 +1,38 @@
 import { test } from "bun:test";
 import { deepStrictEqual, equal } from "node:assert/strict";
 import type { Attempt, ButtonName, RunFacts, RunJob } from "../../packages/core/src";
-import { days14, entry, fixture, latest, type Model, modelDriver, replay, runRules } from "./replay";
+import {
+  days14,
+  entry,
+  fixture,
+  latest,
+  type Model,
+  modelDriver,
+  replay,
+  runRules,
+} from "./replay";
 
-type Phase = "waiting" | "due" | "launched" | "restarting" | "succeeded" | "failed" | "lost" | "stopped" | "continued";
+type Phase =
+  | "waiting"
+  | "due"
+  | "launched"
+  | "restarting"
+  | "succeeded"
+  | "failed"
+  | "lost"
+  | "stopped"
+  | "continued";
+
 type Launch = { step: number; epoch: number; journal: string; docker: string };
+
 type Situation = {
   steps: { phase: Phase; epoch: number; launch: number; minEpoch: number; held: boolean }[];
   launches: Launch[];
   wantStop: boolean;
 };
+
 const path = "../../plan/model/run.model.ts";
+
 const {
   model,
   BUTTONS,
@@ -18,6 +40,7 @@ const {
   model(launches: number, taps: number): Model<Situation>;
   BUTTONS: Record<string, { can(state: Situation, step: number): boolean }>;
 } = await import(path);
+
 const names = new Map<string, ButtonName>([
   ["Stop run", "stop_run"],
   ["Stop step", "stop_step"],
@@ -25,11 +48,19 @@ const names = new Map<string, ButtonName>([
   ["Restart step", "restart_step"],
   ["Resume run", "resume_run"],
 ]);
-const isQuiet = (launch: Launch) => launch.journal === "fencedNever" || ["exitOk", "exitBad", "killed", "vanished"].includes(launch.docker);
+
+const isQuiet = (launch: Launch) =>
+  launch.journal === "fencedNever" ||
+  ["exitOk", "exitBad", "killed", "vanished"].includes(launch.docker);
+
 const successful = (phase: Phase) => phase === "succeeded" || phase === "continued";
 
 function runState(s: Situation): RunFacts["state"] {
-  if (s.steps.some((step) => step.phase === "launched" || step.phase === "restarting") || s.launches.some((launch) => !isQuiet(launch))) return "running";
+  if (
+    s.steps.some((step) => step.phase === "launched" || step.phase === "restarting") ||
+    s.launches.some((launch) => !isQuiet(launch))
+  )
+    return "running";
   if (s.wantStop || s.steps.some((step) => step.held || step.phase === "stopped")) return "stopped";
   if (s.steps.some((step) => step.phase === "failed" || step.phase === "lost")) return "failed";
   return s.steps.every((step) => successful(step.phase)) ? "succeeded" : "running";
@@ -49,15 +80,27 @@ test("replays every run-model move", () => {
       const goodParent =
         i === 0 ||
         (["succeeded", "failed", "lost"].includes(latest(facts, entry(steps, 0)).state) &&
-          (latest(facts, entry(steps, 0)).state === "succeeded" || latest(facts, entry(steps, 0)).toleratedBy !== undefined) &&
+          (latest(facts, entry(steps, 0)).state === "succeeded" ||
+            latest(facts, entry(steps, 0)).toleratedBy !== undefined) &&
           !latest(facts, entry(steps, 0)).held &&
           !facts.wantStop);
       let phase: Phase;
       if (facts.restarting === name) phase = "restarting";
       else if (attempt.toleratedBy) phase = "continued";
       else if (attempt.state === "pending") phase = goodParent ? "due" : "waiting";
-      else if (attempt.state === "starting" || attempt.state === "running" || attempt.state === "collecting") phase = "launched";
-      else if (attempt.state === "succeeded" || attempt.state === "failed" || attempt.state === "lost" || attempt.state === "stopped") phase = attempt.state;
+      else if (
+        attempt.state === "starting" ||
+        attempt.state === "running" ||
+        attempt.state === "collecting"
+      )
+        phase = "launched";
+      else if (
+        attempt.state === "succeeded" ||
+        attempt.state === "failed" ||
+        attempt.state === "lost" ||
+        attempt.state === "stopped"
+      )
+        phase = attempt.state;
       else throw new Error(`Unexpected step state ${attempt.state}`);
       equal(phase, expected.phase, name);
       equal(attempt.epoch, expected.epoch);
@@ -73,7 +116,12 @@ test("replays every run-model move", () => {
         equal(attempt.quiet, true);
         equal(
           Boolean(attempt.mayHaveRun),
-          s.launches.some((launch) => launch.step === i && launch.epoch === expected.epoch && launch.journal !== "fencedNever"),
+          s.launches.some(
+            (launch) =>
+              launch.step === i &&
+              launch.epoch === expected.epoch &&
+              launch.journal !== "fencedNever",
+          ),
         );
       }
     }
@@ -86,21 +134,52 @@ test("replays every run-model move", () => {
   const counts = replay(run, (s, { name, to }) => {
     if (prior !== s) {
       prior = s;
-      launches = s.launches.map((launch) => ({ ...fresh(entry(steps, launch.step), "replaced", launch.epoch), quiet: isQuiet(launch), mayHaveRun: launch.journal !== "fencedNever" }));
+      launches = s.launches.map((launch) => ({
+        ...fresh(entry(steps, launch.step), "replaced", launch.epoch),
+        quiet: isQuiet(launch),
+        mayHaveRun: launch.journal !== "fencedNever",
+      }));
       const current = s.steps.map((step, i) => {
-        const state = step.phase === "continued" ? "failed" : step.phase === "launched" ? "starting" : ["waiting", "due", "restarting"].includes(step.phase) ? "pending" : step.phase;
+        const state =
+          step.phase === "continued"
+            ? "failed"
+            : step.phase === "launched"
+              ? "starting"
+              : ["waiting", "due", "restarting"].includes(step.phase)
+                ? "pending"
+                : step.phase;
         const attempt =
-          step.phase === "launched" ? entry(launches, step.launch) : fresh(entry(steps, i), state === "waiting" || state === "due" || state === "restarting" ? "pending" : state, step.epoch);
-        attempt.state = state === "waiting" || state === "due" || state === "restarting" ? "pending" : state;
+          step.phase === "launched"
+            ? entry(launches, step.launch)
+            : fresh(
+                entry(steps, i),
+                state === "waiting" || state === "due" || state === "restarting"
+                  ? "pending"
+                  : state,
+                step.epoch,
+              );
+        attempt.state =
+          state === "waiting" || state === "due" || state === "restarting" ? "pending" : state;
         attempt.held = step.held;
         attempt.epochConfirmed = step.minEpoch >= step.epoch;
         if (step.phase === "continued") attempt.toleratedBy = { service: "app", id: "model" };
-        if (step.phase !== "launched") attempt.mayHaveRun = s.launches.some((launch) => launch.step === i && launch.epoch === step.epoch && launch.journal !== "fencedNever");
-        if (attempt.mayHaveRun && ["failed", "lost", "stopped"].includes(attempt.state)) attempt.resumeUntil = given.now + 1000;
+        if (step.phase !== "launched")
+          attempt.mayHaveRun = s.launches.some(
+            (launch) =>
+              launch.step === i && launch.epoch === step.epoch && launch.journal !== "fencedNever",
+          );
+        if (attempt.mayHaveRun && ["failed", "lost", "stopped"].includes(attempt.state))
+          attempt.resumeUntil = given.now + 1000;
         return attempt;
       });
       const restarting = s.steps.findIndex((step) => step.phase === "restarting");
-      before = { ...initial, state: runState(s), wantStop: s.wantStop, restarting: steps[restarting], attempts: [...launches.filter((attempt) => !current.includes(attempt)), ...current] };
+      before = {
+        ...initial,
+        state: runState(s),
+        wantStop: s.wantStop,
+        restarting: steps[restarting],
+        attempts: [...launches.filter((attempt) => !current.includes(attempt)), ...current],
+      };
       const actual = runRules
         .buttons(before)
         .filter((button) => button.name !== "resume_step")
@@ -128,7 +207,8 @@ test("replays every run-model move", () => {
       if (launch.journal === "fencedNever") {
         d.event({ is: "never_started", attempt: attempt.id });
         expectedJobs.push({ do: "cleanup", attempt: attempt.id });
-        if (entry(to.steps, i).phase === "due") expectedJobs.push({ do: "look_again", at: given.now + 10_000 });
+        if (entry(to.steps, i).phase === "due")
+          expectedJobs.push({ do: "look_again", at: given.now + 10_000 });
         equal(Boolean(latest(d.facts, step).mayHaveRun), false);
       } else if (launch.docker === "exitOk") {
         d.ended(attempt, "ok");
@@ -136,16 +216,27 @@ test("replays every run-model move", () => {
         d.publish(step);
         d.work("publish", [attempt]);
         d.save(step);
-        expectedJobs.push({ do: "collect", attempt: attempt.id }, { do: "publish", attempt: attempt.id }, { do: "cleanup", attempt: attempt.id });
+        expectedJobs.push(
+          { do: "collect", attempt: attempt.id },
+          { do: "publish", attempt: attempt.id },
+          { do: "cleanup", attempt: attempt.id },
+        );
       } else {
         d.ended(attempt, launch.docker === "exitBad" ? "bad" : "unknown");
-        expectedJobs.push({ do: "expire_resume", attempt: attempt.id, at: given.now + days14 }, { do: "cleanup", attempt: attempt.id });
+        expectedJobs.push(
+          { do: "expire_resume", attempt: attempt.id, at: given.now + days14 },
+          { do: "cleanup", attempt: attempt.id },
+        );
       }
     } else if (name.endsWith("may start again")) {
       d.time();
       for (const suffixStep of steps.slice(i)) {
         for (const old of before.attempts)
-          if (old.step === suffixStep && old.epoch < latest(before, suffixStep).epoch && old.mayHaveRun) {
+          if (
+            old.step === suffixStep &&
+            old.epoch < latest(before, suffixStep).epoch &&
+            old.mayHaveRun
+          ) {
             expectedJobs.push({ do: "release_files", attempt: old.id });
           }
       }
@@ -161,15 +252,26 @@ test("replays every run-model move", () => {
         d.time();
         for (const suffixStep of steps.slice(start)) {
           const old = latest(before, suffixStep);
-          if (["starting", "running", "collecting"].includes(old.state) && old.quiet) expectedJobs.push({ do: "cleanup", attempt: old.id });
+          if (["starting", "running", "collecting"].includes(old.state) && old.quiet)
+            expectedJobs.push({ do: "cleanup", attempt: old.id });
           const reset = latest(d.facts, suffixStep);
           expectedJobs.push({ do: "raise_epoch", attempt: reset.id });
-          equal(reset.resumeFrom, button === "resume_run" && suffixStep === steps[start] && old.resumeUntil !== undefined ? old.id : undefined);
+          equal(
+            reset.resumeFrom,
+            button === "resume_run" && suffixStep === steps[start] && old.resumeUntil !== undefined
+              ? old.id
+              : undefined,
+          );
         }
       }
       const stopped = s.steps.flatMap((p, index) => {
         const launch = s.launches[p.launch];
-        return p.phase === "launched" && launch && !isQuiet(launch) && (button === "stop_run" || (button === "stop_step" && index === i)) ? [entry(launches, p.launch)] : [];
+        return p.phase === "launched" &&
+          launch &&
+          !isQuiet(launch) &&
+          (button === "stop_run" || (button === "stop_step" && index === i))
+          ? [entry(launches, p.launch)]
+          : [];
       });
       expectedJobs.push(...stopped.map((attempt): RunJob => ({ do: "stop", attempt: attempt.id })));
     } else {
@@ -178,12 +280,17 @@ test("replays every run-model move", () => {
       const started = /^docker: (\d+) begins$/.exec(name);
       if (raise) {
         const confirmed = latest(before, entry(steps, Number(raise[1])));
-        if (confirmed.epoch === Number(raise[2])) d.event({ is: "epoch_confirmed", attempt: confirmed.id });
+        if (confirmed.epoch === Number(raise[2]))
+          d.event({ is: "epoch_confirmed", attempt: confirmed.id });
       }
       if (stop) d.event({ is: "stop_confirmed", attempt: entry(launches, Number(stop[1])).id });
       if (started) d.event({ is: "started", attempt: entry(launches, Number(started[1])).id });
       for (const [index, launch] of to.launches.entries()) {
-        if (!isQuiet(entry(s.launches, index)) && isQuiet(launch) && entry(launches, index).state === "replaced") {
+        if (
+          !isQuiet(entry(s.launches, index)) &&
+          isQuiet(launch) &&
+          entry(launches, index).state === "replaced"
+        ) {
           d.event({ is: "quiet", attempt: entry(launches, index).id });
           expectedJobs.push({ do: "cleanup", attempt: entry(launches, index).id });
         }

@@ -44,7 +44,8 @@ export const makeClient: MakeClient = (address, platform) => {
       }
       if (!status?.ok) checked = undefined;
       else if (status.value.api !== API) state.set("update_needed");
-      else if (asked === changes) state.set((signedIn ?? status.value.signedIn) ? "signed_in" : "signed_out");
+      else if (asked === changes)
+        state.set((signedIn ?? status.value.signedIn) ? "signed_in" : "signed_out");
     });
     return checked;
   };
@@ -53,11 +54,17 @@ export const makeClient: MakeClient = (address, platform) => {
     void check();
   };
 
-  const call: Calls["call"] = async <A extends Action>(action: A, input: Operations[A]["in"], request?: string, operation?: { confirm?: string; prepare?: object }) => {
+  const call: Calls["call"] = async <A extends Action>(
+    action: A,
+    input: Operations[A]["in"],
+    request?: string,
+    operation?: { confirm?: string; prepare?: object },
+  ) => {
     await check();
     if (state.now() === "update_needed") return updateNeeded();
     const result = await calls.call(action, input, request, operation);
-    if (result.ok && (action === "inbox.ignore" || action === "inbox.move_back")) views.inboxChanged();
+    if (result.ok && (action === "inbox.ignore" || action === "inbox.move_back"))
+      views.inboxChanged();
     return result;
   };
 
@@ -145,11 +152,19 @@ export const makeClient: MakeClient = (address, platform) => {
     },
     async downloadKnowledge(input) {
       await ready;
-      return platform.download(`${server}${pathOf("knowledge.export")}?input=${encodeURIComponent(JSON.stringify(input))}`, headersOf(proof));
+      return platform.download(
+        `${server}${pathOf("knowledge.export")}?input=${encodeURIComponent(JSON.stringify(input))}`,
+        headersOf(proof),
+      );
     },
     async terminal(id) {
       const socket = await platform.socket(`${server}${terminalPath(id)}`);
-      return { type: (keys) => socket.send(keys), resize: (columns, rows) => socket.send(JSON.stringify({ columns, rows })), shown: socket.received, close: () => socket.close() };
+      return {
+        type: (keys) => socket.send(keys),
+        resize: (columns, rows) => socket.send(JSON.stringify({ columns, rows })),
+        shown: socket.received,
+        close: () => socket.close(),
+      };
     },
   };
 

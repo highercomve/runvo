@@ -1,6 +1,11 @@
 import type { Client } from "@runvo/client";
 import { type ToolName, toolLabel } from "@runvo/core";
-import { type BufferLine, extractLinksFromBufferLines, mergeTerminalLinks, showHiddenChars } from "@runvo/screens";
+import {
+  type BufferLine,
+  extractLinksFromBufferLines,
+  mergeTerminalLinks,
+  showHiddenChars,
+} from "@runvo/screens";
 import { useEffect, useRef, useState } from "react";
 import { PageShell } from "./components";
 
@@ -34,10 +39,16 @@ function readBuffer(term: import("@xterm/xterm").Terminal): BufferLine[] {
   return lines;
 }
 
-/** xterm writes its colours and sizes into `<style>` elements, which our security rules block. A sheet made by our own code may do it. */
+/**
+ * xterm writes its colours and sizes into `<style>` elements, which our security rules block. A
+ * sheet made by our own code may do it.
+ */
 function adoptStyles(host: HTMLElement): () => void {
   const sheet = new CSSStyleSheet();
-  const copy = () => sheet.replaceSync([...host.querySelectorAll("style")].map((style) => style.textContent).join("\n"));
+  const copy = () =>
+    sheet.replaceSync(
+      [...host.querySelectorAll("style")].map((style) => style.textContent).join("\n"),
+    );
   copy();
   const changes = new MutationObserver(copy);
   changes.observe(host, { childList: true, subtree: true, characterData: true });
@@ -48,7 +59,14 @@ function adoptStyles(host: HTMLElement): () => void {
   };
 }
 
-type TerminalProps = { client: Client; terminalId: string; onBack(): void; tool?: ToolName; agent?: string };
+type TerminalProps = {
+  client: Client;
+  terminalId: string;
+  onBack(): void;
+  tool?: ToolName;
+  agent?: string;
+};
+
 export function TerminalSignInPage({ onHome, ...terminal }: TerminalProps & { onHome(): void }) {
   const back = terminal.tool ? "Tools" : "Agents";
   return (
@@ -57,7 +75,11 @@ export function TerminalSignInPage({ onHome, ...terminal }: TerminalProps & { on
       breadcrumbs={
         <>
           <span>/</span>
-          <button type="button" className="cursor-pointer hover:underline" onClick={terminal.onBack}>
+          <button
+            type="button"
+            className="cursor-pointer hover:underline"
+            onClick={terminal.onBack}
+          >
             {back}
           </button>
           <span>/</span>
@@ -99,7 +121,11 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
     const refresh = () => {
       if (!term) return;
       const lines = readBuffer(term);
-      setCode(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(lines.map((line) => (line.isWrapped ? "" : "\n") + line.text).join(""))?.[0]);
+      setCode(
+        /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(
+          lines.map((line) => (line.isWrapped ? "" : "\n") + line.text).join(""),
+        )?.[0],
+      );
       const found = extractLinksFromBufferLines(lines);
       if (found.length === 0) return;
       setLinks((prev) => mergeTerminalLinks(prev, found, 2));
@@ -180,13 +206,18 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
 
     const start = async () => {
       // Load xterm and its fit addon only on this page.
-      const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css")]);
+      const [{ Terminal }, { FitAddon }] = await Promise.all([
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+        import("@xterm/xterm/css/xterm.css"),
+      ]);
       if (disposed || !hostRef.current) return;
 
       term = new Terminal({
         cursorBlink: true,
         fontSize: 14,
-        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+        fontFamily:
+          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
         convertEol: true,
       });
       fitAddon = new FitAddon();
@@ -195,8 +226,11 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
       forgetStyles = adoptStyles(hostRef.current);
       fitAddon.fit();
 
-      // People press Ctrl-C to copy the code. It must not end the sign-in: the button below does that. The browser still copies the selection.
-      term.attachCustomKeyEventHandler((event) => !(event.ctrlKey && event.key.toLowerCase() === "c"));
+      // People press Ctrl-C to copy the code. It must not end the sign-in: the button below does
+      // that. The browser still copies the selection.
+      term.attachCustomKeyEventHandler(
+        (event) => !(event.ctrlKey && event.key.toLowerCase() === "c"),
+      );
       term.onData((data) => {
         // Never store or log anything typed here.
         sendRef.current(encoder.encode(data));
@@ -266,7 +300,9 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">{tool ? `${toolLabel(tool)} sign-in` : `${agent ?? "Agent"} sign-in`}</h1>
+          <h1 className="text-xl font-bold tracking-tight">
+            {tool ? `${toolLabel(tool)} sign-in` : `${agent ?? "Agent"} sign-in`}
+          </h1>
           <p className="text-xs" style={{ color: "var(--muted)" }}>
             Nothing typed or shown here is stored or logged.
           </p>
@@ -276,10 +312,22 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
           className="text-xs font-semibold px-2.5 py-1 rounded-full border"
           style={
             status === "connected"
-              ? { backgroundColor: "var(--good-soft)", color: "var(--good)", borderColor: "var(--good)" }
+              ? {
+                  backgroundColor: "var(--good-soft)",
+                  color: "var(--good)",
+                  borderColor: "var(--good)",
+                }
               : status === "ended"
-                ? { backgroundColor: "var(--quiet-soft)", color: "var(--quiet)", borderColor: "var(--line)" }
-                : { backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }
+                ? {
+                    backgroundColor: "var(--quiet-soft)",
+                    color: "var(--quiet)",
+                    borderColor: "var(--line)",
+                  }
+                : {
+                    backgroundColor: "var(--asks-soft)",
+                    color: "var(--asks-ink)",
+                    borderColor: "var(--asks)",
+                  }
           }
         >
           {statusText}
@@ -289,7 +337,8 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
       {status === "ended" ? (
         <div className="card p-4 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm font-medium">
-            The sign-in terminal ended. Check {back} to see whether it worked. If you had not finished on the other page yet, start again: the old code no longer works.
+            The sign-in terminal ended. Check {back} to see whether it worked. If you had not
+            finished on the other page yet, start again: the old code no longer works.
           </p>
           <button type="button" className="btn btn-primary min-h-[44px] shrink-0" onClick={onBack}>
             Back to {back}
@@ -321,24 +370,46 @@ export function TerminalSignIn({ client, terminalId, onBack, tool, agent }: Term
           </div>
           <div className="flex flex-col gap-2">
             {links.map((url) => (
-              <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="btn btn-primary min-h-[44px] justify-start text-sm break-all no-underline">
-                Open {showHiddenChars(url.length > 60 ? `${url.slice(0, 45)}…${url.slice(-10)}` : url)}
+              <a
+                key={url}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary min-h-[44px] justify-start text-sm break-all no-underline"
+              >
+                Open{" "}
+                {showHiddenChars(url.length > 60 ? `${url.slice(0, 45)}…${url.slice(-10)}` : url)}
               </a>
             ))}
           </div>
         </section>
       ) : null}
 
-      <section className="card p-2 overflow-hidden" style={{ backgroundColor: "#000000" }} aria-label="Sign-in terminal">
+      <section
+        className="card p-2 overflow-hidden"
+        style={{ backgroundColor: "#000000" }}
+        aria-label="Sign-in terminal"
+      >
         <div ref={hostRef} className="w-full h-[360px] sm:h-[440px]" />
       </section>
 
       <div className="flex flex-wrap gap-2" role="toolbar" aria-label="Terminal keys">
-        <button type="button" className="btn min-h-[44px] min-w-[44px]" disabled={status !== "connected"} onClick={() => void pasteFromClipboard()}>
+        <button
+          type="button"
+          className="btn min-h-[44px] min-w-[44px]"
+          disabled={status !== "connected"}
+          onClick={() => void pasteFromClipboard()}
+        >
           Paste
         </button>
         {KEYS.filter((item) => tool || item.label !== "Ctrl-D").map((item) => (
-          <button key={item.label} type="button" className="btn min-h-[44px] min-w-[44px]" aria-label={item.aria} onClick={() => sendKey(item.seq)}>
+          <button
+            key={item.label}
+            type="button"
+            className="btn min-h-[44px] min-w-[44px]"
+            aria-label={item.aria}
+            onClick={() => sendKey(item.seq)}
+          >
             {item.label}
           </button>
         ))}

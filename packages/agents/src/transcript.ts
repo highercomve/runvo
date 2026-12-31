@@ -2,12 +2,20 @@ import StreamJson from "stream-json";
 
 type Fields = { [key: string]: Selection };
 type Selection = true | Fields | [Fields, (item: unknown) => string | undefined];
-type Frame = { select?: Selection; value?: Record<string, unknown> | Map<string, unknown>; key?: string };
+
+type Frame = {
+  select?: Selection;
+  value?: Record<string, unknown> | Map<string, unknown>;
+  key?: string;
+};
 
 const SHORT = 1024;
 
 /** Read one JSON object per complete line, keeping just the selected metadata. */
-export async function* transcript(pieces: AsyncIterable<Uint8Array>, selection: Fields): AsyncGenerator<unknown> {
+export async function* transcript(
+  pieces: AsyncIterable<Uint8Array>,
+  selection: Fields,
+): AsyncGenerator<unknown> {
   const parser = StreamJson.parser({ jsonStreaming: true, packValues: false });
   const stack: Frame[] = [];
   let scalar = "";
@@ -19,9 +27,16 @@ export async function* transcript(pieces: AsyncIterable<Uint8Array>, selection: 
   const selected = (): Selection | undefined => {
     const frame = stack.at(-1);
     if (!frame) return selection;
-    if (frame.value instanceof Map) return Array.isArray(frame.select) ? frame.select[0] : undefined;
+    if (frame.value instanceof Map)
+      return Array.isArray(frame.select) ? frame.select[0] : undefined;
     const fields = frame.select;
-    return frame.key !== undefined && fields && fields !== true && !Array.isArray(fields) && Object.hasOwn(fields, frame.key) ? fields[frame.key] : undefined;
+    return frame.key !== undefined &&
+      fields &&
+      fields !== true &&
+      !Array.isArray(fields) &&
+      Object.hasOwn(fields, frame.key)
+      ? fields[frame.key]
+      : undefined;
   };
   const put = (value: unknown) => {
     const frame = stack.at(-1);
@@ -47,14 +62,16 @@ export async function* transcript(pieces: AsyncIterable<Uint8Array>, selection: 
           return;
         }
         const select = selected();
-        const value: Frame["value"] = select && (token.name === "startArray" ? new Map() : Object.create(null));
+        const value: Frame["value"] =
+          select && (token.name === "startArray" ? new Map() : Object.create(null));
         stack.push({ select, value });
         break;
       }
       case "endObject":
       case "endArray": {
         const frame = stack.pop();
-        if (frame?.value !== undefined) put(frame.value instanceof Map ? [...frame.value.values()] : frame.value);
+        if (frame?.value !== undefined)
+          put(frame.value instanceof Map ? [...frame.value.values()] : frame.value);
         break;
       }
       case "startKey":
@@ -64,7 +81,8 @@ export async function* transcript(pieces: AsyncIterable<Uint8Array>, selection: 
         break;
       case "stringChunk":
       case "numberChunk":
-        if (typeof token.value === "string" && scalar.length < SHORT) scalar += token.value.slice(0, SHORT - scalar.length);
+        if (typeof token.value === "string" && scalar.length < SHORT)
+          scalar += token.value.slice(0, SHORT - scalar.length);
         break;
       case "endKey": {
         const frame = stack.at(-1);
@@ -82,10 +100,14 @@ export async function* transcript(pieces: AsyncIterable<Uint8Array>, selection: 
     }
   });
 
-  const write = (piece: Uint8Array) => new Promise<void>((resolve, reject) => parser.write(piece, (error) => (error ? reject(error) : resolve())));
+  const write = (piece: Uint8Array) =>
+    new Promise<void>((resolve, reject) =>
+      parser.write(piece, (error) => (error ? reject(error) : resolve())),
+    );
   try {
     for await (const bytes of pieces) {
-      // Bound the work before the deadline timer can run, even if the source supplies a large chunk.
+      // Bound the work before the deadline timer can run, even if the source supplies a large
+      // chunk.
       for (let offset = 0; offset < bytes.length; offset += 64 * 1024) {
         const piece = bytes.subarray(offset, offset + 64 * 1024);
         let from = 0;

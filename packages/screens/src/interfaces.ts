@@ -7,7 +7,11 @@ import type * as c from "@runvo/core";
 export interface Screen<State> extends Watched<State> {
   close(): void;
 }
-export type OpenScreen<Input, S extends Screen<unknown>> = (client: Client, device: Device, input: Input) => S;
+export type OpenScreen<Input, S extends Screen<unknown>> = (
+  client: Client,
+  device: Device,
+  input: Input,
+) => S;
 /** What only the device can do. */
 export interface Device {
   openLink(url: string): void;
@@ -66,7 +70,11 @@ export interface HomeScreen
     connection: "connected" | "connecting" | "offline";
     problems: c.Problem[];
   }> {
-  pause(on: boolean, project?: c.ProjectId, options?: { until?: c.Time; note?: string }): Promise<void>;
+  pause(
+    on: boolean,
+    project?: c.ProjectId,
+    options?: { until?: c.Time; note?: string },
+  ): Promise<void>;
   stopEverything(): Promise<void>;
   setGettingStartedHidden(hidden: boolean): Promise<void>;
   runExample(): Promise<c.Result<{ run?: c.RunId; waitsFor?: c.AskId; checking?: string }>>;
@@ -74,7 +82,14 @@ export interface HomeScreen
 /** One row per item, a group's steps side by side. The same drawing for the editor and the run page. */
 export type Drawing = {
   rows: {
-    steps: { name: c.StepName; type: c.Step["type"]; title: string; problems: c.Problem[]; state?: api.StepView["state"]; changed?: boolean }[];
+    steps: {
+      name: c.StepName;
+      type: c.Step["type"];
+      title: string;
+      problems: c.Problem[];
+      state?: api.StepView["state"];
+      changed?: boolean;
+    }[];
     group?: c.StepName;
     fixes?: { name: c.StepName; rounds: number }[];
     repairOf?: c.StepName;
@@ -102,10 +117,22 @@ export type Field = FieldBase &
         onLimit?: c.OnModelLimit;
         draft?: { levels: c.ModelLevels; unchecked: string[] };
       }
-    | { kind: "condition"; value: c.Condition | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
+    | {
+        kind: "condition";
+        value: c.Condition | Record<string, unknown> | undefined;
+        choices: Loaded<api.Choice[]>;
+      }
     | { kind: "choice"; value: string | undefined; choices: Loaded<api.Choice[]> }
-    | { kind: "inputs"; value: c.Pipeline["inputs"] | Record<string, unknown> | undefined; choices: Loaded<api.Choice[]> }
-    | { kind: "pairs"; value: Record<string, string> | Record<string, unknown> | undefined; choices?: never }
+    | {
+        kind: "inputs";
+        value: c.Pipeline["inputs"] | Record<string, unknown> | undefined;
+        choices: Loaded<api.Choice[]>;
+      }
+    | {
+        kind: "pairs";
+        value: Record<string, string> | Record<string, unknown> | undefined;
+        choices?: never;
+      }
     | { kind: "list"; value: string[] | unknown[] | undefined; choices?: never }
     | { kind: "switch"; value: boolean | undefined; choices?: never }
     | { kind: "text" | "code" | "number"; value: unknown; choices?: never }
@@ -153,14 +180,35 @@ export interface EditorScreen
   saveAnyway(): Promise<c.Result<c.PipelineId>>;
   save(): Promise<c.Result<c.PipelineId>>;
 }
-export interface RunScreen extends Screen<{ run: Loaded<api.RunView>; drawing: Drawing; picked?: c.StepName; confirm?: { button: c.Button; text: string }; problems: c.Problem[] }> {
+export interface RunScreen
+  extends Screen<{
+    run: Loaded<api.RunView>;
+    drawing: Drawing;
+    picked?: c.StepName;
+    confirm?: { button: c.Button; text: string };
+    problems: c.Problem[];
+  }> {
   pick(step?: c.StepName): void;
   press(button: c.Button, basis: string, sendAgain?: boolean, nextModel?: c.ModelChoice): void;
   repair(step: c.StepName, basis: string, choice: c.RepairChoice): Promise<c.Result<null>>;
-  explain(step: c.StepName, attempt: c.AttemptId, stop?: c.ExecutionId, accept?: c.ExecutionId): Promise<c.Result<null>>;
+  explain(
+    step: c.StepName,
+    attempt: c.AttemptId,
+    stop?: c.ExecutionId,
+    accept?: c.ExecutionId,
+  ): Promise<c.Result<null>>;
   confirm(yes: boolean, sendAgain?: boolean): Promise<c.Result<null>>;
 }
-export interface LogScreen extends Screen<{ lines: c.LogLine[]; follow: boolean; over: boolean; missing?: string; found: number[]; matchIndex: number; loadedTail: boolean }> {
+export interface LogScreen
+  extends Screen<{
+    lines: c.LogLine[];
+    follow: boolean;
+    over: boolean;
+    missing?: string;
+    found: number[];
+    matchIndex: number;
+    loadedTail: boolean;
+  }> {
   follow(on: boolean): void;
   earlier(): void;
   search(words: string): void;
@@ -221,7 +269,16 @@ export interface ActivityScreen
   /** One with everything in it. */
   whole(id: string): Promise<c.Result<c.Activity>>;
 }
-export interface InboxScreen extends Screen<{ asks: Loaded<api.Ask[]>; openCount?: number; picked?: api.Ask; draft: string; busy: boolean; problems: c.Problem[]; notice?: string }> {
+export interface InboxScreen
+  extends Screen<{
+    asks: Loaded<api.Ask[]>;
+    openCount?: number;
+    picked?: api.Ask;
+    draft: string;
+    busy: boolean;
+    problems: c.Problem[];
+    notice?: string;
+  }> {
   pick(id?: c.AskId): void;
   type(text: string): void;
   answer(text?: string): Promise<c.Result<null>>;
@@ -313,19 +370,29 @@ export interface ChatBoxScreen
   accept(account: Pick<MenuAgent, "login" | "candidate">, accept: boolean): Promise<void>;
   signIn(agent: string): Promise<string | undefined>;
 }
-export interface KnowledgeScreen extends Screen<{ entries: Loaded<c.KnowledgeEntry[]>; picked?: c.KnowledgeEntry; marked: c.KnowledgeId[] }> {
+export interface KnowledgeScreen
+  extends Screen<{
+    entries: Loaded<c.KnowledgeEntry[]>;
+    picked?: c.KnowledgeEntry;
+    marked: c.KnowledgeId[];
+  }> {
   search(words: string, state?: c.KnowledgeState): void;
   pick(id?: c.KnowledgeId): void;
   mark(ids: c.KnowledgeId[]): void;
   decide(decision: c.KnowledgeDecision, reason?: string): Promise<c.Result<null>>;
   save(entry: api.Operations["knowledge.save"]["in"]): Promise<c.Result<null>>;
 }
-export interface TriggersScreen extends Screen<{ triggers: Loaded<api.TriggerView[]>; held: Loaded<api.Page<{ id: string; about: string }>> }> {
+export interface TriggersScreen
+  extends Screen<{
+    triggers: Loaded<api.TriggerView[]>;
+    held: Loaded<api.Page<{ id: string; about: string }>>;
+  }> {
   save(trigger: api.Operations["trigger.save"]["in"]): Promise<c.Result<null>>;
   switch(id: c.TriggerId, on: boolean): Promise<void>;
   release(ids: string[], start: boolean): Promise<void>;
 }
-export interface ConnectionsScreen extends Screen<{ connections: Loaded<api.ConnectionView[]>; agents: Loaded<api.AgentView[]> }> {
+export interface ConnectionsScreen
+  extends Screen<{ connections: Loaded<api.ConnectionView[]>; agents: Loaded<api.AgentView[]> }> {
   test(id: string): Promise<void>;
   signIn(what: { agent: c.AgentName } | { tool: string }): Promise<SignInScreen>;
 }
@@ -336,7 +403,8 @@ export interface SignInScreen extends Screen<{ done: boolean; link?: string; pro
 }
 export type SetupStep = "repository" | "work" | "checks" | "models" | "notifications" | "summary";
 export type SetupDraftStore = { get(): string | undefined; set(value: string): void };
-export type SetupDestination = "trusted" | "connection" | "secret" | "login" | "models" | "notifications";
+export type SetupDestination =
+  "trusted" | "connection" | "secret" | "login" | "models" | "notifications";
 export type SetupChangeView = Omit<api.SetupChange, "id"> & {
   label: string;
   statusText: string;
@@ -346,7 +414,12 @@ export type SetupChangeView = Omit<api.SetupChange, "id"> & {
 export type SetupScreenState = {
   inventory: Loaded<api.SetupState>;
   step: SetupStep;
-  steps: { id: SetupStep; name: string; question: string; state: "Done" | "Now" | "Missing" | "To do" }[];
+  steps: {
+    id: SetupStep;
+    name: string;
+    question: string;
+    state: "Done" | "Now" | "Missing" | "To do";
+  }[];
   choices: api.SetupChoices;
   credentials: NonNullable<api.SetupChoices["credentials"]>[];
   models: string[];
@@ -378,12 +451,19 @@ export interface SetupScreen extends Screen<SetupScreenState> {
   /** The page may go away: also keep the commands that the server hasn't answered for yet. */
   leave(): void;
   addCheck(field: "checks" | "validationChecks"): void;
-  editCheck(field: "checks" | "validationChecks", index: number, change?: Partial<NonNullable<api.SetupChoices["checks"]>[number]>): void;
+  editCheck(
+    field: "checks" | "validationChecks",
+    index: number,
+    change?: Partial<NonNullable<api.SetupChoices["checks"]>[number]>,
+  ): void;
 }
 
 /** The words and colours for states, the same everywhere: "unclear", never "lost". */
 export interface Words {
-  state(state: api.StepView["state"] | c.RunState): { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" };
+  state(state: api.StepView["state"] | c.RunState): {
+    label: string;
+    tone: "quiet" | "busy" | "good" | "bad" | "asks";
+  };
   button(button: c.Button): { label: string; explains?: string };
   time(from: c.Time, now: c.Time): string;
 }

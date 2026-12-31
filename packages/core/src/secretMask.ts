@@ -2,7 +2,9 @@ const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 
 function encode(value: string) {
   const escaped = encodeURIComponent(value.replace(/[\uD800-\uDFFF]/gu, "\uFFFD"));
-  const bytes = Uint8Array.from(escaped.match(/%[0-9A-F]{2}|./g) ?? [], (part) => (part.length === 1 ? part.charCodeAt(0) : Number.parseInt(part.slice(1), 16)));
+  const bytes = Uint8Array.from(escaped.match(/%[0-9A-F]{2}|./g) ?? [], (part) =>
+    part.length === 1 ? part.charCodeAt(0) : Number.parseInt(part.slice(1), 16),
+  );
   const base64 = (part: Uint8Array) => {
     let result = "";
     for (let i = 0; i < part.length; i += 3) {
@@ -22,20 +24,32 @@ function encode(value: string) {
     middles.push(middle, url(middle));
   }
   const full = base64(bytes);
-  return { base64: full, base64url: url(full), hex: Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""), middles };
+  return {
+    base64: full,
+    base64url: url(full),
+    hex: Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+    middles,
+  };
 }
 
-/** The spellings in which a value may turn up: as it is, without line ends, in JSON, base64, hex and in addresses. */
+/**
+ * The spellings in which a value may turn up: as it is, without line ends, in JSON, base64, hex and
+ * in addresses.
+ */
 export function secretForms(values: string[]): string[] {
   const found = new Set<string>();
   const add = (value: string) => {
     if (value.length >= 4) found.add(value);
   };
-  const lowerCase = (encoded: string) => encoded.replace(/%[0-9A-F]{2}/g, (part) => part.toLowerCase());
+  const lowerCase = (encoded: string) =>
+    encoded.replace(/%[0-9A-F]{2}/g, (part) => part.toLowerCase());
   for (const value of values) {
     add(value);
     add(JSON.stringify(value).slice(1, -1));
-    const json = JSON.stringify(value).replace(/[^\x20-\x7E]/g, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    const json = JSON.stringify(value).replace(
+      /[^\x20-\x7E]/g,
+      (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
     add(json);
     add(json.slice(1, -1));
     add(encode(json).base64);
@@ -83,8 +97,14 @@ function compile(patterns: string[]) {
   const table = new Int32Array(2 ** bits);
   const last = table.length - 1;
   const placeOf = (state: number, character: number): number => {
-    let place = (Math.imul(state, 0x9e3779b1) ^ Math.imul(character + 1, 0x85ebca6b)) >>> (32 - bits);
-    for (let next = table[place] ?? 0; next !== 0 && (parent[next] !== state || code[next] !== character); next = table[place] ?? 0) place = (place + 1) & last;
+    let place =
+      (Math.imul(state, 0x9e3779b1) ^ Math.imul(character + 1, 0x85ebca6b)) >>> (32 - bits);
+    for (
+      let next = table[place] ?? 0;
+      next !== 0 && (parent[next] !== state || code[next] !== character);
+      next = table[place] ?? 0
+    )
+      place = (place + 1) & last;
     return place;
   };
   for (const pattern of patterns) {
@@ -113,7 +133,9 @@ function compile(patterns: string[]) {
     }
   };
   // Where to go on after a mismatch is known for the shorter beginnings first.
-  const byDepth = new Uint32Array(made).map((_, state) => state).sort((a, b) => (depth[a] ?? 0) - (depth[b] ?? 0));
+  const byDepth = new Uint32Array(made)
+    .map((_, state) => state)
+    .sort((a, b) => (depth[a] ?? 0) - (depth[b] ?? 0));
   for (const state of byDepth) {
     if ((depth[state] ?? 0) < 2) continue;
     const back = move(fail[parent[state] ?? 0] ?? 0, code[state] ?? 0);
@@ -174,7 +196,9 @@ export function compileSecretMask(patterns: string[]) {
           const range = hidden[i];
           if (!range || range.from >= to) break;
           const begin = Math.max(range.from, at);
-          text += piece.text.slice(at - piece.from, begin - piece.from) + "*".repeat(Math.min(range.to, to) - begin);
+          text +=
+            piece.text.slice(at - piece.from, begin - piece.from) +
+            "*".repeat(Math.min(range.to, to) - begin);
           at = Math.min(range.to, to);
           if (range.to <= to) gone++;
         }

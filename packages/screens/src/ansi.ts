@@ -1,7 +1,14 @@
 import { showHiddenChars } from "./text";
 
 const COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
-export type AnsiSpan = { text: string; color?: (typeof COLORS)[number]; bold?: true; dim?: true; underline?: true };
+
+export type AnsiSpan = {
+  text: string;
+  color?: (typeof COLORS)[number];
+  bold?: true;
+  dim?: true;
+  underline?: true;
+};
 
 /** The sequences that move the cursor or clear the screen. They have nothing to say here. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: this is what ANSI codes begin with.
@@ -48,7 +55,8 @@ function next(style: Omit<AnsiSpan, "text">, codes: string): Omit<AnsiSpan, "tex
     else if (code === 22) now = { ...now, bold: undefined, dim: undefined };
     else if (code === 24) now.underline = undefined;
     else if (code === 39) now.color = undefined;
-    else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) now.color = COLORS[code % 10];
+    else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97))
+      now.color = COLORS[code % 10];
     else if (code === 38 || code === 48) {
       const color = numbers[i + 1] === 5 ? (numbers[i + 2] ?? 16) : 16;
       if (code === 38) now.color = color < 16 ? COLORS[color % 8] : undefined;

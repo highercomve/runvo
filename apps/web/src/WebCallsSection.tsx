@@ -7,11 +7,24 @@ import { ProblemsList, preparedDraft, useTriggerTarget } from "./components";
 import { TriggerStart } from "./TriggerStart";
 import { useScreen } from "./useScreen";
 
-type Draft = { item?: TriggerView; rotate?: boolean; on?: boolean; name: string; proof: "bearer" | "hmac"; outside: boolean; paths: Record<string, string> };
+type Draft = {
+  item?: TriggerView;
+  rotate?: boolean;
+  on?: boolean;
+  name: string;
+  proof: "bearer" | "hmac";
+  outside: boolean;
+  paths: Record<string, string>;
+};
+
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
+
 function fieldPath(paths: unknown, name: string): string | undefined {
-  const path = typeof paths === "object" && paths ? Object.getOwnPropertyDescriptor(paths, name)?.value : undefined;
+  const path =
+    typeof paths === "object" && paths
+      ? Object.getOwnPropertyDescriptor(paths, name)?.value
+      : undefined;
   return typeof path === "string" ? path : undefined;
 }
 
@@ -20,7 +33,11 @@ const newSample = (): Sample => Object.create(null);
 const example = { string: "Example", number: 1, boolean: true };
 const shellQuote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
 
-function curl(address: string, settings: TriggerView["settings"], rules: Record<string, InputRule>) {
+function curl(
+  address: string,
+  settings: TriggerView["settings"],
+  rules: Record<string, InputRule>,
+) {
   const payload = newSample();
   for (const [name, rule] of Object.entries(rules)) {
     if (!rule.required || rule.default !== undefined) continue;
@@ -37,7 +54,8 @@ function curl(address: string, settings: TriggerView["settings"], rules: Record<
   }
   const body = shellQuote(JSON.stringify(payload));
   const send = "curl " + shellQuote(address) + " \\\n  -H 'Content-Type: application/json'";
-  if (settings.proof !== "hmac") return send + ' \\\n  -H "Authorization: Bearer $RUNVO_WEB_TOKEN" \\\n  --data-binary ' + body;
+  if (settings.proof !== "hmac")
+    return send + ' \\\n  -H "Authorization: Bearer $RUNVO_WEB_TOKEN" \\\n  --data-binary ' + body;
   return (
     "body=" +
     body +
@@ -47,8 +65,21 @@ function curl(address: string, settings: TriggerView["settings"], rules: Record<
   );
 }
 
-export function WebCallsSection({ client, project, pipeline, inputRules }: { client: Client; project: ProjectId; pipeline: PipelineId; inputRules: Record<string, InputRule> }) {
-  const { screen, state } = useScreen(() => openWebCalls(client, { project, pipeline }), [client, project, pipeline]);
+export function WebCallsSection({
+  client,
+  project,
+  pipeline,
+  inputRules,
+}: {
+  client: Client;
+  project: ProjectId;
+  pipeline: PipelineId;
+  inputRules: Record<string, InputRule>;
+}) {
+  const { screen, state } = useScreen(
+    () => openWebCalls(client, { project, pipeline }),
+    [client, project, pipeline],
+  );
   const [draft, setDraft] = useState<Draft>();
   const [credential, setCredential] = useState<{ value: string; proof: Draft["proof"] }>();
   const [deleteItem, setDeleteItem] = useState<TriggerView>();
@@ -63,7 +94,11 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
     const item = state?.items?.find(({ id }) => id === target);
     if (!item && target !== "http") return;
     const draft = preparedDraft();
-    const parsed = programTriggerSave.safeParse({ ...(typeof draft === "object" && draft), id: item?.id, pipeline }).data;
+    const parsed = programTriggerSave.safeParse({
+      ...(typeof draft === "object" && draft),
+      id: item?.id,
+      pipeline,
+    }).data;
     if (parsed?.kind !== "http") return;
     opened.current = true;
     const { name, proof = "bearer", outside = true, paths = {}, rotate } = parsed.settings;
@@ -106,17 +141,31 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
       },
     });
     if (!result?.ok) return;
-    if (result.value.credential) setCredential({ value: result.value.credential, proof: value.proof });
+    if (result.value.credential)
+      setCredential({ value: result.value.credential, proof: value.proof });
     setDraft(undefined);
   }
 
   async function rotate(item: TriggerView) {
-    const result = await screen?.save({ id: item.id, pipeline, kind: "http", settings: { ...item.settings, rotate: true } });
-    if (result?.ok && result.value.credential) setCredential({ value: result.value.credential, proof: item.settings.proof === "hmac" ? "hmac" : "bearer" });
+    const result = await screen?.save({
+      id: item.id,
+      pipeline,
+      kind: "http",
+      settings: { ...item.settings, rotate: true },
+    });
+    if (result?.ok && result.value.credential)
+      setCredential({
+        value: result.value.credential,
+        proof: item.settings.proof === "hmac" ? "hmac" : "bearer",
+      });
   }
 
   return (
-    <section id="pipeline-http-trigger" aria-label="Web calls" className="card p-5 flex flex-col gap-4 mt-6 min-w-0">
+    <section
+      id="pipeline-http-trigger"
+      aria-label="Web calls"
+      className="card p-5 flex flex-col gap-4 mt-6 min-w-0"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-bold">Web calls</h2>
         {!draft ? (
@@ -126,11 +175,17 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
         ) : null}
       </div>
       <p className="text-xs" style={{ color: "var(--muted)" }}>
-        Send a JSON object. Use the same <code>Idempotency-Key</code> when retrying a call. Without a key, two calls can start two runs.
+        Send a JSON object. Use the same <code>Idempotency-Key</code> when retrying a call. Without
+        a key, two calls can start two runs.
       </p>
       <ProblemsList problems={state?.problems ?? []} />
       {deleteItem ? (
-        <div className="rounded-lg border p-3.5 space-y-2 text-sm" style={border} role="alertdialog" aria-label="Confirm delete web call">
+        <div
+          className="rounded-lg border p-3.5 space-y-2 text-sm"
+          style={border}
+          role="alertdialog"
+          aria-label="Confirm delete web call"
+        >
           <p>Delete web call "{showHiddenChars(String(deleteItem.settings.name))}"?</p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -155,7 +210,10 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
       ) : null}
       {credential ? (
         <div className="rounded-lg border p-3.5 space-y-2 text-sm" style={border} role="status">
-          <p>Copy this {credential.proof === "hmac" ? "signing secret" : "token"} now. Runvo shows it only once.</p>
+          <p>
+            Copy this {credential.proof === "hmac" ? "signing secret" : "token"} now. Runvo shows it
+            only once.
+          </p>
           <code className="block break-all select-all">{credential.value}</code>
           <button type="button" className={button} onClick={() => setCredential(undefined)}>
             Done
@@ -172,26 +230,48 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
             void save(draft);
           }}
         >
-          {draft.rotate && <p className="text-sm">Saving makes a new credential. Existing callers will need to use it.</p>}
+          {draft.rotate && (
+            <p className="text-sm">
+              Saving makes a new credential. Existing callers will need to use it.
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block text-xs font-semibold">
               Name
-              <input required maxLength={100} className="input text-sm" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+              <input
+                required
+                maxLength={100}
+                className="input text-sm"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+              />
             </label>
             <label className="block text-xs font-semibold">
               Caller proof
-              <select className="input text-sm" value={draft.proof} onChange={(e) => setDraft({ ...draft, proof: e.target.value === "hmac" ? "hmac" : "bearer" })}>
+              <select
+                className="input text-sm"
+                value={draft.proof}
+                onChange={(e) =>
+                  setDraft({ ...draft, proof: e.target.value === "hmac" ? "hmac" : "bearer" })
+                }
+              >
                 <option value="bearer">Bearer token</option>
                 <option value="hmac">HMAC-SHA256</option>
               </select>
             </label>
           </div>
           <label className="flex items-center gap-2 text-sm min-h-[44px] sm:min-h-[34px]">
-            <input type="checkbox" className="w-5 h-5" checked={draft.outside} onChange={(e) => setDraft({ ...draft, outside: e.target.checked })} />
+            <input
+              type="checkbox"
+              className="w-5 h-5"
+              checked={draft.outside}
+              onChange={(e) => setDraft({ ...draft, outside: e.target.checked })}
+            />
             Brings outside content
           </label>
           <p className="text-xs" style={{ color: "var(--muted)" }}>
-            Runvo holds outside content for you to discard, so turn this off only for callers that send their own data.
+            Runvo holds outside content for you to discard, so turn this off only for callers that
+            send their own data.
           </p>
           {Object.keys(inputRules).length ? (
             <fieldset className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -203,7 +283,9 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
                     className="input text-sm font-mono"
                     placeholder={name}
                     value={draft.paths[name] ?? ""}
-                    onChange={(e) => setDraft({ ...draft, paths: { ...draft.paths, [name]: e.target.value } })}
+                    onChange={(e) =>
+                      setDraft({ ...draft, paths: { ...draft.paths, [name]: e.target.value } })
+                    }
                   />
                 </label>
               ))}
@@ -225,9 +307,17 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
         </p>
       ) : null}
       {items.map((item) => (
-        <div key={item.id} id={`trigger-${item.id}`} tabIndex={-1} className="rounded-lg border p-3.5 space-y-2.5 min-w-0" style={border}>
+        <div
+          key={item.id}
+          id={`trigger-${item.id}`}
+          tabIndex={-1}
+          className="rounded-lg border p-3.5 space-y-2.5 min-w-0"
+          style={border}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold text-sm break-all">{showHiddenChars(String(item.settings.name))}</h3>
+            <h3 className="font-semibold text-sm break-all">
+              {showHiddenChars(String(item.settings.name))}
+            </h3>
             <div className="flex flex-wrap items-center gap-2">
               <label className="inline-flex items-center gap-2 text-xs min-h-[44px] px-2 sm:min-h-[34px]">
                 <input
@@ -243,10 +333,19 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
               <button type="button" className={button} onClick={() => edit(item)}>
                 Edit
               </button>
-              <button type="button" className={button} disabled={saving} onClick={() => void rotate(item)}>
+              <button
+                type="button"
+                className={button}
+                disabled={saving}
+                onClick={() => void rotate(item)}
+              >
                 {item.settings.proof === "hmac" ? "Make new secret" : "Make new token"}
               </button>
-              <button type="button" className={`${button} btn-danger`} onClick={() => setDeleteItem(item)}>
+              <button
+                type="button"
+                className={`${button} btn-danger`}
+                onClick={() => setDeleteItem(item)}
+              >
                 Delete
               </button>
             </div>
@@ -265,7 +364,11 @@ export function WebCallsSection({ client, project, pipeline, inputRules }: { cli
           {item.calls?.length ? (
             <ul aria-label="Recent and held calls" className="space-y-2 text-xs">
               {item.calls.map((call) => (
-                <TriggerStart key={call.id} call={call} release={(start) => void screen?.release(call.id, start)} />
+                <TriggerStart
+                  key={call.id}
+                  call={call}
+                  release={(start) => void screen?.release(call.id, start)}
+                />
               ))}
             </ul>
           ) : null}

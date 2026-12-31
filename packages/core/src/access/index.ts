@@ -201,10 +201,23 @@ const small: Partial<Record<Action, string[]>> = {
   "trigger.save": ["time", "on"],
 };
 
-/** What a key for chosen projects may do without naming one: these answers contain only its projects, or nothing of any project. */
-const FOR_ANY_KEY: readonly Action[] = ["project.list", "pipeline.list", "pipeline.examples", "run.list", "person.me", "system.status", "system.about", "tool.names"];
+/**
+ * What a key for chosen projects may do without naming one: these answers contain only its
+ * projects, or nothing of any project.
+ */
+const FOR_ANY_KEY: readonly Action[] = [
+  "project.list",
+  "pipeline.list",
+  "pipeline.examples",
+  "run.list",
+  "person.me",
+  "system.status",
+  "system.about",
+  "tool.names",
+];
 
-// A person is the owner or nobody. A service acts only for the owner who set it up, and only from its own entry.
+// A person is the owner or nobody. A service acts only for the owner who set it up, and only from
+// its own entry.
 function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
   if (!owner) return false;
   if ("user" in actor) return actor.user === owner && entry !== "service";
@@ -212,36 +225,89 @@ function isOwners({ actor, entry }: Caller, owner: Subject["owner"]): boolean {
   return entry === (actor.service === "main_agent" ? "main_agent" : "service");
 }
 
-const storageActions: readonly Action[] = ["system.space_to_free", "system.free_up_space", "system.backups", "system.backup_settings", "system.backup_now"];
-const entryOfSetupDenied = ({ entry, key }: Caller) => entry === "main_agent" || (entry === "cli" && !key);
+const storageActions: readonly Action[] = [
+  "system.space_to_free",
+  "system.free_up_space",
+  "system.backups",
+  "system.backup_settings",
+  "system.backup_now",
+];
+
+const entryOfSetupDenied = ({ entry, key }: Caller) =>
+  entry === "main_agent" || (entry === "cli" && !key);
 
 /** For `run.press`, `fields` names the button. */
 function can(caller: Caller, action: Action, on: Subject): Verdict {
   if (caller.key && (action === "inbox.ignore" || action === "inbox.move_back")) return "no";
   if (!isOwners(caller, on.owner)) return "no";
   if (caller.key?.may === "desktop_notifications" || action === "notification.desktop_read") {
-    return caller.entry === "cli" && caller.key?.may === "desktop_notifications" && action === "notification.desktop_read" ? "yes" : "no";
+    return caller.entry === "cli" &&
+      caller.key?.may === "desktop_notifications" &&
+      action === "notification.desktop_read"
+      ? "yes"
+      : "no";
   }
   if (caller.entry === "cli" && caller.key?.may === "use_everything") {
     const key = caller.key;
     if (operationCatalog[action].owner || key.pipelines) return "no";
     if (action === "run.press" && on.fields?.some(runOwnerDecision)) return "no";
     if (key.projects === "all") return "yes";
-    return on.project ? (key.projects.includes(on.project) ? "yes" : "no") : ["project.list", "pipeline.list", "run.list", "person.me"].includes(action) ? "yes" : "no";
+    return on.project
+      ? key.projects.includes(on.project)
+        ? "yes"
+        : "no"
+      : ["project.list", "pipeline.list", "run.list", "person.me"].includes(action)
+        ? "yes"
+        : "no";
   }
   if (action === "project.setup_save" && (caller.key || !("user" in caller.actor))) return "no";
-  if ((action === "project.setup" || action === "project.setup_look" || action === "project.setup_preview") && entryOfSetupDenied(caller)) return "no";
+  if (
+    (action === "project.setup" ||
+      action === "project.setup_look" ||
+      action === "project.setup_preview") &&
+    entryOfSetupDenied(caller)
+  )
+    return "no";
   const { entry } = caller;
-  if (storageActions.includes(action) && (caller.key || (!("user" in caller.actor) && entry !== "main_agent"))) return "no";
-  if (action === "run.press" && on.fields?.some((field) => field === "explain_failure" || field === "stop_explanation" || field === "accept_explanation" || field === "fix_failure"))
-    return !caller.key && "user" in caller.actor && (entry === "app" || entry === "public_app") ? "yes" : "no";
+  if (
+    storageActions.includes(action) &&
+    (caller.key || (!("user" in caller.actor) && entry !== "main_agent"))
+  )
+    return "no";
+  if (
+    action === "run.press" &&
+    on.fields?.some(
+      (field) =>
+        field === "explain_failure" ||
+        field === "stop_explanation" ||
+        field === "accept_explanation" ||
+        field === "fix_failure",
+    )
+  )
+    return !caller.key && "user" in caller.actor && (entry === "app" || entry === "public_app")
+      ? "yes"
+      : "no";
   // "Continue anyway" is an approval: never for a program.
-  if (action === "run.press" && on.fields?.includes("continue_anyway") && (entry === "cli" || entry === "main_agent")) return "no";
+  if (
+    action === "run.press" &&
+    on.fields?.includes("continue_anyway") &&
+    (entry === "cli" || entry === "main_agent")
+  )
+    return "no";
   if (action === "pipeline.propose" && !caller.key?.propose) return "no";
   if (entry === "cli" && caller.key) {
-    if (caller.key.may === "read" && (action === "start.now" || action === "run.press")) return "no";
-    if (caller.key.pipelines && !(on.pipeline ? caller.key.pipelines.includes(on.pipeline) : FOR_ANY_KEY.includes(action))) return "no";
-    if (caller.key.projects !== "all" && !(on.project ? caller.key.projects.includes(on.project) : FOR_ANY_KEY.includes(action))) return "no";
+    if (caller.key.may === "read" && (action === "start.now" || action === "run.press"))
+      return "no";
+    if (
+      caller.key.pipelines &&
+      !(on.pipeline ? caller.key.pipelines.includes(on.pipeline) : FOR_ANY_KEY.includes(action))
+    )
+      return "no";
+    if (
+      caller.key.projects !== "all" &&
+      !(on.project ? caller.key.projects.includes(on.project) : FOR_ANY_KEY.includes(action))
+    )
+      return "no";
   }
   const onlySmall = on.fields?.length && on.fields.every((field) => small[action]?.includes(field));
   if (entry === "main_agent" && onlySmall) return "needs_button";

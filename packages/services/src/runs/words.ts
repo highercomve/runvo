@@ -2,12 +2,18 @@ import type { LogLine } from "@runvo/core";
 import { UNREADABLE } from "../connections";
 
 const SHOWN = 200;
-/** Of a long line only the beginning is kept while it is read: enough that the longest secret (64 KB) that begins in what is shown is whole for the mask. */
+/**
+ * Of a long line only the beginning is kept while it is read: enough that the longest secret (64
+ * KB) that begins in what is shown is whole for the mask.
+ */
 const KEPT = 70_000;
 const COLOURS = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g");
 const VISIBLE = /[^\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
-/** The last line so far in which something can be seen. `open`: what a stream has written of a line that goes on. */
+/**
+ * The last line so far in which something can be seen. `open`: what a stream has written of a line
+ * that goes on.
+ */
 export type LastLine = { open: Record<LogLine["stream"], string>; text: string };
 
 /** `text` is masked. A long line comes in pieces, and a progress bar writes over its own line. */

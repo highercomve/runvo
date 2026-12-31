@@ -30,16 +30,29 @@ export { trustedReposKey } from "./github-repository";
 const CHECK_TIMEOUT_SECONDS = 15 * 60;
 const MAX_CHECK_ATTEMPTS = 3;
 const CHECK_POLL_MS = 1000;
-const OUTSIDE_UNKNOWN = "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.";
+const OUTSIDE_UNKNOWN =
+  "Runvo doesn't know this computer's outside address yet. Run ./start again or enter it.";
 const DISK_LOW = "The disk is nearly full. No new steps start until there is room.";
 
-const heldByPause = (row: Row<"start_requests">): Partial<Row<"start_requests">> => (row.runTrigger ? { runPaused: true } : { httpPaused: true, ...(row.githubEvent && { githubPaused: true }) });
+const heldByPause = (row: Row<"start_requests">): Partial<Row<"start_requests">> =>
+  row.runTrigger
+    ? { runPaused: true }
+    : { httpPaused: true, ...(row.githubEvent && { githubPaused: true }) };
 
 type LaunchSpec = Parameters<Ports["backend"]["launch"]>[0];
 
 function reopenTextReview(row: Row<"start_requests">): Partial<Row<"start_requests">> {
   return row.textConfirmed
-    ? { inputs: {}, textReview: true, textConfirmed: undefined, githubTapped: undefined, checkPublished: false, checkoutFile: undefined, outsideApproved: undefined, pullRef: undefined }
+    ? {
+        inputs: {},
+        textReview: true,
+        textConfirmed: undefined,
+        githubTapped: undefined,
+        checkPublished: false,
+        checkoutFile: undefined,
+        outsideApproved: undefined,
+        pullRef: undefined,
+      }
     : {};
 }
 
@@ -54,9 +67,19 @@ function sourceCheckProblem(output: string | undefined): string {
     .slice(0, 180);
   if (!line) return "The repository ref could not be checked.";
   if (/outside address/i.test(line)) return OUTSIDE_UNKNOWN;
-  if (/remote ref|pathspec|unknown revision|couldn't find.*ref|not a valid ref/i.test(line)) return "There is no such branch or tag in the repository.";
-  if (/repository not found|authentication failed|not found|permission denied|password|username|token/i.test(line)) return "The repository was not found or is private.";
-  if (/could not resolve|network is unreachable|no route to host|failed to connect|couldn't connect|connection timed out/i.test(line))
+  if (/remote ref|pathspec|unknown revision|couldn't find.*ref|not a valid ref/i.test(line))
+    return "There is no such branch or tag in the repository.";
+  if (
+    /repository not found|authentication failed|not found|permission denied|password|username|token/i.test(
+      line,
+    )
+  )
+    return "The repository was not found or is private.";
+  if (
+    /could not resolve|network is unreachable|no route to host|failed to connect|couldn't connect|connection timed out/i.test(
+      line,
+    )
+  )
     return "Runvo could not reach the repository. Check the internet connection.";
   return `The repository ref could not be checked: ${line}`;
 }
@@ -76,7 +99,13 @@ function enqueueCleanup(tx: Tx, execution: ExecutionId, disposition: "saved" | "
   });
 }
 
-function enqueueDeleteFile(tx: Tx, file: FileId, execution?: ExecutionId, owner?: string, epoch?: number): void {
+function enqueueDeleteFile(
+  tx: Tx,
+  file: FileId,
+  execution?: ExecutionId,
+  owner?: string,
+  epoch?: number,
+): void {
   tx.jobs.add({
     key: `delete_check_file:${file}`,
     job: {
@@ -107,20 +136,40 @@ function refuseStart(
   ports.store.change((tx) => {
     const current = tx.table("start_requests").get(id);
     if (current?.state !== "checking") return;
-    const held = (hold || current.textCheck || current.textConfirmed) && (current.httpTrigger || current.runTrigger) && !current.checkStopping && !extra?.checkStopping;
+    const held =
+      (hold || current.textCheck || current.textConfirmed) &&
+      (current.httpTrigger || current.runTrigger) &&
+      !current.checkStopping &&
+      !extra?.checkStopping;
     tx.table("start_requests").replace(current, {
       ...current,
       ...extra,
       ...(held
-        ? { ...reopenTextReview(current), state: "held", reason: problem, ...(outsideCode && outsideHold(tx, current, ports.clock.now(), problem)) }
+        ? {
+            ...reopenTextReview(current),
+            state: "held",
+            reason: problem,
+            ...(outsideCode && outsideHold(tx, current, ports.clock.now(), problem)),
+          }
         : { state: "refused", problem, textConfirmed: undefined }),
     });
     if (current.httpTrigger) changed(tx, ports.clock.now(), "triggers");
-    if (held && !extra?.httpPaused && !extra?.runPaused) recordTriggerTrust(tx, ports.clock, current, false);
+    if (held && !extra?.httpPaused && !extra?.runPaused)
+      recordTriggerTrust(tx, ports.clock, current, false);
     runStartChanged(tx, ports.clock, current);
-    recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "failed", reason: problem });
+    recordScheduleStartResult(tx, ports.clock.now(), current, {
+      outcome: "failed",
+      reason: problem,
+    });
     if (cleanup) enqueueCleanup(tx, cleanup.execution, cleanup.disposition);
-    if (deleteFile) enqueueDeleteFile(tx, deleteFile.file, deleteFile.execution, deleteFile.owner, deleteFile.epoch);
+    if (deleteFile)
+      enqueueDeleteFile(
+        tx,
+        deleteFile.file,
+        deleteFile.execution,
+        deleteFile.owner,
+        deleteFile.epoch,
+      );
     if (tx.table("settings").get("stop_all")) {
       tx.events.add({ at: ports.clock.now(), about: {}, is: "changed", data: { what: "system" } });
     }
@@ -128,7 +177,11 @@ function refuseStart(
 }
 
 /** Runs the saved `cleanup_check` job. Repeatable after any crash. */
-export async function cleanupCheck({ backend }: Pick<Ports, "backend">, execution: ExecutionId, disposition: "saved" | "dropped"): Promise<void> {
+export async function cleanupCheck(
+  { backend }: Pick<Ports, "backend">,
+  execution: ExecutionId,
+  disposition: "saved" | "dropped",
+): Promise<void> {
   await backend.cleanup(execution, disposition, "nothing");
 }
 
@@ -136,7 +189,10 @@ export async function cleanupCheck({ backend }: Pick<Ports, "backend">, executio
  * Runs the saved `delete_check_file` job.
  * Fences the owner epoch and waits until the execution is quiet so it can never overtake a `publish` in flight.
  */
-export async function deleteCheckFile({ backend }: Pick<Ports, "backend">, job: { file: FileId; execution?: ExecutionId; owner?: string; epoch?: number }): Promise<void> {
+export async function deleteCheckFile(
+  { backend }: Pick<Ports, "backend">,
+  job: { file: FileId; execution?: ExecutionId; owner?: string; epoch?: number },
+): Promise<void> {
   if (job.owner && job.epoch !== undefined) {
     await backend.raise_epoch({ owner: job.owner, epoch: job.epoch + 1 });
   }
@@ -153,10 +209,19 @@ export async function deleteCheckFile({ backend }: Pick<Ports, "backend">, job: 
 
 /** Marks checking start requests as stopping (all, or for one pipeline), enqueues deletion of any reserved file, and wakes `check_start`. */
 export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId): void {
-  const rows = pipeline ? tx.table("start_requests").find({ pipeline }) : tx.table("start_requests").find();
+  const rows = pipeline
+    ? tx.table("start_requests").find({ pipeline })
+    : tx.table("start_requests").find();
   for (const row of rows) {
-    if ((row.state === "held" && (!pipeline || row.httpTrigger || row.runTrigger)) || row.state === "pending") {
-      tx.table("start_requests").replace(row, { ...row, state: "refused", problem: pipeline ? "The pipeline was deleted." : "Stopped." });
+    if (
+      (row.state === "held" && (!pipeline || row.httpTrigger || row.runTrigger)) ||
+      row.state === "pending"
+    ) {
+      tx.table("start_requests").replace(row, {
+        ...row,
+        state: "refused",
+        problem: pipeline ? "The pipeline was deleted." : "Stopped.",
+      });
       if (row.httpTrigger) changed(tx, clock.now(), "triggers");
       runStartChanged(tx, clock, row);
       continue;
@@ -174,13 +239,23 @@ export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId):
       if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile);
     } else if (!row.checkStopping) {
       tx.table("start_requests").replace(row, { ...row, checkStopping: true });
-      if (row.checkoutFile) enqueueDeleteFile(tx, row.checkoutFile, row.checkExecution, checkOwner(row, "checkout"), row.checkTry ?? 1);
+      if (row.checkoutFile)
+        enqueueDeleteFile(
+          tx,
+          row.checkoutFile,
+          row.checkExecution,
+          checkOwner(row, "checkout"),
+          row.checkTry ?? 1,
+        );
       scheduleCheck(tx, clock, row.id, 0);
     }
   }
 }
 
-function checkOwner(req: Pick<Row<"start_requests">, "id" | "checkRound">, step: "source_check" | "checkout") {
+function checkOwner(
+  req: Pick<Row<"start_requests">, "id" | "checkRound">,
+  step: "source_check" | "checkout",
+) {
   return req.checkRound ? `${req.id}/${step}/${req.checkRound}` : `${req.id}/${step}`;
 }
 
@@ -226,16 +301,25 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     if (req?.state !== "checking") return undefined;
     const pipeline = tx.table("pipelines").get(req.pipeline);
     const saved = pipeline && tx.table("pipeline_versions").get(`${req.pipeline}/${req.version}`);
-    const trusted = pipeline ? tx.table("settings").get(trustedReposKey(pipeline.project))?.value : undefined;
+    const trusted = pipeline
+      ? tx.table("settings").get(trustedReposKey(pipeline.project))?.value
+      : undefined;
     return { req, pipeline, saved, trusted };
   });
   if (!loaded) return;
   const { req, pipeline, saved, trusted } = loaded;
-  const stopping = Boolean(req.checkStopping || !pipeline || pipeline.removedAt !== undefined || !saved);
+  const stopping = Boolean(
+    req.checkStopping || !pipeline || pipeline.removedAt !== undefined || !saved,
+  );
   const trust = trustRules.of(req.origin);
   const outside = !!req.outside && (req.outsideApproved === true || !!req.textCheck);
-  const hold = !outside && !stopping && !!(req.httpTrigger || req.runTrigger) && trust.trust !== "trusted";
-  const stopReason = hold ? trust.because : !pipeline || pipeline.removedAt !== undefined ? "The pipeline was deleted." : (req.problem ?? "Stopped.");
+  const hold =
+    !outside && !stopping && !!(req.httpTrigger || req.runTrigger) && trust.trust !== "trusted";
+  const stopReason = hold
+    ? trust.because
+    : !pipeline || pipeline.removedAt !== undefined
+      ? "The pipeline was deleted."
+      : (req.problem ?? "Stopped.");
 
   if (stopping || hold || !saved) {
     if (req.checkExecution) {
@@ -261,14 +345,33 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     );
   }
 
-  if ((req.httpTrigger || req.runTrigger) && req.untapped && !req.checkExecution && pipeline && services.system.pausedAt(pipeline.project, clock.now()))
-    return refuseStart(ports, startId, "Runvo was paused.", heldByPause(req), undefined, undefined, true);
+  if (
+    (req.httpTrigger || req.runTrigger) &&
+    req.untapped &&
+    !req.checkExecution &&
+    pipeline &&
+    services.system.pausedAt(pipeline.project, clock.now())
+  )
+    return refuseStart(
+      ports,
+      startId,
+      "Runvo was paused.",
+      heldByPause(req),
+      undefined,
+      undefined,
+      true,
+    );
 
   const repoUrl = req.repo;
   const ref = req.ref;
   if (!repoUrl || !ref) return refuseStart(ports, startId, "The repository or ref is missing.");
   const parsed = parseRepoUrl(repoUrl);
-  if (!parsed.ok) return refuseStart(ports, startId, parsed.problems[0]?.text ?? "The repository URL is invalid.");
+  if (!parsed.ok)
+    return refuseStart(
+      ports,
+      startId,
+      parsed.problems[0]?.text ?? "The repository URL is invalid.",
+    );
   if (!isValidGitRef(ref)) return refuseStart(ports, startId, "The repository ref is invalid.");
 
   if ((!outside || req.pull?.fork) && !isTrustedRepo(trusted, parsed.value.url, req)) {
@@ -277,7 +380,16 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       code: { repositoryListed: false, sameRepository: true, onBranch: false },
       text: req.origin.text,
     });
-    return refuseStart(ports, startId, verdict.because, undefined, undefined, undefined, true, !outside);
+    return refuseStart(
+      ports,
+      startId,
+      verdict.because,
+      undefined,
+      undefined,
+      undefined,
+      true,
+      !outside,
+    );
   }
 
   if (req.checkPublished && req.commit && req.checkoutFile) {
@@ -308,14 +420,24 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     });
   }
 
-  const env: Record<string, string> = step === "source_check" ? { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_REF: ref } : { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_COMMIT: req.commit ?? "" };
+  const env: Record<string, string> =
+    step === "source_check"
+      ? { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_REF: ref }
+      : { RUNVO_GIT_URL: parsed.value.url, RUNVO_GIT_COMMIT: req.commit ?? "" };
   if (step === "checkout" && req.outsideApproved) {
     if (req.pullRef) env.RUNVO_GIT_PULL_REF = req.pullRef;
     else if (!isCommitSha(ref)) env.RUNVO_GIT_REF = ref;
   }
   const spec = buildSpec(req, step, execution, attempt, parsed.value.host, env);
   if (req.connection) {
-    const selected = store.read((tx) => services.connections.forCheckout(tx, req.connection ?? "", new URL(parsed.value.url).origin, req.connectionVersion));
+    const selected = store.read((tx) =>
+      services.connections.forCheckout(
+        tx,
+        req.connection ?? "",
+        new URL(parsed.value.url).origin,
+        req.connectionVersion,
+      ),
+    );
     if (!selected.ok || selected.value.id !== req.connectionId) {
       // An earlier request may have arrived although its answer was lost.
       await backend.stop(execution, "cancelled");
@@ -327,18 +449,35 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         { execution, disposition: "dropped" },
       );
     }
-    spec.secrets = [{ id: selected.value.id, version: selected.value.version, as: "RUNVO_GIT_TOKEN", value: selected.value.value }];
+    spec.secrets = [
+      {
+        id: selected.value.id,
+        version: selected.value.version,
+        as: "RUNVO_GIT_TOKEN",
+        value: selected.value.value,
+      },
+    ];
   }
 
   if (!admitted) {
     // Looked at every minute, so that a stop doesn't wait for the end of the limit.
     const waitForLimit = (until: number) =>
       store.change((tx) => {
-        updateRequest(tx, startId, { limitedUntil: until, reason: "GitHub’s request limit is reached. Runvo tries again by itself." });
+        updateRequest(tx, startId, {
+          limitedUntil: until,
+          reason: "GitHub’s request limit is reached. Runvo tries again by itself.",
+        });
         scheduleCheck(tx, clock, startId, Math.min(until - clock.now(), MINUTE));
       });
     if (req.limitedUntil && req.limitedUntil > clock.now()) return waitForLimit(req.limitedUntil);
-    const repositoryProblem = await checkPinnedRepository(services, ports, trusted, repoUrl, req, spec.secrets[0]?.value);
+    const repositoryProblem = await checkPinnedRepository(
+      services,
+      ports,
+      trusted,
+      repoUrl,
+      req,
+      spec.secrets[0]?.value,
+    );
     if (repositoryProblem?.until) return waitForLimit(repositoryProblem.until);
     if (repositoryProblem) {
       await backend.stop(execution, "cancelled");
@@ -346,7 +485,11 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         ports,
         startId,
         `${providerName(repositoryProblem.provider)} did not verify the trusted repository.`,
-        { checkExecution: undefined, checkAdmitted: false, ...(req.githubEvent && repositoryProblem.unavailable && { githubPaused: true }) },
+        {
+          checkExecution: undefined,
+          checkAdmitted: false,
+          ...(req.githubEvent && repositoryProblem.unavailable && { githubPaused: true }),
+        },
         { execution, disposition: "dropped" },
         undefined,
         true,
@@ -357,7 +500,8 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       launched = await backend.launch(spec);
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("outside address yet")) {
-        if (req.connection) throw new Error("The private repository check could not reach the runner.");
+        if (req.connection)
+          throw new Error("The private repository check could not reach the runner.");
         throw error;
       }
       store.change((tx) => {
@@ -381,7 +525,11 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         });
         return;
       }
-      return refuseStart(ports, startId, `The ${step === "source_check" ? "source check" : "checkout"} could not start: ${launched.why}.`);
+      return refuseStart(
+        ports,
+        startId,
+        `The ${step === "source_check" ? "source check" : "checkout"} could not start: ${launched.why}.`,
+      );
     }
     // Item 7: if the runner returned a different execution id (restored older DB) or already cleaned it, lock the app.
     if (launched.facts && launched.facts.execution !== execution) {
@@ -395,8 +543,20 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       return refuseStart(ports, startId, why, { checkExecution: undefined, checkAdmitted: false });
     }
     store.change((tx) => {
-      updateRequest(tx, startId, { checkAdmitted: true, reason: undefined, limitedUntil: undefined });
-      scheduleCheck(tx, clock, startId, launched.facts && (launched.facts.state === "over" || launched.facts.state === "never_started") ? 0 : CHECK_POLL_MS);
+      updateRequest(tx, startId, {
+        checkAdmitted: true,
+        reason: undefined,
+        limitedUntil: undefined,
+      });
+      scheduleCheck(
+        tx,
+        clock,
+        startId,
+        launched.facts &&
+          (launched.facts.state === "over" || launched.facts.state === "never_started")
+          ? 0
+          : CHECK_POLL_MS,
+      );
     });
     return;
   }
@@ -416,7 +576,12 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   if (facts.state === "never_started" && facts.why === "Runvo is being updated.") {
     store.change((tx) => {
       const current = tx.table("start_requests").get(startId);
-      if (current?.state !== "checking" || current.checkStopping || current.checkExecution !== execution) return;
+      if (
+        current?.state !== "checking" ||
+        current.checkStopping ||
+        current.checkExecution !== execution
+      )
+        return;
       enqueueCleanup(tx, execution, "dropped");
       updateRequest(tx, startId, {
         checkExecution: clock.newId() as ExecutionId,
@@ -449,12 +614,21 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         return;
       }
       const lines: string[] = [];
-      if (facts.state === "over") for await (const line of backend.read_log(execution, 0)) if (line.stream === "err") lines.push(line.text);
-      const raw = lines.at(-1) ?? (facts.state === "over" && facts.ending?.known && !facts.ending.success ? facts.ending.reason : undefined) ?? facts.why;
+      if (facts.state === "over")
+        for await (const line of backend.read_log(execution, 0))
+          if (line.stream === "err") lines.push(line.text);
+      const raw =
+        lines.at(-1) ??
+        (facts.state === "over" && facts.ending?.known && !facts.ending.success
+          ? facts.ending.reason
+          : undefined) ??
+        facts.why;
       return refuseStart(
         ports,
         startId,
-        req.connection ? "The private repository could not be checked. Check its address and connection." : sourceCheckProblem(raw),
+        req.connection
+          ? "The private repository could not be checked. Check its address and connection."
+          : sourceCheckProblem(raw),
         { checkExecution: undefined, checkAdmitted: false },
         { execution, disposition: "dropped" },
       );
@@ -467,7 +641,13 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     }
     const checked = parseSourceCheckResult(lines);
     if (checked && isCommitSha(ref) && checked.commit !== ref) {
-      return refuseStart(ports, startId, "The resolved commit does not match the requested commit.", { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "saved" });
+      return refuseStart(
+        ports,
+        startId,
+        "The resolved commit does not match the requested commit.",
+        { checkExecution: undefined, checkAdmitted: false },
+        { execution, disposition: "saved" },
+      );
     }
     const verdict = trustRules.of({
       starter: req.origin.starter,
@@ -479,7 +659,11 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         ports,
         startId,
         verdict.because,
-        { ...(checked && { commit: checked.commit }), checkExecution: undefined, checkAdmitted: false },
+        {
+          ...(checked && { commit: checked.commit }),
+          checkExecution: undefined,
+          checkAdmitted: false,
+        },
         { execution, disposition: "saved" },
         undefined,
         true,
@@ -492,7 +676,11 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
         ports,
         startId,
         "The workspace ref moved during the code check. Read the event again.",
-        { textCheck: { key: approvedRef.key, commit: checked.commit }, checkExecution: undefined, checkAdmitted: false },
+        {
+          textCheck: { key: approvedRef.key, commit: checked.commit },
+          checkExecution: undefined,
+          checkAdmitted: false,
+        },
         { execution, disposition: "saved" },
       );
     }
@@ -516,7 +704,13 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
       tx.table("start_requests").replace(current, {
         ...current,
         commit: checked.commit,
-        ...(current.httpTrigger && !current.outsideApproved && { origin: { ...current.origin, code: { repositoryListed: true, sameRepository: true, onBranch: true } } }),
+        ...(current.httpTrigger &&
+          !current.outsideApproved && {
+            origin: {
+              ...current.origin,
+              code: { repositoryListed: true, sameRepository: true, onBranch: true },
+            },
+          }),
         checkStep: "checkout",
         checkTry: 1,
         checkExecution: clock.newId() as ExecutionId,
@@ -532,12 +726,17 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
   // step === "checkout"
   if (facts.state === "over" && facts.ending?.known && facts.ending.success) {
     if (!checkoutFile) throw new Error("checkoutFile must be reserved before publish");
-    const published = await backend.publish(execution, checkoutFile, { owner: spec.owner, epoch: spec.epoch });
+    const published = await backend.publish(execution, checkoutFile, {
+      owner: spec.owner,
+      epoch: spec.epoch,
+    });
     if (!published.ok) {
       return refuseStart(
         ports,
         startId,
-        req.connection ? "The private repository could not be saved." : (published.problems[0]?.text ?? "The checked-out files could not be saved."),
+        req.connection
+          ? "The private repository could not be saved."
+          : (published.problems[0]?.text ?? "The checked-out files could not be saved."),
         { checkExecution: undefined, checkAdmitted: false },
         { execution, disposition: "dropped" },
         { file: checkoutFile, execution, owner: spec.owner, epoch: spec.epoch },
@@ -579,57 +778,126 @@ export async function checkStart(ports: Ports, services: Services, startId: stri
     : facts.state === "over" && facts.ending?.known && !facts.ending.success && facts.ending.reason
       ? `The checkout failed: ${facts.ending.reason}.`
       : "The repository could not be checked out.";
-  return refuseStart(ports, startId, reason, { checkExecution: undefined, checkAdmitted: false }, { execution, disposition: "dropped" }, checkoutFile ? { file: checkoutFile } : undefined);
+  return refuseStart(
+    ports,
+    startId,
+    reason,
+    { checkExecution: undefined, checkAdmitted: false },
+    { execution, disposition: "dropped" },
+    checkoutFile ? { file: checkoutFile } : undefined,
+  );
 }
 
-async function finishRun(ports: Ports, services: Services, startId: string, repoUrl: string, compiled: Row<"pipeline_versions">["compiled"]): Promise<void> {
+async function finishRun(
+  ports: Ports,
+  services: Services,
+  startId: string,
+  repoUrl: string,
+  compiled: Row<"pipeline_versions">["compiled"],
+): Promise<void> {
   const checked = ports.store.read((tx) => tx.table("start_requests").get(startId));
   if (checked?.state !== "checking" || !checked.checkPublished) return;
-  const text = checked.textConfirmed ? await services.triggers.recheckTextStart(startId) : undefined;
+  const text = checked.textConfirmed
+    ? await services.triggers.recheckTextStart(startId)
+    : undefined;
   ports.store.change((tx) => {
     const current = tx.table("start_requests").get(startId);
-    if (current?.state !== "checking" || current.run || current.checkoutFile !== checked.checkoutFile || current.checkRound !== checked.checkRound) return;
+    if (
+      current?.state !== "checking" ||
+      current.run ||
+      current.checkoutFile !== checked.checkoutFile ||
+      current.checkRound !== checked.checkRound
+    )
+      return;
     const deleteCheckout = () => {
-      if (current.checkoutFile) enqueueDeleteFile(tx, current.checkoutFile, current.checkExecution, checkOwner(current, "checkout"), current.checkTry ?? 1);
+      if (current.checkoutFile)
+        enqueueDeleteFile(
+          tx,
+          current.checkoutFile,
+          current.checkExecution,
+          checkOwner(current, "checkout"),
+          current.checkTry ?? 1,
+        );
     };
-    const refuseIt = (problem: string, outcome: "skipped" | "failed" = "skipped", state: "refused" | "skipped" = "refused") => {
+    const refuseIt = (
+      problem: string,
+      outcome: "skipped" | "failed" = "skipped",
+      state: "refused" | "skipped" = "refused",
+    ) => {
       deleteCheckout();
-      tx.table("start_requests").replace(current, { ...current, state, problem, textReview: undefined, textConfirmed: undefined, checkExecution: undefined, checkAdmitted: false });
+      tx.table("start_requests").replace(current, {
+        ...current,
+        state,
+        problem,
+        textReview: undefined,
+        textConfirmed: undefined,
+        checkExecution: undefined,
+        checkAdmitted: false,
+      });
       recordScheduleStartResult(tx, ports.clock.now(), current, { outcome, reason: problem });
     };
     if (current.httpTrigger) changed(tx, ports.clock.now(), "triggers");
     runStartChanged(tx, ports.clock, current);
     if (current.checkStopping) return refuseIt(current.problem ?? "Stopped.");
-    if (current.outside && current.at + eventLifetime <= ports.clock.now()) return refuseIt("This event expired.");
-    if (current.outsideAgain && tx.table("runs").get(current.outsideAgain.run)?.facts.basis !== current.outsideAgain.basis) return refuseIt("The run changed. Request a restart again.");
+    if (current.outside && current.at + eventLifetime <= ports.clock.now())
+      return refuseIt("This event expired.");
+    if (
+      current.outsideAgain &&
+      tx.table("runs").get(current.outsideAgain.run)?.facts.basis !== current.outsideAgain.basis
+    )
+      return refuseIt("The run changed. Request a restart again.");
     const pipeline = tx.table("pipelines").get(current.pipeline);
     if (!pipeline || pipeline.removedAt !== undefined) return refuseIt("The pipeline was deleted.");
     if (!pipeline.on) return refuseIt("The pipeline was switched off.");
     const trigger = current.httpTrigger ? tx.table("triggers").get(current.httpTrigger) : undefined;
     if (current.httpTrigger && (!trigger?.on || trigger.removedAt !== undefined))
-      return refuseIt(current.githubEvent ? `The ${providerName(providerOfStart(current.id))} trigger was switched off.` : "The web call was switched off.");
-    const triggerChanged = current.githubEvent && trigger?.githubRevision !== current.githubRevision;
+      return refuseIt(
+        current.githubEvent
+          ? `The ${providerName(providerOfStart(current.id))} trigger was switched off.`
+          : "The web call was switched off.",
+      );
+    const triggerChanged =
+      current.githubEvent && trigger?.githubRevision !== current.githubRevision;
     const triggerProblem = `The ${providerName(providerOfStart(current.id))} trigger changed or is unavailable.`;
-    if (current.githubEvent && (services.system.locked() || services.system.standby())) return refuseIt(triggerProblem);
-    if (text && !text.ok && text.problems[0]?.code === "not_allowed") return refuseIt(text.problems[0].text, "skipped", "skipped");
-    if (current.textConfirmed && ((!current.outsideAgain && current.version !== pipeline.version) || (text && !text.ok) || (current.outside && triggerChanged))) {
+    if (current.githubEvent && (services.system.locked() || services.system.standby()))
+      return refuseIt(triggerProblem);
+    if (text && !text.ok && text.problems[0]?.code === "not_allowed")
+      return refuseIt(text.problems[0].text, "skipped", "skipped");
+    if (
+      current.textConfirmed &&
+      ((!current.outsideAgain && current.version !== pipeline.version) ||
+        (text && !text.ok) ||
+        (current.outside && triggerChanged))
+    ) {
       deleteCheckout();
       tx.table("start_requests").replace(current, {
         ...current,
         state: "held",
         ...reopenTextReview(current),
-        reason: text && !text.ok ? text.problems[0]?.text : triggerChanged ? "The trigger changed during the code check. Read it again." : "The pipeline changed during the code check.",
+        reason:
+          text && !text.ok
+            ? text.problems[0]?.text
+            : triggerChanged
+              ? "The trigger changed during the code check. Read it again."
+              : "The pipeline changed during the code check.",
         checkExecution: undefined,
         checkAdmitted: false,
       });
       return;
     }
     if (triggerChanged) return refuseIt(triggerProblem);
-    if (current.runTrigger && !tx.table("triggers").get(current.runTrigger)?.on) return refuseIt("The run trigger was switched off.");
+    if (current.runTrigger && !tx.table("triggers").get(current.runTrigger)?.on)
+      return refuseIt("The run trigger was switched off.");
     const trust = trustRules.of(current.origin);
-    const outside = current.outsideApproved === true && !!current.outside && !!current.textConfirmed;
+    const outside =
+      current.outsideApproved === true && !!current.outside && !!current.textConfirmed;
     const trustProblem =
-      (!outside || current.pull?.fork) && !isTrustedRepo(tx.table("settings").get(trustedReposKey(pipeline.project))?.value, repoUrl, current)
+      (!outside || current.pull?.fork) &&
+      !isTrustedRepo(
+        tx.table("settings").get(trustedReposKey(pipeline.project))?.value,
+        repoUrl,
+        current,
+      )
         ? "The repository isn't on the project's trusted list."
         : !outside && (current.httpTrigger || current.runTrigger) && trust.trust !== "trusted"
           ? trust.because
@@ -663,21 +931,40 @@ async function finishRun(ports: Ports, services: Services, startId: string, repo
     }
     if (current.scheduleId !== undefined) {
       const schedule = tx.table("triggers").get(current.scheduleId);
-      if (!schedule || schedule.removedAt !== undefined) return refuseIt("The schedule was deleted.");
+      if (!schedule || schedule.removedAt !== undefined)
+        return refuseIt("The schedule was deleted.");
       if (!schedule.on) return refuseIt("The schedule was switched off.");
     }
     const saved = tx.table("pipeline_versions").get(`${current.pipeline}/${current.version}`);
     if (!saved) return refuseIt("The pipeline version is unavailable.");
-    const tools = outside ? policyRules.check(saved.compiled, { project: pipeline.project, trust: "untrusted", images: Object.keys(saved.images) }) : checkTools(tx, compiled, pipeline.project);
+    const tools = outside
+      ? policyRules.check(saved.compiled, {
+          project: pipeline.project,
+          trust: "untrusted",
+          images: Object.keys(saved.images),
+        })
+      : checkTools(tx, compiled, pipeline.project);
     if (!tools.ok) return refuseIt(tools.problems[0]?.text ?? "A tool is unavailable.");
     recordTriggerTrust(tx, ports.clock, current, !outside);
     const queueKey = queueKeyOf(current.pipeline, compiled, current.inputs);
-    if (!queueKey.ok) return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");
-    if (!current.untapped && "user" in current.by && queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "cancel_previous") {
-      if (newerStart(tx, queueKey.value, current.startKey)) return refuseIt("A newer start replaced this request.");
+    if (!queueKey.ok)
+      return refuseIt(queueKey.problems[0]?.text ?? "Invalid concurrency key.", "failed");
+    if (
+      !current.untapped &&
+      "user" in current.by &&
+      queueKey.value !== undefined &&
+      compiled.pipeline.concurrency?.on_conflict === "cancel_previous"
+    ) {
+      if (newerStart(tx, queueKey.value, current.startKey))
+        return refuseIt("A newer start replaced this request.");
     }
-    if (current.chatStops && JSON.stringify(current.chatStops) !== JSON.stringify(queueStops(tx, queueKey.value)))
-      return refuseIt("The runs this start would stop changed during checkout. Ask the agent for a new card.");
+    if (
+      current.chatStops &&
+      JSON.stringify(current.chatStops) !== JSON.stringify(queueStops(tx, queueKey.value))
+    )
+      return refuseIt(
+        "The runs this start would stop changed during checkout. Ask the agent for a new card.",
+      );
     if (queueKey.value !== undefined && compiled.pipeline.concurrency?.on_conflict === "skip") {
       const { holder, waiting } = queueLine(tx, queueKey.value);
       const decision = queueRules.arrive(
@@ -686,18 +973,33 @@ async function finishRun(ports: Ports, services: Services, startId: string, repo
         waiting.map((run) => run.id),
         current.startKey as RunId,
       );
-      if (decision.skip) return refuseIt("Skipped because another run with the same key is already running or waiting.");
+      if (decision.skip)
+        return refuseIt(
+          "Skipped because another run with the same key is already running or waiting.",
+        );
     }
     const run = services.runs.create(
       tx,
-      { pipeline: current.pipeline, inputs: current.inputs, by: current.by, startKey: current.startKey, origin: current.origin, tapped: !current.untapped },
+      {
+        pipeline: current.pipeline,
+        inputs: current.inputs,
+        by: current.by,
+        startKey: current.startKey,
+        origin: current.origin,
+        tapped: !current.untapped,
+      },
       compiled,
       outside ? "untrusted" : "trusted",
     );
     if (current.textConfirmed) saveTextConfirmations(tx, current.textConfirmed.texts);
     const runRow = tx.table("runs").get(run);
     if (runRow) {
-      const updated = { ...runRow, repo: repoUrl, commit: current.commit, checkoutFile: current.checkoutFile };
+      const updated = {
+        ...runRow,
+        repo: repoUrl,
+        commit: current.commit,
+        checkoutFile: current.checkoutFile,
+      };
       tx.table("runs").replace(runRow, updated);
       if (current.checkoutFile && !tx.table("generations").get(current.checkoutFile)) {
         tx.table("generations").add({
@@ -722,6 +1024,10 @@ async function finishRun(ports: Ports, services: Services, startId: string, repo
       checkAdmitted: false,
     });
     runStartChanged(tx, ports.clock, current, run);
-    recordScheduleStartResult(tx, ports.clock.now(), current, { outcome: "started", reason: "Started.", run });
+    recordScheduleStartResult(tx, ports.clock.now(), current, {
+      outcome: "started",
+      reason: "Started.",
+      run,
+    });
   });
 }

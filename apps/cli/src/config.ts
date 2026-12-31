@@ -4,7 +4,10 @@ import { join } from "node:path";
 
 export type Connection = { address: string; key: string };
 
-export const configDir = (): string => process.env.RUNVO_CONFIG_DIR || join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "runvo");
+export const configDir = (): string =>
+  process.env.RUNVO_CONFIG_DIR ||
+  join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "runvo");
+
 export const connectionFile = (dir: string): string => join(dir, "credentials.json");
 
 /** Nothing if there is none, or if it is damaged: connecting again repairs both. */
@@ -12,7 +15,9 @@ export async function readConnection(dir: string): Promise<Connection | undefine
   const kept: Partial<Connection> | undefined = await Bun.file(connectionFile(dir))
     .json()
     .catch(() => undefined);
-  return typeof kept?.address === "string" && typeof kept.key === "string" ? { address: kept.address, key: kept.key } : undefined;
+  return typeof kept?.address === "string" && typeof kept.key === "string"
+    ? { address: kept.address, key: kept.key }
+    : undefined;
 }
 
 /** Address and key change together, so that no key ever goes to the server of another one. */

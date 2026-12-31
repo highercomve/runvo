@@ -1,11 +1,27 @@
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, describeLive, endedRuns, liveRuns, openHome, showHiddenChars } from "@runvo/screens";
+import {
+  type Device,
+  describeLive,
+  endedRuns,
+  liveRuns,
+  openHome,
+  showHiddenChars,
+} from "@runvo/screens";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { browserTimers, LiveSign, PageShell, ProblemsList, useStartChecking } from "./components";
 import { FreeUpSpace } from "./FreeUpSpace";
-import { Arrow, InLine, LastRun, RecentRuns, RunningNow, useBigMonitor, useNow, WaitingForYou } from "./RunCards";
+import {
+  Arrow,
+  InLine,
+  LastRun,
+  RecentRuns,
+  RunningNow,
+  useBigMonitor,
+  useNow,
+  WaitingForYou,
+} from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
 
 export function HomePage({
@@ -29,11 +45,16 @@ export function HomePage({
   onOpenRecovery: () => void;
   onOpenNotifications: () => void;
 }) {
-  const { screen, state } = useScreen(() => openHome(client, device, null, browserTimers), [client, device]);
+  const { screen, state } = useScreen(
+    () => openHome(client, device, null, browserTimers),
+    [client, device],
+  );
   const running = useWatch(() => client.watch("run.list", { state: "running" }), [client]);
   const waiting = useWatch(() => client.watch("run.list", { state: "waiting" }), [client]);
   const queued = useWatch(() => client.watch("run.list", { state: "queued" }), [client]);
-  const listed = [running, waiting, queued].flatMap((view) => (view.is === "ready" ? view.value.items : []));
+  const listed = [running, waiting, queued].flatMap((view) =>
+    view.is === "ready" ? view.value.items : [],
+  );
   // A run that changes its state can be in two of the lists for a moment.
   const live = [...new Map(listed.map((run) => [run.id, run])).values()];
   // The live ones are asked for by themselves above: here they could be on a later page.
@@ -41,7 +62,9 @@ export function HomePage({
   const ended = newest.is === "ready" ? endedRuns(newest.value.items) : [];
   const now = useNow(30_000);
   const liveOf = (project: c.ProjectId) => live.filter((run) => run.project === project);
-  const projects = new Map(state?.projects.is === "ready" ? state.projects.value.map(({ id, name }) => [id, name]) : []);
+  const projects = new Map(
+    state?.projects.is === "ready" ? state.projects.value.map(({ id, name }) => [id, name]) : [],
+  );
   const bigMonitor = useBigMonitor();
   const startChecking = useStartChecking(client, onOpenRun);
   const [newName, setNewName] = useState("");
@@ -117,14 +140,24 @@ export function HomePage({
   const paused = state?.paused;
   const openAsks = state?.openAsks ?? 0;
   /** Questions that no run waits for, such as a memory to approve. */
-  const otherAsks = Math.max(0, openAsks - live.flatMap((run) => run.progress).filter(({ ask }) => ask).length);
+  const otherAsks = Math.max(
+    0,
+    openAsks - live.flatMap((run) => run.progress).filter(({ ask }) => ask).length,
+  );
   const runningCount = state?.runningCount ?? 0;
-  const isOffline = connection !== "connected" || (state?.projects.is === "ready" && state.projects.old);
+  const isOffline =
+    connection !== "connected" || (state?.projects.is === "ready" && state.projects.old);
   const gettingStarted = state?.gettingStarted;
-  const showGettingStarted = Boolean(gettingStarted && !gettingStarted.allDone && !gettingStarted.blocked && !gettingStarted.hidden);
-  const showGettingStartedToggle = Boolean(gettingStarted && !gettingStarted.allDone && !gettingStarted.blocked && gettingStarted.hidden);
+  const showGettingStarted = Boolean(
+    gettingStarted && !gettingStarted.allDone && !gettingStarted.blocked && !gettingStarted.hidden,
+  );
+  const showGettingStartedToggle = Boolean(
+    gettingStarted && !gettingStarted.allDone && !gettingStarted.blocked && gettingStarted.hidden,
+  );
   const firstProject = state?.projects.is === "ready" ? state.projects.value[0] : undefined;
-  const recoveryMissing = gettingStarted?.steps.some((step) => step.id === "recovery" && !step.done);
+  const recoveryMissing = gettingStarted?.steps.some(
+    (step) => step.id === "recovery" && !step.done,
+  );
   /** The list has its own form for the first project. */
   const firstProjectInList = showGettingStarted && !firstProject;
   const doneCount = gettingStarted ? gettingStarted.steps.filter((s) => s.done).length : 0;
@@ -139,14 +172,21 @@ export function HomePage({
       setProblems([{ code: "invalid", text: "Choose a valid end time." }]);
       return;
     }
-    await screen.pause(true, undefined, { ...(trimmedNote && { note: trimmedNote }), ...(until !== undefined && { until }) });
+    await screen.pause(true, undefined, {
+      ...(trimmedNote && { note: trimmedNote }),
+      ...(until !== undefined && { until }),
+    });
     setShowPauseForm(false);
     setPauseNote("");
     setPauseUntil("");
   };
 
-  const waitingForYou = <WaitingForYou client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />;
-  const runningNow = <RunningNow client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />;
+  const waitingForYou = (
+    <WaitingForYou client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />
+  );
+  const runningNow = (
+    <RunningNow client={client} runs={live} projects={projects} onOpenRun={onOpenRun} />
+  );
   const inLine = <InLine runs={live} projects={projects} onOpenRun={onOpenRun} />;
 
   const recentRuns =
@@ -177,13 +217,24 @@ export function HomePage({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-2 gap-3">
           {state.projects.value.map((project) => (
-            <button key={project.id} type="button" onClick={() => onOpenProject(project.id)} className="card card-open p-4 text-left flex flex-col gap-3 justify-start">
+            <button
+              key={project.id}
+              type="button"
+              onClick={() => onOpenProject(project.id)}
+              className="card card-open p-4 text-left flex flex-col gap-3 justify-start"
+            >
               <div className="flex items-start justify-between gap-2">
-                <span className="font-semibold text-base truncate">{showHiddenChars(project.name)}</span>
+                <span className="font-semibold text-base truncate">
+                  {showHiddenChars(project.name)}
+                </span>
                 {project.paused ? (
                   <span
                     className="text-xs font-semibold px-2 py-0.5 rounded-full border shrink-0"
-                    style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+                    style={{
+                      backgroundColor: "var(--asks-soft)",
+                      borderColor: "var(--asks)",
+                      color: "var(--asks-ink)",
+                    }}
                   >
                     Paused
                   </span>
@@ -191,12 +242,18 @@ export function HomePage({
                   <Arrow />
                 )}
               </div>
-              {liveOf(project.id).length ? <LastRun last={undefined} live={liveOf(project.id)} now={now} none="" /> : null}
+              {liveOf(project.id).length ? (
+                <LastRun last={undefined} live={liveOf(project.id)} now={now} none="" />
+              ) : null}
               <LastRun
                 last={ended.find((run) => run.project === project.id)}
                 live={[]}
                 now={now}
-                none={newest.is === "ready" && newest.value.next ? "No finished runs lately" : "No finished runs yet"}
+                none={
+                  newest.is === "ready" && newest.value.next
+                    ? "No finished runs lately"
+                    : "No finished runs yet"
+                }
               />
             </button>
           ))}
@@ -204,12 +261,27 @@ export function HomePage({
       )}
 
       {firstProjectInList ? null : (
-        <form onSubmit={addProject} className="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 max-w-xl">
+        <form
+          onSubmit={addProject}
+          className="grid sm:grid-cols-[minmax(0,1fr)_auto] gap-2 max-w-xl"
+        >
           <label htmlFor="new-project-name" className="sm:col-span-2 text-sm font-semibold">
             New project name
           </label>
-          <input id="new-project-name" type="text" className="input flex-1" placeholder="Website" value={newName} onChange={(e) => setNewName(e.target.value)} disabled={creating} />
-          <button type="submit" className={`btn shrink-0 ${newName.trim() ? "btn-primary" : ""}`} disabled={creating}>
+          <input
+            id="new-project-name"
+            type="text"
+            className="input flex-1"
+            placeholder="Website"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            disabled={creating}
+          />
+          <button
+            type="submit"
+            className={`btn shrink-0 ${newName.trim() ? "btn-primary" : ""}`}
+            disabled={creating}
+          >
             {creating ? "Creating..." : "New project"}
           </button>
         </form>
@@ -241,7 +313,11 @@ export function HomePage({
           About
         </Link>
         {showGettingStartedToggle ? (
-          <button type="button" className="btn text-sm min-h-11" onClick={() => void screen?.setGettingStartedHidden(false)}>
+          <button
+            type="button"
+            className="btn text-sm min-h-11"
+            onClick={() => void screen?.setGettingStartedHidden(false)}
+          >
             Show getting started
           </button>
         ) : null}
@@ -276,21 +352,32 @@ export function HomePage({
                   {doneCount} of {gettingStarted.steps.length} done
                 </p>
               </div>
-              <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[36px]" aria-label="Hide getting started" onClick={() => void screen?.setGettingStartedHidden(true)}>
+              <button
+                type="button"
+                className="btn text-xs min-h-[44px] sm:min-h-[36px]"
+                aria-label="Hide getting started"
+                onClick={() => void screen?.setGettingStartedHidden(true)}
+              >
                 Hide this
               </button>
             </div>
             <ol className="space-y-2.5 list-none p-0">
               {gettingStarted.steps.map((step, index) => {
                 const isNext = step.next;
-                const disabledExample = step.id === "example" && (!firstProject || state?.runningExample || startChecking.checking);
+                const disabledExample =
+                  step.id === "example" &&
+                  (!firstProject || state?.runningExample || startChecking.checking);
                 return (
                   <li
                     key={step.id}
                     className="rounded-lg border p-3.5 sm:p-4 flex flex-col gap-3"
                     style={{
                       borderColor: isNext ? "var(--brand)" : "var(--line)",
-                      backgroundColor: isNext ? "var(--brand-soft)" : step.done ? "var(--surface-alt)" : "var(--surface)",
+                      backgroundColor: isNext
+                        ? "var(--brand-soft)"
+                        : step.done
+                          ? "var(--surface-alt)"
+                          : "var(--surface)",
                     }}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -299,9 +386,21 @@ export function HomePage({
                           className="inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold shrink-0 border"
                           aria-hidden="true"
                           style={{
-                            borderColor: step.done ? "var(--good)" : isNext ? "var(--brand)" : "var(--line)",
-                            backgroundColor: step.done ? "var(--good-soft)" : isNext ? "var(--brand)" : "var(--surface)",
-                            color: step.done ? "var(--good)" : isNext ? "var(--brand-ink)" : "var(--muted)",
+                            borderColor: step.done
+                              ? "var(--good)"
+                              : isNext
+                                ? "var(--brand)"
+                                : "var(--line)",
+                            backgroundColor: step.done
+                              ? "var(--good-soft)"
+                              : isNext
+                                ? "var(--brand)"
+                                : "var(--surface)",
+                            color: step.done
+                              ? "var(--good)"
+                              : isNext
+                                ? "var(--brand-ink)"
+                                : "var(--muted)",
                           }}
                         >
                           {step.done ? "✓" : index + 1}
@@ -312,7 +411,9 @@ export function HomePage({
                             <span
                               className="text-xs font-semibold px-2 py-0.5 rounded-full"
                               style={{
-                                backgroundColor: step.done ? "var(--good-soft)" : "var(--quiet-soft)",
+                                backgroundColor: step.done
+                                  ? "var(--good-soft)"
+                                  : "var(--quiet-soft)",
                                 color: step.done ? "var(--good)" : "var(--muted)",
                               }}
                             >
@@ -325,21 +426,47 @@ export function HomePage({
                         </div>
                       </div>
                       {step.id === "recovery" ? (
-                        <button type="button" className={isNext ? "btn btn-primary shrink-0 min-h-[44px]" : "btn shrink-0 min-h-[44px]"} onClick={onOpenRecovery}>
+                        <button
+                          type="button"
+                          className={
+                            isNext
+                              ? "btn btn-primary shrink-0 min-h-[44px]"
+                              : "btn shrink-0 min-h-[44px]"
+                          }
+                          onClick={onOpenRecovery}
+                        >
                           {step.button}
                         </button>
                       ) : step.id === "project" && step.done && firstProject ? (
-                        <button type="button" className="btn shrink-0 min-h-[44px]" onClick={() => onOpenProject(firstProject.id)}>
+                        <button
+                          type="button"
+                          className="btn shrink-0 min-h-[44px]"
+                          onClick={() => onOpenProject(firstProject.id)}
+                        >
                           {step.button}
                         </button>
                       ) : step.id === "example" ? (
-                        <button type="button" className={isNext ? "btn btn-primary shrink-0 min-h-[44px]" : "btn shrink-0 min-h-[44px]"} disabled={disabledExample} onClick={() => void onRunExample()}>
-                          {state?.runningExample || startChecking.checking ? "Starting..." : step.button}
+                        <button
+                          type="button"
+                          className={
+                            isNext
+                              ? "btn btn-primary shrink-0 min-h-[44px]"
+                              : "btn shrink-0 min-h-[44px]"
+                          }
+                          disabled={disabledExample}
+                          onClick={() => void onRunExample()}
+                        >
+                          {state?.runningExample || startChecking.checking
+                            ? "Starting..."
+                            : step.button}
                         </button>
                       ) : null}
                     </div>
                     {step.id === "project" && !step.done ? (
-                      <form onSubmit={(e) => void addFirstProject(e)} className="flex flex-col sm:flex-row gap-2 sm:pl-10">
+                      <form
+                        onSubmit={(e) => void addFirstProject(e)}
+                        className="flex flex-col sm:flex-row gap-2 sm:pl-10"
+                      >
                         <label htmlFor="getting-started-project-name" className="sr-only">
                           First project name
                         </label>
@@ -352,7 +479,15 @@ export function HomePage({
                           onChange={(e) => setFirstProjectName(e.target.value)}
                           disabled={creatingFirst}
                         />
-                        <button type="submit" className={isNext ? "btn btn-primary shrink-0 min-h-[44px]" : "btn shrink-0 min-h-[44px]"} disabled={creatingFirst || !firstProjectName.trim()}>
+                        <button
+                          type="submit"
+                          className={
+                            isNext
+                              ? "btn btn-primary shrink-0 min-h-[44px]"
+                              : "btn shrink-0 min-h-[44px]"
+                          }
+                          disabled={creatingFirst || !firstProjectName.trim()}
+                        >
                           {creatingFirst ? "Creating..." : step.button}
                         </button>
                       </form>
@@ -361,10 +496,16 @@ export function HomePage({
                 );
               })}
             </ol>
-            {startChecking.error ? <ProblemsList problems={[{ code: "unavailable", text: startChecking.error }]} /> : null}
+            {startChecking.error ? (
+              <ProblemsList problems={[{ code: "unavailable", text: startChecking.error }]} />
+            ) : null}
           </section>
         ) : recoveryMissing ? (
-          <button type="button" className="text-sm underline text-left min-h-11" onClick={onOpenRecovery}>
+          <button
+            type="button"
+            className="text-sm underline text-left min-h-11"
+            onClick={onOpenRecovery}
+          >
             Save a recovery key to protect your secrets.
           </button>
         ) : null}
@@ -372,7 +513,10 @@ export function HomePage({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Overview</h1>
-            <p className="text-sm mt-0.5 flex flex-wrap items-center gap-x-4" style={{ color: "var(--muted)" }}>
+            <p
+              className="text-sm mt-0.5 flex flex-wrap items-center gap-x-4"
+              style={{ color: "var(--muted)" }}
+            >
               {otherAsks > 0 ? <span>{otherAsks} more in the Inbox</span> : null}
               <span>{live.length > 0 || otherAsks > 0 ? describeLive(live) : "All clear"}</span>
               <LiveSign state={connection} />
@@ -380,41 +524,78 @@ export function HomePage({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {!paused ? (
-              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm((open) => !open)} disabled={!screen}>
+              <button
+                type="button"
+                className="btn min-h-[44px] sm:min-h-[36px]"
+                onClick={() => setShowPauseForm((open) => !open)}
+                disabled={!screen}
+              >
                 Pause everything
               </button>
             ) : null}
-            <button type="button" data-testid="open-stop-dialog" className="btn btn-danger min-h-[44px] sm:min-h-[36px]" onClick={() => setConfirmStop(true)} disabled={!screen}>
+            <button
+              type="button"
+              data-testid="open-stop-dialog"
+              className="btn btn-danger min-h-[44px] sm:min-h-[36px]"
+              onClick={() => setConfirmStop(true)}
+              disabled={!screen}
+            >
               Stop everything
             </button>
           </div>
         </div>
 
         {showPauseForm && !paused ? (
-          <form onSubmit={(e) => void submitPause(e)} className="card p-4 space-y-3" aria-label="Pause everything">
+          <form
+            onSubmit={(e) => void submitPause(e)}
+            className="card p-4 space-y-3"
+            aria-label="Pause everything"
+          >
             <p className="text-sm font-semibold">Pause everything</p>
             <p className="text-xs" style={{ color: "var(--muted)" }}>
-              Starts you tap yourself still work. Everything else waits until you go on or the end time passes.
+              Starts you tap yourself still work. Everything else waits until you go on or the end
+              time passes.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label htmlFor="pause-all-note" className="block text-xs font-semibold">
                   Note (optional)
                 </label>
-                <input id="pause-all-note" type="text" className="input text-sm" placeholder="Holiday, maintenance…" value={pauseNote} onChange={(e) => setPauseNote(e.target.value)} />
+                <input
+                  id="pause-all-note"
+                  type="text"
+                  className="input text-sm"
+                  placeholder="Holiday, maintenance…"
+                  value={pauseNote}
+                  onChange={(e) => setPauseNote(e.target.value)}
+                />
               </div>
               <div className="space-y-1">
                 <label htmlFor="pause-all-until" className="block text-xs font-semibold">
                   Until (optional)
                 </label>
-                <input id="pause-all-until" type="datetime-local" className="input text-sm" value={pauseUntil} onChange={(e) => setPauseUntil(e.target.value)} />
+                <input
+                  id="pause-all-until"
+                  type="datetime-local"
+                  className="input text-sm"
+                  value={pauseUntil}
+                  onChange={(e) => setPauseUntil(e.target.value)}
+                />
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button type="submit" className="btn btn-primary min-h-[44px] sm:min-h-[36px]" disabled={!screen}>
+              <button
+                type="submit"
+                className="btn btn-primary min-h-[44px] sm:min-h-[36px]"
+                disabled={!screen}
+              >
                 Pause
               </button>
-              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setShowPauseForm(false)}>
+              <button
+                type="button"
+                className="btn min-h-[44px] sm:min-h-[36px]"
+                onClick={() => setShowPauseForm(false)}
+              >
                 Cancel
               </button>
             </div>
@@ -422,7 +603,12 @@ export function HomePage({
         ) : null}
 
         {confirmStop ? (
-          <div role="alertdialog" aria-label="Confirm stop everything" className="rounded-lg border p-4 space-y-3" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}>
+          <div
+            role="alertdialog"
+            aria-label="Confirm stop everything"
+            className="rounded-lg border p-4 space-y-3"
+            style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)" }}
+          >
             <p className="text-sm font-semibold" style={{ color: "var(--bad)" }}>
               {runningCount > 0
                 ? `Stop ${runningCount} running ${runningCount === 1 ? "run" : "runs"} and all checks right now? This also pauses everything until you go on.`
@@ -439,7 +625,11 @@ export function HomePage({
               >
                 Yes, stop everything
               </button>
-              <button type="button" className="btn min-h-[44px] sm:min-h-[36px]" onClick={() => setConfirmStop(false)}>
+              <button
+                type="button"
+                className="btn min-h-[44px] sm:min-h-[36px]"
+                onClick={() => setConfirmStop(false)}
+              >
                 Cancel
               </button>
             </div>

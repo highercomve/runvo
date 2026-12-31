@@ -22,7 +22,10 @@ afterEach(() => {
 });
 
 /** What a watcher is told, in short words. `until` ends it early. */
-async function watch(during: (told: string[]) => unknown = () => {}, until = (_told: string[]) => false) {
+async function watch(
+  during: (told: string[]) => unknown = () => {},
+  until = (_told: string[]) => false,
+) {
   const told: string[] = [];
   const words = (event: Followed): string[] => {
     if (event.is === "lines") return event.lines.map((line) => line.text);
@@ -32,7 +35,12 @@ async function watch(during: (told: string[]) => unknown = () => {}, until = (_t
     return [event.is === "over" ? `run ${event.state}` : event.is];
   };
   const work = (async () => {
-    for await (const event of followRun(makeClient(server.url, bunPlatform({ server: server.url, keepIn })), RUN, quit.signal, 20)) {
+    for await (const event of followRun(
+      makeClient(server.url, bunPlatform({ server: server.url, keepIn })),
+      RUN,
+      quit.signal,
+      20,
+    )) {
       told.push(...words(event));
       if (until(told)) return;
     }
@@ -42,13 +50,17 @@ async function watch(during: (told: string[]) => unknown = () => {}, until = (_t
   if (hung) told.push("HANGS");
   return told;
 }
+
 const has = async (told: string[], text: string) => {
   while (!told.includes(text)) await Bun.sleep(5);
 };
+
 const connected = async () => {
   while (!server.open()) await Bun.sleep(5);
 };
-const numbers = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `line ${from + i}`);
+
+const numbers = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, i) => `line ${from + i}`);
 
 test("a finished run: every page of its log, and the step ends after its last line", async () => {
   server.step("one", "succeeded", 1);
@@ -80,7 +92,14 @@ test("a step that begins and ends while the line changes for it loses nothing", 
     server.step("one", "succeeded");
     server.step("two", "running", 2);
   });
-  expect(told).toEqual(["one running", "two running", "one succeeded", ...numbers(0, 5), "two failed", "run failed"]);
+  expect(told).toEqual([
+    "one running",
+    "two running",
+    "one succeeded",
+    ...numbers(0, 5),
+    "two failed",
+    "run failed",
+  ]);
 });
 
 test("lines come once and in order through breaks, bursts and the end of the run", async () => {
@@ -109,7 +128,11 @@ test("a gap is told once, where it is", async () => {
   server.say(2, "cut");
   server.end("succeeded");
   const told = await watch();
-  expect(told.filter((text) => text.startsWith("line") || text.startsWith("gap: Lines"))).toEqual([...numbers(0, 3), "gap: Lines 4 to 5 are missing.", ...numbers(5, 8)]);
+  expect(told.filter((text) => text.startsWith("line") || text.startsWith("gap: Lines"))).toEqual([
+    ...numbers(0, 3),
+    "gap: Lines 4 to 5 are missing.",
+    ...numbers(5, 8),
+  ]);
   expect(told.filter((text) => text === "gap: Some lines may be missing.")).toHaveLength(1);
 });
 

@@ -1,7 +1,17 @@
 import { type SetupChoices, type SetupSave, setupPipelines } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { ProjectId } from "@runvo/core";
-import { type Device, openSetup, type SetupDestination, type SetupScreen, type SetupScreenState, setupEndingLabels, setupLabels, setupWork, showHiddenChars } from "@runvo/screens";
+import {
+  type Device,
+  openSetup,
+  type SetupDestination,
+  type SetupScreen,
+  type SetupScreenState,
+  setupEndingLabels,
+  setupLabels,
+  setupWork,
+  showHiddenChars,
+} from "@runvo/screens";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { PageShell, ProblemsList, ProjectName } from "./components";
 import { useScreen } from "./useScreen";
@@ -16,7 +26,12 @@ const destinationPath: Record<Exclude<SetupDestination, "trusted">, string> = {
 
 function settingsLink(project: ProjectId, destination: SetupDestination) {
   const path = destination === "trusted" ? `/projects/${project}` : destinationPath[destination];
-  const anchors: Partial<Record<SetupDestination, string>> = { trusted: "#trusted-repos", connection: "#connection-name", secret: "#secret-name", models: "#model-lists-heading" };
+  const anchors: Partial<Record<SetupDestination, string>> = {
+    trusted: "#trusted-repos",
+    connection: "#connection-name",
+    secret: "#secret-name",
+    models: "#model-lists-heading",
+  };
   return `${path}?setupProject=${project}${anchors[destination] ?? ""}`;
 }
 
@@ -33,21 +48,56 @@ function Field({ label, children }: { label: string; children: (id: string) => R
 const inputClass = "input w-full min-w-0 min-h-11 font-normal";
 const linkClass = "underline font-semibold break-words";
 
-function TextField({ label, value, change, lines }: { label: string; value?: string; change: (value: string) => void; lines?: number }) {
+function TextField({
+  label,
+  value,
+  change,
+  lines,
+}: {
+  label: string;
+  value?: string;
+  change: (value: string) => void;
+  lines?: number;
+}) {
   return (
     <Field label={label}>
       {(id) =>
         lines ? (
-          <textarea id={id} className={inputClass} value={value ?? ""} rows={lines} onChange={(event) => change(event.target.value)} spellCheck={false} />
+          <textarea
+            id={id}
+            className={inputClass}
+            value={value ?? ""}
+            rows={lines}
+            onChange={(event) => change(event.target.value)}
+            spellCheck={false}
+          />
         ) : (
-          <input id={id} className={inputClass} value={value ?? ""} onChange={(event) => change(event.target.value)} spellCheck={false} />
+          <input
+            id={id}
+            className={inputClass}
+            value={value ?? ""}
+            onChange={(event) => change(event.target.value)}
+            spellCheck={false}
+          />
         )
       }
     </Field>
   );
 }
 
-function Toggle({ label, on, change, asSwitch, disabled }: { label: string; on: boolean; change: (on: boolean) => void; asSwitch?: boolean; disabled?: boolean }) {
+function Toggle({
+  label,
+  on,
+  change,
+  asSwitch,
+  disabled,
+}: {
+  label: string;
+  on: boolean;
+  change: (on: boolean) => void;
+  asSwitch?: boolean;
+  disabled?: boolean;
+}) {
   return (
     <label className="flex items-center gap-2 min-h-11 text-sm">
       <input
@@ -63,7 +113,9 @@ function Toggle({ label, on, change, asSwitch, disabled }: { label: string; on: 
   );
 }
 
-type Ready = SetupScreenState & { inventory: Extract<SetupScreenState["inventory"], { is: "ready" }> };
+type Ready = SetupScreenState & {
+  inventory: Extract<SetupScreenState["inventory"], { is: "ready" }>;
+};
 type StepProps = { state: Ready; screen: SetupScreen };
 
 function Repository({ state, screen }: StepProps) {
@@ -74,7 +126,8 @@ function Repository({ state, screen }: StepProps) {
       value: { options },
     },
   } = state;
-  const key = (value: SetupChoices["credentials"]) => (value ? `${value.kind}:${value.name ?? ""}` : "");
+  const key = (value: SetupChoices["credentials"]) =>
+    value ? `${value.kind}:${value.name ?? ""}` : "";
   const selected = credentials.find((item) => key(item) === key(choices.credentials));
   const previous = !selected && choices.credentials;
   const chosenConnection = options.connections.some(({ name }) => name === choices.connection);
@@ -86,7 +139,9 @@ function Repository({ state, screen }: StepProps) {
             <select
               id={id}
               className={inputClass}
-              value={options.repositories.includes(choices.repository ?? "") ? choices.repository : ""}
+              value={
+                options.repositories.includes(choices.repository ?? "") ? choices.repository : ""
+              }
               onChange={(event) => screen.edit({ repository: event.target.value })}
             >
               <option value="">Type a repository address</option>
@@ -99,7 +154,11 @@ function Repository({ state, screen }: StepProps) {
           )}
         </Field>
       )}
-      <TextField label="Repository address" value={choices.repository} change={(repository) => screen.edit({ repository })} />
+      <TextField
+        label="Repository address"
+        value={choices.repository}
+        change={(repository) => screen.edit({ repository })}
+      />
       {state.gitLab && (
         <p role="status" className="text-sm">
           GitLab merge requests are not supported by project setup.
@@ -107,7 +166,12 @@ function Repository({ state, screen }: StepProps) {
       )}
       <Field label="GitHub connection">
         {(id) => (
-          <select id={id} className={inputClass} value={choices.connection ?? ""} onChange={(event) => screen.edit({ connection: event.target.value })}>
+          <select
+            id={id}
+            className={inputClass}
+            value={choices.connection ?? ""}
+            onChange={(event) => screen.edit({ connection: event.target.value })}
+          >
             <option value="" disabled>
               Choose a connection
             </option>
@@ -131,7 +195,9 @@ function Repository({ state, screen }: StepProps) {
             className={inputClass}
             value={key(choices.credentials)}
             onChange={(event) => {
-              const credentialsChoice = credentials.find((item) => key(item) === event.target.value);
+              const credentialsChoice = credentials.find(
+                (item) => key(item) === event.target.value,
+              );
               if (credentialsChoice) screen.edit({ credentials: credentialsChoice });
             }}
           >
@@ -145,16 +211,26 @@ function Repository({ state, screen }: StepProps) {
             )}
             {credentials.map((item) => (
               <option key={key(item)} value={key(item)}>
-                {item.kind === "secret" ? "Secret" : "Login"} · {showHiddenChars(item.name ?? "Project default")}
+                {item.kind === "secret" ? "Secret" : "Login"} ·{" "}
+                {showHiddenChars(item.name ?? "Project default")}
               </option>
             ))}
           </select>
         )}
       </Field>
-      <TextField label="Base branch" value={choices.baseBranch} change={(baseBranch) => screen.edit({ baseBranch })} />
+      <TextField
+        label="Base branch"
+        value={choices.baseBranch}
+        change={(baseBranch) => screen.edit({ baseBranch })}
+      />
       <details>
-        <summary className="cursor-pointer text-sm font-semibold py-2">GitHub owner account</summary>
-        <p className="text-sm my-2">For an organization’s repository, enter the GitHub user ID of the account that writes for it.</p>
+        <summary className="cursor-pointer text-sm font-semibold py-2">
+          GitHub owner account
+        </summary>
+        <p className="text-sm my-2">
+          For an organization’s repository, enter the GitHub user ID of the account that writes for
+          it.
+        </p>
         <Field label="GitHub owner account ID">
           {(id) => (
             <input
@@ -163,7 +239,11 @@ function Repository({ state, screen }: StepProps) {
               type="number"
               min={1}
               value={choices.ownerAccountId ?? ""}
-              onChange={(event) => screen.edit({ ownerAccountId: event.target.value ? event.target.valueAsNumber : null })}
+              onChange={(event) =>
+                screen.edit({
+                  ownerAccountId: event.target.value ? event.target.valueAsNumber : null,
+                })
+              }
             />
           )}
         </Field>
@@ -178,23 +258,49 @@ function Work({ state: { choices, canStartFix }, screen }: StepProps) {
     <div className="grid gap-3">
       {setupPipelines.map((role) => (
         <section key={role} className="card p-3 min-w-0">
-          <Toggle label={setupLabels[role]} on={picked.includes(role)} change={(on) => screen.togglePipeline(role, on)} />
+          <Toggle
+            label={setupLabels[role]}
+            on={picked.includes(role)}
+            change={(on) => screen.togglePipeline(role, on)}
+          />
           <p className="text-sm">
             {setupWork[role].detail} {setupWork[role].needs}
           </p>
           {role === "validate" && (
             <>
-              <Toggle asSwitch label="Let agents try the app before a merge" on={Boolean(choices.browserTry)} disabled={!picked.includes(role)} change={(browserTry) => screen.edit({ browserTry })} />
+              <Toggle
+                asSwitch
+                label="Let agents try the app before a merge"
+                on={Boolean(choices.browserTry)}
+                disabled={!picked.includes(role)}
+                change={(browserTry) => screen.edit({ browserTry })}
+              />
               {picked.includes(role) && choices.browserTry && (
                 <>
-                  <TextField label="Command to start the app" value={choices.browserStart} lines={2} change={(browserStart) => screen.edit({ browserStart })} />
+                  <TextField
+                    label="Command to start the app"
+                    value={choices.browserStart}
+                    lines={2}
+                    change={(browserStart) => screen.edit({ browserStart })}
+                  />
                   <p className="text-xs" style={{ color: "var(--muted)" }}>
-                    It runs in Playwright's image, which has Node and npm. Install everything else first, for example: npm ci && npm start
+                    It runs in Playwright's image, which has Node and npm. Install everything else
+                    first, for example: npm ci && npm start
                   </p>
-                  <TextField label="App address inside the step" value={choices.browserAddress} change={(browserAddress) => screen.edit({ browserAddress })} />
+                  <TextField
+                    label="App address inside the step"
+                    value={choices.browserAddress}
+                    change={(browserAddress) => screen.edit({ browserAddress })}
+                  />
                 </>
               )}
-              <Toggle asSwitch label="Merge by itself when everything is proved" on={Boolean(choices.merge)} disabled={!picked.includes(role)} change={(merge) => screen.edit({ merge })} />
+              <Toggle
+                asSwitch
+                label="Merge by itself when everything is proved"
+                on={Boolean(choices.merge)}
+                disabled={!picked.includes(role)}
+                change={(merge) => screen.edit({ merge })}
+              />
               <Toggle
                 asSwitch
                 label="Start at every new pull request and commit"
@@ -205,7 +311,13 @@ function Work({ state: { choices, canStartFix }, screen }: StepProps) {
             </>
           )}
           {role === "fix" && (
-            <Toggle asSwitch label="Start by itself after a failed check" on={Boolean(choices.fixTrigger)} disabled={!canStartFix} change={(fixTrigger) => screen.edit({ fixTrigger })} />
+            <Toggle
+              asSwitch
+              label="Start by itself after a failed check"
+              on={Boolean(choices.fixTrigger)}
+              disabled={!canStartFix}
+              change={(fixTrigger) => screen.edit({ fixTrigger })}
+            />
           )}
         </section>
       ))}
@@ -217,18 +329,39 @@ function CheckList({ field, screen, state }: StepProps & { field: "checks" | "va
   const checks = state.choices[field] ?? [];
   return (
     <fieldset className="min-w-0 space-y-2">
-      <legend className="text-sm font-semibold">{field === "checks" ? "Check commands" : "Separate pull request checks"}</legend>
+      <legend className="text-sm font-semibold">
+        {field === "checks" ? "Check commands" : "Separate pull request checks"}
+      </legend>
       {checks.map((check, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: Names are editable and can be blank or repeated while typing.
         <div key={index} className="card min-w-0 p-3 space-y-2">
-          <TextField label={`Check ${index + 1} name`} value={check.name} change={(name) => screen.editCheck(field, index, { name })} />
-          <TextField lines={2} label={`Check ${index + 1} command`} value={check.command} change={(command) => screen.editCheck(field, index, { command })} />
-          <button type="button" className="btn min-h-11 text-sm" aria-label={`Remove check ${index + 1}`} onClick={() => screen.editCheck(field, index)}>
+          <TextField
+            label={`Check ${index + 1} name`}
+            value={check.name}
+            change={(name) => screen.editCheck(field, index, { name })}
+          />
+          <TextField
+            lines={2}
+            label={`Check ${index + 1} command`}
+            value={check.command}
+            change={(command) => screen.editCheck(field, index, { command })}
+          />
+          <button
+            type="button"
+            className="btn min-h-11 text-sm"
+            aria-label={`Remove check ${index + 1}`}
+            onClick={() => screen.editCheck(field, index)}
+          >
             Remove
           </button>
         </div>
       ))}
-      <button type="button" className="btn min-h-11 text-sm" disabled={!state.canAddCheck[field]} onClick={() => screen.addCheck(field)}>
+      <button
+        type="button"
+        className="btn min-h-11 text-sm"
+        disabled={!state.canAddCheck[field]}
+        onClick={() => screen.addCheck(field)}
+      >
         Add a check
       </button>
     </fieldset>
@@ -243,7 +376,11 @@ function Checks(props: StepProps) {
   return (
     <>
       <button type="button" className="btn min-h-11 text-sm" onClick={() => void screen.look()}>
-        {busy === "look" ? "Looking…" : trusted || !choices.repository ? "Look at the repository" : "Trust this repository and look"}
+        {busy === "look"
+          ? "Looking…"
+          : trusted || !choices.repository
+            ? "Look at the repository"
+            : "Trust this repository and look"}
       </button>
       <TextField label="Image" value={choices.image} change={(image) => screen.edit({ image })} />
       {looked && !choices.image && (
@@ -251,7 +388,12 @@ function Checks(props: StepProps) {
           Runvo could not tell which image to use.
         </p>
       )}
-      <TextField lines={3} label="Install command" value={choices.install} change={(install) => screen.edit({ install })} />
+      <TextField
+        lines={3}
+        label="Install command"
+        value={choices.install}
+        change={(install) => screen.edit({ install })}
+      />
       {looked && !choices.install && (
         <p className="text-sm" role="status">
           Runvo could not tell how to install dependencies.
@@ -267,9 +409,22 @@ function Checks(props: StepProps) {
       <details>
         <summary className="cursor-pointer font-semibold py-2">More</summary>
         <div className="space-y-3 mt-2">
-          <TextField lines={4} label="Protected paths, one per line" value={choices.protectedPaths?.join("\n")} change={(value) => screen.edit({ protectedPaths: value.split("\n") })} />
-          <TextField label="Commit name" value={choices.commitName} change={(commitName) => screen.edit({ commitName })} />
-          <TextField label="Commit email address" value={choices.commitEmail} change={(commitEmail) => screen.edit({ commitEmail })} />
+          <TextField
+            lines={4}
+            label="Protected paths, one per line"
+            value={choices.protectedPaths?.join("\n")}
+            change={(value) => screen.edit({ protectedPaths: value.split("\n") })}
+          />
+          <TextField
+            label="Commit name"
+            value={choices.commitName}
+            change={(commitName) => screen.edit({ commitName })}
+          />
+          <TextField
+            label="Commit email address"
+            value={choices.commitEmail}
+            change={(commitEmail) => screen.edit({ commitEmail })}
+          />
         </div>
       </details>
     </>
@@ -317,11 +472,22 @@ function Notices({ state, screen }: StepProps) {
     <div className="grid gap-3 sm:grid-cols-2">
       {(["telegram", "browser"] as const).map((channel) => (
         <fieldset className="card p-3 min-w-0" key={channel}>
-          <legend className="px-1 font-semibold">{channel === "telegram" ? "Telegram" : "This browser"}</legend>
-          {channel === "browser" && state.browserEnabled && <p className="text-sm">Notifications are on for this browser.</p>}
+          <legend className="px-1 font-semibold">
+            {channel === "telegram" ? "Telegram" : "This browser"}
+          </legend>
+          {channel === "browser" && state.browserEnabled && (
+            <p className="text-sm">Notifications are on for this browser.</p>
+          )}
           {state.inventory.value.options.endings.map((ending) => {
             const current = state.choices.notifications?.[channel] ?? [];
-            return <Toggle key={ending} label={setupEndingLabels[ending]} on={current.includes(ending)} change={(on) => screen.toggleNotice(channel, ending, on)} />;
+            return (
+              <Toggle
+                key={ending}
+                label={setupEndingLabels[ending]}
+                on={current.includes(ending)}
+                change={(on) => screen.toggleNotice(channel, ending, on)}
+              />
+            );
           })}
         </fieldset>
       ))}
@@ -352,7 +518,10 @@ function Texts({ texts }: { texts: SetupSave["pipelines"] }) {
         </summary>
         <div className={text.existingYaml ? "grid gap-3 sm:grid-cols-2" : ""}>
           {text.existingYaml && <PipelineText label="Current text" text={text.existingYaml} />}
-          <PipelineText label={text.existingYaml ? "Proposed text" : "Pipeline text"} text={text.yaml} />
+          <PipelineText
+            label={text.existingYaml ? "Proposed text" : "Pipeline text"}
+            text={text.yaml}
+          />
         </div>
       </details>
     );
@@ -374,12 +543,18 @@ function Summary({ state, project }: { state: SetupScreenState; project: Project
       <ul className="card divide-y divide-[var(--line)] p-3 text-sm">
         {state.changes.map(({ part, label, statusText, reason, pipeline, trigger }) => {
           const anchor = trigger ? `#trigger-${trigger}` : "";
-          const link = state.saved && pipeline && (!["validationTrigger", "fixTrigger"].includes(part) || trigger);
+          const link =
+            state.saved &&
+            pipeline &&
+            (!["validationTrigger", "fixTrigger"].includes(part) || trigger);
           return (
             <li key={part} className="py-2 break-words">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4">
                 {link ? (
-                  <a className={linkClass} href={`/projects/${project}/pipelines/${pipeline}${anchor}`}>
+                  <a
+                    className={linkClass}
+                    href={`/projects/${project}/pipelines/${pipeline}${anchor}`}
+                  >
                     {label}
                   </a>
                 ) : (
@@ -393,25 +568,47 @@ function Summary({ state, project }: { state: SetupScreenState; project: Project
         })}
       </ul>
       {hook && (
-        <section className="card p-3 space-y-2 text-sm" aria-label="GitHub webhook" aria-live="polite">
+        <section
+          className="card p-3 space-y-2 text-sm"
+          aria-label="GitHub webhook"
+          aria-live="polite"
+        >
           <h3 className="font-semibold">
-            {hook.state === "pending" ? "Webhook pending" : hook.state === "connected" ? "Webhook connected" : hook.address ? "Set up the webhook by hand" : "Waiting for a public webhook address"}
+            {hook.state === "pending"
+              ? "Webhook pending"
+              : hook.state === "connected"
+                ? "Webhook connected"
+                : hook.address
+                  ? "Set up the webhook by hand"
+                  : "Waiting for a public webhook address"}
           </h3>
           {hook.address && <p className="break-all select-all">{showHiddenChars(hook.address)}</p>}
           {hook.reason && <p>{showHiddenChars(hook.reason)}</p>}
           {hook.state === "manual" && hook.address && (
             <>
-              <p>In GitHub, open the repository’s Webhooks settings. Use the address above and choose these events:</p>
+              <p>
+                In GitHub, open the repository’s Webhooks settings. Use the address above and choose
+                these events:
+              </p>
               <ul className="list-disc pl-5">
                 {hook.events.map((event) => (
-                  <li key={event}>{event === "pull_request" ? "Pull requests" : showHiddenChars(event)}</li>
+                  <li key={event}>
+                    {event === "pull_request" ? "Pull requests" : showHiddenChars(event)}
+                  </li>
                 ))}
               </ul>
-              {validation?.pipeline && validation.trigger && (state.saved || validation.status === "unchanged" || validation.status === "skipped") && (
-                <a className={linkClass} href={`/projects/${project}/pipelines/${validation.pipeline}#trigger-${validation.trigger}`}>
-                  Make a webhook secret in Runvo
-                </a>
-              )}
+              {validation?.pipeline &&
+                validation.trigger &&
+                (state.saved ||
+                  validation.status === "unchanged" ||
+                  validation.status === "skipped") && (
+                  <a
+                    className={linkClass}
+                    href={`/projects/${project}/pipelines/${validation.pipeline}#trigger-${validation.trigger}`}
+                  >
+                    Make a webhook secret in Runvo
+                  </a>
+                )}
             </>
           )}
         </section>
@@ -455,10 +652,29 @@ function tabDraft(project: ProjectId) {
   };
 }
 
-const bodies = { repository: Repository, work: Work, checks: Checks, models: Models, notifications: Notices };
+const bodies = {
+  repository: Repository,
+  work: Work,
+  checks: Checks,
+  models: Models,
+  notifications: Notices,
+};
 
-export function ProjectSetupPage({ client, project, device, onHome }: { client: Client; project: ProjectId; device: Device; onHome: () => void }) {
-  const { screen, state } = useScreen(() => openSetup(client, project, tabDraft(project), device), [client, project, device]);
+export function ProjectSetupPage({
+  client,
+  project,
+  device,
+  onHome,
+}: {
+  client: Client;
+  project: ProjectId;
+  device: Device;
+  onHome: () => void;
+}) {
+  const { screen, state } = useScreen(
+    () => openSetup(client, project, tabDraft(project), device),
+    [client, project, device],
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   const step = state?.step;
   const ready = state?.inventory.is === "ready";
@@ -507,7 +723,12 @@ export function ProjectSetupPage({ client, project, device, onHome }: { client: 
               </ol>
             </nav>
             <section className="space-y-4 min-w-0" aria-labelledby="setup-question">
-              <h2 id="setup-question" ref={heading} tabIndex={-1} className="text-xl font-bold scroll-mt-20">
+              <h2
+                id="setup-question"
+                ref={heading}
+                tabIndex={-1}
+                className="text-xl font-bold scroll-mt-20"
+              >
                 {state.steps.find(({ id }) => id === step)?.question}
               </h2>
               {state.problems.length > 0 && (
@@ -546,12 +767,29 @@ export function ProjectSetupPage({ client, project, device, onHome }: { client: 
                     type="button"
                     className="btn btn-primary min-h-11"
                     disabled={Boolean(state.busy)}
-                    onClick={() => (state.preview || state.saved ? void screen?.save() : void screen?.go("summary"))}
+                    onClick={() =>
+                      state.preview || state.saved
+                        ? void screen?.save()
+                        : void screen?.go("summary")
+                    }
                   >
-                    {state.busy === "save" ? "Setting up…" : state.busy === "preview" ? "Checking choices…" : state.saved ? "Set up again" : state.preview ? "Set up" : "Preview setup"}
+                    {state.busy === "save"
+                      ? "Setting up…"
+                      : state.busy === "preview"
+                        ? "Checking choices…"
+                        : state.saved
+                          ? "Set up again"
+                          : state.preview
+                            ? "Set up"
+                            : "Preview setup"}
                   </button>
                 ) : (
-                  <button type="button" className="btn btn-primary min-h-11" disabled={Boolean(state.busy)} onClick={() => void screen?.next()}>
+                  <button
+                    type="button"
+                    className="btn btn-primary min-h-11"
+                    disabled={Boolean(state.busy)}
+                    onClick={() => void screen?.next()}
+                  >
                     Continue
                   </button>
                 )}
@@ -560,7 +798,12 @@ export function ProjectSetupPage({ client, project, device, onHome }: { client: 
                     Go to project
                   </a>
                 ) : (
-                  <button type="button" className="btn min-h-11" disabled={Boolean(state.busy)} onClick={() => screen?.skip()}>
+                  <button
+                    type="button"
+                    className="btn min-h-11"
+                    disabled={Boolean(state.busy)}
+                    onClick={() => screen?.skip()}
+                  >
                     Skip for now
                   </button>
                 )}

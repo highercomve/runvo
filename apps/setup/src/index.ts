@@ -1,9 +1,29 @@
 // The program "setup": creates the installation state, markers and both databases (CONTRACTS 1).
-import { closeSync, copyFileSync, cpSync, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ok, type Result, reached, refuse } from "@runvo/core";
-import { createStore as defaultCreateStore, openStore, prepareRestoredStore, verifyBackup } from "@runvo/db";
+import {
+  createStore as defaultCreateStore,
+  openStore,
+  prepareRestoredStore,
+  verifyBackup,
+} from "@runvo/db";
 import { openInstallation } from "@runvo/installation";
 import type { VolumeName } from "@runvo/protocol";
 import { createJournal as defaultCreateJournal } from "@runvo/runner";
@@ -11,7 +31,14 @@ import { createJournal as defaultCreateJournal } from "@runvo/runner";
 export const STATE_FILE = "installation.json";
 export const APP_DB = "app.db";
 export const RUNNER_DB = "runner.db";
-export const VOLUME_NAMES = ["app", "runner", "files", "run", "keys"] as const satisfies readonly VolumeName[];
+
+export const VOLUME_NAMES = [
+  "app",
+  "runner",
+  "files",
+  "run",
+  "keys",
+] as const satisfies readonly VolumeName[];
 
 export type SetupState = { id: string; ready: boolean; restore?: true };
 
@@ -64,7 +91,13 @@ export function readSetupState(stateDir: string): Result<SetupState | undefined>
   if (typeof id !== "string" || typeof ready !== "boolean") {
     return refuse("locked", "Installation state file is invalid.");
   }
-  return ok({ id, ready, ...(parsed && typeof parsed === "object" && "restore" in parsed && parsed.restore === true ? { restore: true } : {}) });
+  return ok({
+    id,
+    ready,
+    ...(parsed && typeof parsed === "object" && "restore" in parsed && parsed.restore === true
+      ? { restore: true }
+      : {}),
+  });
 }
 
 function writeSetupState(stateDir: string, state: SetupState): void {
@@ -100,7 +133,11 @@ function writeSetupState(stateDir: string, state: SetupState): void {
  */
 export async function runSetup(options: SetupOptions): Promise<Result<SetupOutcome>> {
   const { id, stateDir, volumes, sharedFolder } = options;
-  if (!VALID_ID.test(id)) return refuse("invalid", "Installation id must contain only letters, numbers, dots, hyphens or underscores.");
+  if (!VALID_ID.test(id))
+    return refuse(
+      "invalid",
+      "Installation id must contain only letters, numbers, dots, hyphens or underscores.",
+    );
 
   mkdirSync(stateDir, { recursive: true });
   const current = readSetupState(stateDir);
@@ -108,9 +145,12 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
   if (current.value && current.value.id !== id) {
     return refuse("locked", "This folder already belongs to a different installation.");
   }
-  if (options.restore && current.value?.ready) return refuse("invalid", "Restore always needs a new installation folder.");
-  if (options.restore && current.value && !current.value.restore) return refuse("invalid", "This folder was not started as a restore.");
-  if (!options.restore && current.value?.restore && !current.value.ready) return refuse("invalid", "This restore is incomplete. Run ./setup --from again.");
+  if (options.restore && current.value?.ready)
+    return refuse("invalid", "Restore always needs a new installation folder.");
+  if (options.restore && current.value && !current.value.restore)
+    return refuse("invalid", "This folder was not started as a restore.");
+  if (!options.restore && current.value?.restore && !current.value.ready)
+    return refuse("invalid", "This restore is incomplete. Run ./setup --from again.");
 
   const inst = openInstallation(id);
   const folders = VOLUME_NAMES.map<[VolumeName, string]>((volume) => [volume, volumes[volume]]);
@@ -125,11 +165,17 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
       const checked = await inst.check(volume, folder);
       if (!checked.ok) return checked;
     }
-    if (!existsSync(appDb)) return refuse("locked", "App database is missing. Installation is locked.");
-    if (!existsSync(runnerDb)) return refuse("locked", "Runner database is missing. Installation is locked.");
+    if (!existsSync(appDb))
+      return refuse("locked", "App database is missing. Installation is locked.");
+    if (!existsSync(runnerDb))
+      return refuse("locked", "Runner database is missing. Installation is locked.");
     const keysChecked = await inst.check("keys", volumes.keys);
     if (!keysChecked.ok) {
-      if (!existsSync(volumes.keys) || readdirSync(volumes.keys).some((name) => name !== "lost+found")) return keysChecked;
+      if (
+        !existsSync(volumes.keys) ||
+        readdirSync(volumes.keys).some((name) => name !== "lost+found")
+      )
+        return keysChecked;
       let neverHadKeys = false;
       try {
         const db = openStore(appDb, id);
@@ -139,9 +185,16 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
           db.close();
         }
       } catch {
-        return refuse("locked", "Runvo is still running. Stop it first with ./start stop, then run ./setup again.");
+        return refuse(
+          "locked",
+          "Runvo is still running. Stop it first with ./start stop, then run ./setup again.",
+        );
       }
-      if (!neverHadKeys) return refuse("locked", "The keys volume is missing. Restore a backup into a new folder with ./setup --from.");
+      if (!neverHadKeys)
+        return refuse(
+          "locked",
+          "The keys volume is missing. Restore a backup into a new folder with ./setup --from.",
+        );
       const marked = await inst.mark("keys", volumes.keys);
       if (!marked.ok) return marked;
     }
@@ -152,10 +205,14 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
     return ok({ id, alreadyReady: true });
   }
 
-  // Preflight every volume before writing anything so a foreign/non-empty volume leaves all others untouched.
+  // Preflight every volume before writing anything so a foreign/non-empty volume leaves all others
+  // untouched.
   for (const [volume, folder] of folders) {
-    if (!existsSync(folder)) return refuse("locked", `Volume folder for "${volume}" does not exist.`);
-    const entries = readdirSync(folder).filter((name) => name !== "lost+found" && !name.startsWith(".runvo-installation.tmp."));
+    if (!existsSync(folder))
+      return refuse("locked", `Volume folder for "${volume}" does not exist.`);
+    const entries = readdirSync(folder).filter(
+      (name) => name !== "lost+found" && !name.startsWith(".runvo-installation.tmp."),
+    );
     if (entries.length > 0) {
       const checked = await inst.check(volume, folder);
       if (!checked.ok) return checked;
@@ -183,7 +240,8 @@ export async function runSetup(options: SetupOptions): Promise<Result<SetupOutco
     try {
       // A retry uses only volumes whose markers were checked above.
       if (current.value?.restore) {
-        for (const name of [APP_DB, `${APP_DB}-wal`, `${APP_DB}-shm`, "files", "logs"]) rmSync(join(volumes.app, name), { recursive: true, force: true });
+        for (const name of [APP_DB, `${APP_DB}-wal`, `${APP_DB}-shm`, "files", "logs"])
+          rmSync(join(volumes.app, name), { recursive: true, force: true });
       }
       const verified = verifyBackup(backupFile, {
         ...(recoveryKey ? { recoveryKey } : {}),

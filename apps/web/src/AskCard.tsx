@@ -49,7 +49,9 @@ export function AskCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [staleNotice, setStaleNotice] = useState<string | undefined>();
-  const [whole, setWhole] = useState<{ message: string; shown: { name: string; value: string }[] } | undefined>();
+  const [whole, setWhole] = useState<
+    { message: string; shown: { name: string; value: string }[] } | undefined
+  >();
 
   const updateDraft = (value: string) => {
     setDraft(value);
@@ -68,13 +70,19 @@ export function AskCard({
       return;
     }
     if (isStaleAskError(result.problems)) {
-      setStaleNotice("This was already answered elsewhere or is no longer waiting. Showing the newest state.");
+      setStaleNotice(
+        "This was already answered elsewhere or is no longer waiting. Showing the newest state.",
+      );
       void client.call("inbox.list", {});
     }
     setError(result.problems[0]?.text ?? "Could not send your answer.");
   };
 
-  const sendAction = async (work: () => Promise<c.Result<null>>, summary: string, shouldClearDraft = false) => {
+  const sendAction = async (
+    work: () => Promise<c.Result<null>>,
+    summary: string,
+    shouldClearDraft = false,
+  ) => {
     if (busy) return;
     setBusy(true);
     setError(undefined);
@@ -99,21 +107,36 @@ export function AskCard({
   const text = full?.message ?? ask.text;
   const messageText = onIgnore ? `${text} Ignore leaves the step as it is.` : text;
   const inboxActions = !!(onIgnore || onMoveBack);
-  const kindLabel = ask.kind === "work_limit" && ask.choices ? "Usage limit" : KIND_LABELS[ask.kind];
+  const kindLabel =
+    ask.kind === "work_limit" && ask.choices ? "Usage limit" : KIND_LABELS[ask.kind];
   const work = workLimitButtons(ask);
   const unclear = ask.kind === "unclear" && !!onOpenRun;
   const title = unclear ? (ask.runName ?? ask.title) : ask.title;
   const subtitle = unclear ? ask.step : ask.runName;
-  const waitNotice = ask.kind === "quota_switch" ? (ask.waitLeavesUnclear ? "The step is unclear and still needs your decision after the reset." : "Waiting for the reset.") : "Stopped.";
+  const waitNotice =
+    ask.kind === "quota_switch"
+      ? ask.waitLeavesUnclear
+        ? "The step is unclear and still needs your decision after the reset."
+        : "Waiting for the reset."
+      : "Stopped.";
 
   return (
-    <section id={`ask-${ask.id}`} tabIndex={-1} className="card p-4 space-y-3" aria-label={`${kindLabel}: ${title}`}>
+    <section
+      id={`ask-${ask.id}`}
+      tabIndex={-1}
+      className="card p-4 space-y-3"
+      aria-label={`${kindLabel}: ${title}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span
               className="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold border"
-              style={{ backgroundColor: "var(--asks-soft)", color: "var(--asks-ink)", borderColor: "var(--asks)" }}
+              style={{
+                backgroundColor: "var(--asks-soft)",
+                color: "var(--asks-ink)",
+                borderColor: "var(--asks)",
+              }}
             >
               {kindLabel}
             </span>
@@ -136,12 +159,22 @@ export function AskCard({
             </button>
           ) : null}
           {onIgnore && (
-            <button type="button" className="btn text-xs min-h-[44px]" aria-disabled={changingInbox} onClick={onIgnore}>
+            <button
+              type="button"
+              className="btn text-xs min-h-[44px]"
+              aria-disabled={changingInbox}
+              onClick={onIgnore}
+            >
               Ignore
             </button>
           )}
           {onMoveBack && (
-            <button type="button" className="btn text-xs min-h-[44px]" aria-disabled={changingInbox} onClick={onMoveBack}>
+            <button
+              type="button"
+              className="btn text-xs min-h-[44px]"
+              aria-disabled={changingInbox}
+              onClick={onMoveBack}
+            >
               Move back
             </button>
           )}
@@ -155,7 +188,16 @@ export function AskCard({
             className="underline"
             href={`/runs/${ask.ignored.startedAgain}`}
             onClick={(event) => {
-              if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !onOpenRun || !ask.ignored?.startedAgain) return;
+              if (
+                event.button !== 0 ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey ||
+                !onOpenRun ||
+                !ask.ignored?.startedAgain
+              )
+                return;
               event.preventDefault();
               onOpenRun(ask.ignored.startedAgain);
             }}
@@ -164,17 +206,29 @@ export function AskCard({
           </a>
         </p>
       ) : null}
-      {messageText ? <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(messageText)}</p> : null}
+      {messageText ? (
+        <p className="text-sm whitespace-pre-wrap break-words">{showHiddenChars(messageText)}</p>
+      ) : null}
 
       {full?.shown.map((item) => (
-        <div key={item.name} className="rounded border p-2 text-sm" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+        <div
+          key={item.name}
+          className="rounded border p-2 text-sm"
+          style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}
+        >
           <span className="font-medium">{showHiddenChars(item.name)}</span>
-          <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">{showHiddenChars(item.value)}</pre>
+          <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs">
+            {showHiddenChars(item.value)}
+          </pre>
         </div>
       ))}
 
       {ask.kind === "approval" && !full ? (
-        <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[34px]" onClick={() => void loadWhole()}>
+        <button
+          type="button"
+          className="btn text-xs min-h-[44px] sm:min-h-[34px]"
+          onClick={() => void loadWhole()}
+        >
           Show full text
         </button>
       ) : null}
@@ -186,7 +240,15 @@ export function AskCard({
       ) : null}
 
       {staleNotice ? (
-        <div role="status" className="rounded-lg border px-3 py-2 text-sm font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+        <div
+          role="status"
+          className="rounded-lg border px-3 py-2 text-sm font-medium"
+          style={{
+            backgroundColor: "var(--asks-soft)",
+            borderColor: "var(--asks)",
+            color: "var(--asks-ink)",
+          }}
+        >
           {staleNotice}
         </div>
       ) : null}
@@ -207,7 +269,13 @@ export function AskCard({
                   type="button"
                   className="btn min-h-[44px]"
                   disabled={busy}
-                  onClick={() => void sendAction(() => client.call("inbox.answer", { id: ask.id, text: choice }), `Answered: ${choice}.`, true)}
+                  onClick={() =>
+                    void sendAction(
+                      () => client.call("inbox.answer", { id: ask.id, text: choice }),
+                      `Answered: ${choice}.`,
+                      true,
+                    )
+                  }
                 >
                   {showHiddenChars(choice)}
                 </button>
@@ -218,13 +286,27 @@ export function AskCard({
             <label htmlFor={inputId} className="block text-sm font-medium">
               Your answer
             </label>
-            <textarea id={inputId} className="textarea w-full" rows={2} placeholder="Write your answer..." value={draft} onChange={(e) => updateDraft(e.target.value)} disabled={busy} />
+            <textarea
+              id={inputId}
+              className="textarea w-full"
+              rows={2}
+              placeholder="Write your answer..."
+              value={draft}
+              onChange={(e) => updateDraft(e.target.value)}
+              disabled={busy}
+            />
           </div>
           <button
             type="button"
             className="btn btn-primary min-h-[44px]"
             disabled={busy || !draft.trim()}
-            onClick={() => void sendAction(() => client.call("inbox.answer", { id: ask.id, text: draft.trim() }), "Answer sent.", true)}
+            onClick={() =>
+              void sendAction(
+                () => client.call("inbox.answer", { id: ask.id, text: draft.trim() }),
+                "Answer sent.",
+                true,
+              )
+            }
           >
             Send answer
           </button>
@@ -235,7 +317,12 @@ export function AskCard({
             type="button"
             className="btn btn-primary min-h-[44px]"
             disabled={busy}
-            onClick={() => void sendAction(() => client.call("inbox.permit", { id: ask.id, allow: true, basis: ask.basis }), "Permission allowed.")}
+            onClick={() =>
+              void sendAction(
+                () => client.call("inbox.permit", { id: ask.id, allow: true, basis: ask.basis }),
+                "Permission allowed.",
+              )
+            }
           >
             Allow
           </button>
@@ -243,7 +330,12 @@ export function AskCard({
             type="button"
             className="btn btn-danger min-h-[44px]"
             disabled={busy}
-            onClick={() => void sendAction(() => client.call("inbox.permit", { id: ask.id, allow: false, basis: ask.basis }), "Permission refused.")}
+            onClick={() =>
+              void sendAction(
+                () => client.call("inbox.permit", { id: ask.id, allow: false, basis: ask.basis }),
+                "Permission refused.",
+              )
+            }
           >
             Refuse
           </button>
@@ -254,7 +346,12 @@ export function AskCard({
             type="button"
             className="btn btn-primary min-h-[44px] max-w-full break-words"
             disabled={busy}
-            onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: true }), work.accepted)}
+            onClick={() =>
+              void sendAction(
+                () => client.call("inbox.allow_more_work", { id: ask.id, goOn: true }),
+                work.accepted,
+              )
+            }
           >
             {work.goOn}
           </button>
@@ -262,7 +359,12 @@ export function AskCard({
             type="button"
             className="btn btn-danger min-h-[44px]"
             disabled={busy}
-            onClick={() => void sendAction(() => client.call("inbox.allow_more_work", { id: ask.id, goOn: false }), waitNotice)}
+            onClick={() =>
+              void sendAction(
+                () => client.call("inbox.allow_more_work", { id: ask.id, goOn: false }),
+                waitNotice,
+              )
+            }
           >
             {work.stop}
           </button>
@@ -273,18 +375,43 @@ export function AskCard({
             <label htmlFor={inputId} className="block text-sm font-medium">
               Write again to the agent
             </label>
-            <textarea id={inputId} className="textarea w-full" rows={2} placeholder="Write another message..." value={draft} onChange={(e) => updateDraft(e.target.value)} disabled={busy} />
+            <textarea
+              id={inputId}
+              className="textarea w-full"
+              rows={2}
+              placeholder="Write another message..."
+              value={draft}
+              onChange={(e) => updateDraft(e.target.value)}
+              disabled={busy}
+            />
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="btn btn-primary min-h-[44px]"
               disabled={busy || !draft.trim()}
-              onClick={() => void sendAction(() => client.call("inbox.answer", { id: ask.id, text: draft.trim() }), "Message sent.", true)}
+              onClick={() =>
+                void sendAction(
+                  () => client.call("inbox.answer", { id: ask.id, text: draft.trim() }),
+                  "Message sent.",
+                  true,
+                )
+              }
             >
               Write again
             </button>
-            <button type="button" className="btn min-h-[44px]" disabled={busy} onClick={() => void sendAction(() => client.call("inbox.finish", { id: ask.id }), "Step finished.", true)}>
+            <button
+              type="button"
+              className="btn min-h-[44px]"
+              disabled={busy}
+              onClick={() =>
+                void sendAction(
+                  () => client.call("inbox.finish", { id: ask.id }),
+                  "Step finished.",
+                  true,
+                )
+              }
+            >
               Finish
             </button>
           </div>
@@ -295,14 +422,31 @@ export function AskCard({
             <label htmlFor={commentId} className="block text-sm font-medium">
               Comment (optional)
             </label>
-            <textarea id={commentId} className="textarea w-full" value={comment} onChange={(e) => setComment(e.target.value)} disabled={busy} />
+            <textarea
+              id={commentId}
+              className="textarea w-full"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              disabled={busy}
+            />
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               className="btn btn-primary min-h-[44px]"
               disabled={busy}
-              onClick={() => void sendAction(() => client.call("inbox.approve", { id: ask.id, approve: true, basis: ask.basis, ...(comment.trim() ? { comment: comment.trim() } : {}) }), "Approved.")}
+              onClick={() =>
+                void sendAction(
+                  () =>
+                    client.call("inbox.approve", {
+                      id: ask.id,
+                      approve: true,
+                      basis: ask.basis,
+                      ...(comment.trim() ? { comment: comment.trim() } : {}),
+                    }),
+                  "Approved.",
+                )
+              }
             >
               Approve
             </button>
@@ -310,14 +454,29 @@ export function AskCard({
               type="button"
               className="btn btn-danger min-h-[44px]"
               disabled={busy}
-              onClick={() => void sendAction(() => client.call("inbox.approve", { id: ask.id, approve: false, basis: ask.basis, ...(comment.trim() ? { comment: comment.trim() } : {}) }), "Rejected.")}
+              onClick={() =>
+                void sendAction(
+                  () =>
+                    client.call("inbox.approve", {
+                      id: ask.id,
+                      approve: false,
+                      basis: ask.basis,
+                      ...(comment.trim() ? { comment: comment.trim() } : {}),
+                    }),
+                  "Rejected.",
+                )
+              }
             >
               Reject
             </button>
           </div>
         </div>
       ) : ask.kind === "sign_in" && onOpenAgents ? (
-        <button type="button" className="btn btn-primary min-h-[44px]" onClick={ask.tool && onOpenTools ? onOpenTools : onOpenAgents}>
+        <button
+          type="button"
+          className="btn btn-primary min-h-[44px]"
+          onClick={ask.tool && onOpenTools ? onOpenTools : onOpenAgents}
+        >
           {ask.tool && onOpenTools ? "Open Tools" : "Open Agents"}
         </button>
       ) : null}

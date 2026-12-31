@@ -6,13 +6,18 @@ import { codexEntry } from "./codex/catalog";
 export { short as shortActivity, title as activityTitle } from "./claude/activity";
 export * from "./interfaces";
 
-type Entry = { [K in "models" | "account" | "usage"]: ReturnType<AgentCatalog[K]> } & { facts: ReturnType<AgentCatalog["facts"]> };
+type Entry = { [K in "models" | "account" | "usage"]: ReturnType<AgentCatalog[K]> } & {
+  facts: ReturnType<AgentCatalog["facts"]>;
+};
+
 const entries: Record<string, Entry> = { claude: claudeEntry, codex: codexEntry, agy: agyEntry };
+
 const entry = (agent: string) => {
   const found = entries[agent];
   if (!found) throw new Error(`There is no agent "${agent}".`);
   return found;
 };
+
 /** For the server: what to start for each CLI, and how to read its short answers. */
 export const agentCatalog: AgentCatalog = {
   list: () => Object.keys(entries),

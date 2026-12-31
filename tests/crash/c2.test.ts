@@ -7,8 +7,12 @@ import { closeOpenLabs, docker, HELPER, Lab, until, value } from "./lab";
 import { WebLab, waitForRelease } from "./web-lab";
 
 afterAll(closeOpenLabs, 45_000);
-const step = (id: string, script: string, fields = "") => `  - id: ${id}\n    type: script\n    image: ${HELPER}\n    network: []\n${fields}    run: ${JSON.stringify(script)}\n`;
-const group = (id: string, fields: string, ...steps: string[]) => `  - id: ${id}\n${fields}    parallel:\n${steps.join("").replace(/^ +/gm, (space) => `${space}    `)}`;
+
+const step = (id: string, script: string, fields = "") =>
+  `  - id: ${id}\n    type: script\n    image: ${HELPER}\n    network: []\n${fields}    run: ${JSON.stringify(script)}\n`;
+
+const group = (id: string, fields: string, ...steps: string[]) =>
+  `  - id: ${id}\n${fields}    parallel:\n${steps.join("").replace(/^ +/gm, (space) => `${space}    `)}`;
 
 async function withWeb(work: (lab: WebLab) => Promise<void>) {
   const lab = new WebLab();
@@ -69,7 +73,9 @@ test("row 16 · cleanup interrupted before deleting an execution repeats without
     await lab.runner();
     await lab.ask("cleanup", spec.execution, "saved", "files");
     expect(readFileSync(lab.workspace(spec, "payload"), "utf8")).toBe("retained\n");
-    expect(await lab.detached("container", ["--filter", `label=runvo.execution=${spec.execution}`])).toEqual([]);
+    expect(
+      await lab.detached("container", ["--filter", `label=runvo.execution=${spec.execution}`]),
+    ).toEqual([]);
     expect(await lab.detached("network")).toHaveLength(1); // Proxy control network only.
     expect((await lab.ask("inspect", spec.execution))?.cleaned).toBe(true);
   } finally {
@@ -81,9 +87,19 @@ test(
   "row 51 · tolerated final group retry lets its follower start once",
   () =>
     withWeb(async (lab) => {
-      const run = await begin(lab, group("pair", "", step("other", "echo other"), step("flaky", "exit 9", "    retry: 1\n    continue_on_error: true\n")) + step("after", "echo after"));
+      const run = await begin(
+        lab,
+        group(
+          "pair",
+          "",
+          step("other", "echo other"),
+          step("flaky", "exit 9", "    retry: 1\n    continue_on_error: true\n"),
+        ) + step("after", "echo after"),
+      );
       await lab.step(run, "after", "succeeded");
-      expect((await lab.get(run)).steps.find((entry) => entry.name === "flaky")?.executions).toHaveLength(2);
+      expect(
+        (await lab.get(run)).steps.find((entry) => entry.name === "flaky")?.executions,
+      ).toHaveLength(2);
       expect(lab.startsOf(run, "after")).toHaveLength(1);
       expect(await lines(lab, run, "after")).toEqual(["after"]);
     }),
@@ -98,9 +114,17 @@ test(
         lab,
         step("review", 'printf \'{"verdict":"PASS"}\' > "$RUNVO_OUTPUT"') +
           step("skipped", "echo never", "    when: { steps.review.output.verdict: FAIL }\n") +
-          step("skipped_not", "echo never", "    when: { steps.skipped.output.verdict: { not: PASS } }\n") +
+          step(
+            "skipped_not",
+            "echo never",
+            "    when: { steps.skipped.output.verdict: { not: PASS } }\n",
+          ) +
           step("tolerated", "exit 7", "    continue_on_error: true\n") +
-          step("tolerated_not", "echo never", "    when: { steps.tolerated.output.verdict: { not: PASS } }\n") +
+          step(
+            "tolerated_not",
+            "echo never",
+            "    when: { steps.tolerated.output.verdict: { not: PASS } }\n",
+          ) +
           step("passed", "echo passed", "    when: { steps.review.output.verdict: PASS }\n") +
           step("missing", "echo never", "    when: { steps.review.output.missing: value }\n"),
       );
@@ -128,14 +152,22 @@ test(
     withWeb(async (lab) => {
       const run = await begin(
         lab,
-        group("pair", "    fail_fast: true\n", step("failed", `${waitForRelease}; exit 7`), step("stopped", "trap 'exit 9' TERM; while :; do sleep 0.1; done", "    retry: 1\n")) +
-          step("after", "echo never"),
+        group(
+          "pair",
+          "    fail_fast: true\n",
+          step("failed", `${waitForRelease}; exit 7`),
+          step("stopped", "trap 'exit 9' TERM; while :; do sleep 0.1; done", "    retry: 1\n"),
+        ) + step("after", "echo never"),
       );
       const stopped = await lab.step(run, "stopped", "running");
       await lab.step(run, "failed", "running");
-      await lab.release((await lab.get(run)).steps.find(({ name }) => name === "failed")?.executions[0]);
+      await lab.release(
+        (await lab.get(run)).steps.find(({ name }) => name === "failed")?.executions[0],
+      );
       await lab.step(run, "stopped", "stopped");
-      expect((await lab.get(run)).steps.find(({ name }) => name === "stopped")?.executions).toEqual(stopped.executions);
+      expect((await lab.get(run)).steps.find(({ name }) => name === "stopped")?.executions).toEqual(
+        stopped.executions,
+      );
       expect(lab.startsOf(run, "stopped")).toHaveLength(1);
       expect(lab.startsOf(run, "after")).toEqual([]);
     }),
@@ -175,7 +207,9 @@ test(
       const run = await begin(lab, step("work", `echo before; ${waitForRelease}; echo after`));
       const running = await lab.step(run, "work", "running");
       const execution = running.executions[0];
-      await until("the first saved log line", async () => ((await lines(lab, run, "work")).includes("before") ? true : undefined));
+      await until("the first saved log line", async () =>
+        (await lines(lab, run, "work")).includes("before") ? true : undefined,
+      );
       await lab.kill("server");
       const old = saveOldDatabase(lab);
       await lab.server();
@@ -210,7 +244,9 @@ test(
       const running = await lab.step(run, "work", "running");
       const old = running.executions[0];
       if (!old) throw new Error("No execution for work.");
-      await until("first log line", async () => ((await lines(lab, run, "work")).includes("before") ? true : undefined));
+      await until("first log line", async () =>
+        (await lines(lab, run, "work")).includes("before") ? true : undefined,
+      );
       await lab.kill("server");
       await docker("rm", "-f", `runvo-${old}`);
       await lab.server();
@@ -219,10 +255,18 @@ test(
       expect(gap.missing).toBeDefined();
       expect(gap.lines.map(({ text }) => text)).toContain("before");
       await lab.press(run, "restart_step", "work");
-      const fresh = await until("replacement execution", async () => (await lab.get(run)).steps.find(({ name }) => name === "work")?.executions[1]);
+      const fresh = await until(
+        "replacement execution",
+        async () => (await lab.get(run)).steps.find(({ name }) => name === "work")?.executions[1],
+      );
       await lab.release(fresh);
       await lab.step(run, "work", "succeeded");
-      await until("cleanup", async () => ((await lab.detached("container", ["--filter", `label=runvo.execution=${fresh}`])).length === 0 ? true : undefined));
+      await until("cleanup", async () =>
+        (await lab.detached("container", ["--filter", `label=runvo.execution=${fresh}`])).length ===
+        0
+          ? true
+          : undefined,
+      );
       expect(await lab.ask("update_mode", true)).toMatchObject({ quiet: true });
       expect(await lab.ask("update_mode", false)).toMatchObject({ quiet: true });
     }),
@@ -233,14 +277,22 @@ test(
   "row 65 · a saved condition decision survives a server crash and launches once",
   () =>
     withWeb(async (lab) => {
-      const pipeline = await lab.pipeline(step("conditional", "echo ran", "    when: { inputs.go: true }\n"), "inputs:\n  go: { type: boolean }\n");
+      const pipeline = await lab.pipeline(
+        step("conditional", "echo ran", "    when: { inputs.go: true }\n"),
+        "inputs:\n  go: { type: boolean }\n",
+      );
       lab.arm("server", "server.launch_saved");
-      const started = lab.client.call("start.now", { pipeline, inputs: { go: true } }).catch(() => undefined);
+      const started = lab.client
+        .call("start.now", { pipeline, inputs: { go: true } })
+        .catch(() => undefined);
       await lab.hit("server", "server.launch_saved");
       expect((await lab.outcome("server")).signal).toBe("SIGKILL");
       await lab.server();
       await started;
-      const run = await until("conditional run", async () => (await lab.call("run.list", { pipeline })).items[0]?.id);
+      const run = await until(
+        "conditional run",
+        async () => (await lab.call("run.list", { pipeline })).items[0]?.id,
+      );
       const done = await lab.step(run, "conditional", "succeeded");
       expect(done.when).toMatchObject({ run: true, saw: { inputs: { go: true } } });
       expect(lab.startsOf(run, "conditional")).toHaveLength(1);
@@ -262,7 +314,11 @@ test(
       ]);
       expect([continueResult.ok, restartResult.ok].filter(Boolean)).toHaveLength(1);
       if (restartResult.ok) {
-        await until("restarted attempt", async () => (await lab.get(run)).steps.find(({ name }) => name === "failed")?.executions[1]);
+        await until(
+          "restarted attempt",
+          async () =>
+            (await lab.get(run)).steps.find(({ name }) => name === "failed")?.executions[1],
+        );
         await lab.step(run, "failed", "failed");
         await lab.press(run, "continue_anyway", "failed");
       }
@@ -276,8 +332,17 @@ test(
   "row 66 · Continue anyway keeps the stopped fail-fast sibling visible until Resume",
   () =>
     withWeb(async (lab) => {
-      const sibling = "if [ -f tried ]; then echo resumed; exit 0; fi; touch tried; trap 'exit 9' TERM; while :; do sleep 0.1; done";
-      const run = await begin(lab, group("pair", "    fail_fast: true\n", step("failed", `${waitForRelease}; exit 7`), step("sibling", sibling)) + step("after", "echo after"));
+      const sibling =
+        "if [ -f tried ]; then echo resumed; exit 0; fi; touch tried; trap 'exit 9' TERM; while :; do sleep 0.1; done";
+      const run = await begin(
+        lab,
+        group(
+          "pair",
+          "    fail_fast: true\n",
+          step("failed", `${waitForRelease}; exit 7`),
+          step("sibling", sibling),
+        ) + step("after", "echo after"),
+      );
       await lab.step(run, "sibling", "running");
       const failed = await lab.step(run, "failed", "running");
       await lab.release(failed.executions[0]);
@@ -286,7 +351,9 @@ test(
       const page = await lab.get(run);
       expect(page.steps.find(({ name }) => name === "failed")?.continuedAnyway).toBe(true);
       expect(page.groups?.pair?.state).toBe("stopped");
-      expect(page.buttons.some((button) => button.name === "resume_step" && button.step === "sibling")).toBe(true);
+      expect(
+        page.buttons.some((button) => button.name === "resume_step" && button.step === "sibling"),
+      ).toBe(true);
       expect(lab.startsOf(run, "after")).toEqual([]);
       await lab.press(run, "resume_step", "sibling");
       await lab.step(run, "after", "succeeded");

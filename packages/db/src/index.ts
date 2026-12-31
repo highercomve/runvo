@@ -18,11 +18,20 @@ export {
 export { openFiles } from "./files";
 export { openLogs } from "./logs";
 export { makeMask } from "./mask";
-export { newRecoveryKey, type Recovery, readRecoveryKey, type SealedMaster, sealMaster } from "./recovery";
+export {
+  newRecoveryKey,
+  type Recovery,
+  readRecoveryKey,
+  type SealedMaster,
+  sealMaster,
+} from "./recovery";
 export { appVersion, migrateApp, snapshotStoppedStore, sqliteVersion, storeProblem } from "./store";
 export { openVault } from "./vault";
 
 import { createStore as create, openStore as open } from "./store";
 
-export const createStore = (file: string, installation?: string, reserveBytes?: number): void => create(file, installation, reserveBytes);
-export const openStore = (file: string, installation?: string, reserveBytes?: number) => open(file, reserveBytes, installation);
+export const createStore = (file: string, installation?: string, reserveBytes?: number): void =>
+  create(file, installation, reserveBytes);
+
+export const openStore = (file: string, installation?: string, reserveBytes?: number) =>
+  open(file, reserveBytes, installation);

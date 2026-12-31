@@ -15,14 +15,27 @@ export type Followed =
 type Log = { step?: string; next: number; over: boolean; failures: number; gap?: string };
 
 const OVER: readonly RunState[] = ["succeeded", "failed", "stopped", "interrupted"];
-const STEP_OVER: readonly StepView["state"][] = ["succeeded", "failed", "stopped", "lost", "skipped", "replaced"];
+
+const STEP_OVER: readonly StepView["state"][] = [
+  "succeeded",
+  "failed",
+  "stopped",
+  "lost",
+  "skipped",
+  "replaced",
+];
+
 const SOON = 1000;
 const TRIES = 5;
 /** The server takes 20 topics; one is the run. */
 const LOGS = 19;
 
 /** The new part of a page: its lines, and a gap for each hole. */
-function* newOf(execution: ExecutionId, log: Log, page: Operations["run.log"]["out"]): Generator<Followed> {
+function* newOf(
+  execution: ExecutionId,
+  log: Log,
+  page: Operations["run.log"]["out"],
+): Generator<Followed> {
   function* upTo(position: number): Generator<Followed> {
     const why = page.missing ?? `Lines ${log.next + 1} to ${position} are missing.`;
     if (position <= log.next) return;
@@ -33,7 +46,8 @@ function* newOf(execution: ExecutionId, log: Log, page: Operations["run.log"]["o
   let lines: LogLine[] = [];
   for (const line of page.lines) {
     if (line.position > log.next) {
-      if (lines.length) yield { is: "lines", execution, ...(log.step && { step: log.step }), lines };
+      if (lines.length)
+        yield { is: "lines", execution, ...(log.step && { step: log.step }), lines };
       lines = [];
       yield* upTo(line.position);
     }
@@ -43,7 +57,8 @@ function* newOf(execution: ExecutionId, log: Log, page: Operations["run.log"]["o
   if (lines.length) yield { is: "lines", execution, ...(log.step && { step: log.step }), lines };
   yield* upTo(page.next);
   log.over = page.over;
-  if (page.over && page.missing && log.gap !== page.missing) yield { is: "gap", execution, why: page.missing };
+  if (page.over && page.missing && log.gap !== page.missing)
+    yield { is: "gap", execution, why: page.missing };
 }
 
 /**
@@ -51,7 +66,12 @@ function* newOf(execution: ExecutionId, log: Log, page: Operations["run.log"]["o
  * The live line only says that there is something new. What it is gets asked for, from where we are,
  * so it doesn't matter which news were lost, came twice, or came while the line was changing.
  */
-export async function* followRun(client: Client, id: RunId, signal: AbortSignal, soon = SOON): AsyncGenerator<Followed, undefined> {
+export async function* followRun(
+  client: Client,
+  id: RunId,
+  signal: AbortSignal,
+  soon = SOON,
+): AsyncGenerator<Followed, undefined> {
   const logs = new Map<ExecutionId, Log>();
   const shown = new Map<string, string>();
   let news = true;
@@ -78,7 +98,10 @@ export async function* followRun(client: Client, id: RunId, signal: AbortSignal,
       news = false;
       const asked = await client.call("run.get", { id });
       if (!asked.ok) {
-        if (asked.problems[0]?.code !== "unavailable" || client.session.state.now() === "update_needed") {
+        if (
+          asked.problems[0]?.code !== "unavailable" ||
+          client.session.state.now() === "update_needed"
+        ) {
           yield { is: "failed", problems: asked.problems };
           return;
         }
@@ -87,20 +110,39 @@ export async function* followRun(client: Client, id: RunId, signal: AbortSignal,
       }
       const run = asked.value;
       for (const { name, executions } of run.steps)
-        for (const execution of executions) if (!logs.has(execution)) logs.set(execution, { ...(run.steps.length > 1 && { step: name }), next: 0, over: false, failures: 0 });
+        for (const execution of executions)
+          if (!logs.has(execution))
+            logs.set(execution, {
+              ...(run.steps.length > 1 && { step: name }),
+              next: 0,
+              over: false,
+              failures: 0,
+            });
 
       const changed = run.steps.filter((step) => shown.get(step.name) !== step.state);
       const tell = function* (steps: StepView[]): Generator<Followed> {
         for (const { name, state, reason, words } of steps) {
           shown.set(name, state);
-          yield { is: "step", step: name, state, ...(reason && { reason }), ...(words && { words }) };
+          yield {
+            is: "step",
+            step: name,
+            state,
+            ...(reason && { reason }),
+            ...(words && { words }),
+          };
         }
       };
       yield* tell(changed.filter((step) => !STEP_OVER.includes(step.state)));
 
       // One page of each log at a time, so that a long one doesn't hold up the others.
       const open = [...logs].filter(([, log]) => !log.over);
-      const pages = await Promise.all(open.map(async ([execution, log]) => ({ execution, log, page: await client.call("run.log", { execution, from: log.next }) })));
+      const pages = await Promise.all(
+        open.map(async ([execution, log]) => ({
+          execution,
+          log,
+          page: await client.call("run.log", { execution, from: log.next }),
+        })),
+      );
       let more = false;
       for (const { execution, log, page } of pages) {
         if (page.ok) {
@@ -111,7 +153,11 @@ export async function* followRun(client: Client, id: RunId, signal: AbortSignal,
           lookSoon();
         } else {
           log.over = true;
-          yield { is: "gap", execution, why: page.problems[0]?.text ?? "The rest of this log can't be read." };
+          yield {
+            is: "gap",
+            execution,
+            why: page.problems[0]?.text ?? "The rest of this log can't be read.",
+          };
         }
       }
       if (more) {
@@ -128,7 +174,8 @@ export async function* followRun(client: Client, id: RunId, signal: AbortSignal,
       const unfinished = [...logs].filter(([, log]) => !log.over);
       if (OVER.includes(run.state)) {
         if (!unfinished.length || ++triesAtEnd >= TRIES) {
-          for (const [execution] of unfinished) yield { is: "gap", execution, why: "The end of this log isn't there yet." };
+          for (const [execution] of unfinished)
+            yield { is: "gap", execution, why: "The end of this log isn't there yet." };
           yield { is: "over", state: run.state };
           return;
         }

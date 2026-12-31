@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { onPoint, type PipelineId, type ProjectId, type RequestId, type TriggerId } from "@runvo/core";
+import {
+  onPoint,
+  type PipelineId,
+  type ProjectId,
+  type RequestId,
+  type TriggerId,
+} from "@runvo/core";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "..";
 
@@ -51,7 +57,11 @@ async function setup(startIso = "2026-01-10T08:00:00Z") {
   const services = makeServices({ store, clock, backend, files, logs });
   const code = services.people.setUpCode();
   if (!code) throw new Error("expected setup code");
-  const opened = await services.people.open({ code, name: "Owner", password: "correct horse battery staple" }, "local", "127.0.0.1");
+  const opened = await services.people.open(
+    { code, name: "Owner", password: "correct horse battery staple" },
+    "local",
+    "127.0.0.1",
+  );
   if (!opened.ok) throw new Error("setup failed");
   const ownerId = store.read((tx) => tx.table("users").find()[0]?.id);
   if (!ownerId) throw new Error("missing owner");
@@ -60,7 +70,11 @@ async function setup(startIso = "2026-01-10T08:00:00Z") {
   if (!proj.ok) throw new Error("project save failed");
   const project = proj.value.id;
   const savePipeline = async (yaml = simpleYaml, id?: PipelineId, basedOn?: number) => {
-    const res = await services.pipelines["pipeline.save"](who, { project, yaml, ...(id && { id }), ...(basedOn !== undefined && { basedOn }) }, req(`pl-${++seq}`));
+    const res = await services.pipelines["pipeline.save"](
+      who,
+      { project, yaml, ...(id && { id }), ...(basedOn !== undefined && { basedOn }) },
+      req(`pl-${++seq}`),
+    );
     if (!res.ok) throw new Error(res.problems[0]?.text ?? "pipeline save failed");
     return res.value.id;
   };
@@ -71,34 +85,74 @@ async function setup(startIso = "2026-01-10T08:00:00Z") {
 describe("Triggers service (schedules)", () => {
   test("refuses the future Gmail trigger kind with plain words", async () => {
     const { services, who, pipeline } = await setup();
-    const res = await services.triggers["trigger.save"](who, { pipeline, kind: "gmail", on: true, settings: {} }, req("t-gmail"));
+    const res = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "gmail", on: true, settings: {} },
+      req("t-gmail"),
+    );
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.problems[0]?.text.toLowerCase()).toContain("comes later");
   });
 
   test("validates cron, time zone, and never-occurring schedules", async () => {
     const { services, who, pipeline } = await setup();
-    const badCron = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "99 9 * * *", timeZone: "UTC" } }, req("bad1"));
+    const badCron = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "99 9 * * *", timeZone: "UTC" } },
+      req("bad1"),
+    );
     expect(badCron.ok).toBe(false);
-    const badTz = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "Bad/Zone" } }, req("bad2"));
+    const badTz = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "Bad/Zone" },
+      },
+      req("bad2"),
+    );
     expect(badTz.ok).toBe(false);
-    const never = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 30 2 *", timeZone: "UTC" } }, req("bad3"));
+    const never = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 30 2 *", timeZone: "UTC" } },
+      req("bad3"),
+    );
     expect(never.ok).toBe(false);
   });
 
   test("saves, lists, switches, and deletes schedules, enqueuing a wake-up job", async () => {
     const { services, who, project, pipeline, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { name: "Morning", cron: "0 9 * * *", timeZone: "UTC" } }, req("save1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { name: "Morning", cron: "0 9 * * *", timeZone: "UTC" },
+      },
+      req("save1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
     expect(saved.value.nextAt).toBe(utc("2026-01-10T09:00:00Z"));
-    expect(store.everything().jobs.some((j) => j.job.do === "schedule_due" && j.notBefore === utc("2026-01-10T09:00:00Z"))).toBe(true);
+    expect(
+      store
+        .everything()
+        .jobs.some(
+          (j) => j.job.do === "schedule_due" && j.notBefore === utc("2026-01-10T09:00:00Z"),
+        ),
+    ).toBe(true);
 
     const listed = await services.triggers["trigger.list"](who, { project }, req("list1"));
     expect(listed.ok).toBe(true);
     if (listed.ok) expect(listed.value.items).toHaveLength(1);
 
-    const off = await services.triggers["trigger.switch"](who, { id: saved.value.id, on: false }, req("sw1"));
+    const off = await services.triggers["trigger.switch"](
+      who,
+      { id: saved.value.id, on: false },
+      req("sw1"),
+    );
     expect(off.ok).toBe(true);
     if (off.ok) {
       expect(off.value.on).toBe(false);
@@ -113,7 +167,16 @@ describe("Triggers service (schedules)", () => {
 
   test("due starts a run once with schedule actor and owner setUpBy, formats startedBy", async () => {
     const { services, who, ownerId, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { name: "Morning", cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { name: "Morning", cron: "0 9 * * *", timeZone: "UTC" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -148,7 +211,11 @@ describe("Triggers service (schedules)", () => {
 
   test("crash before saving transaction leaves no run and retries cleanly", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -156,7 +223,9 @@ describe("Triggers service (schedules)", () => {
     store.failNext();
     expect(() => services.triggers.due(clock.now())).toThrow("crash before saving");
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(0);
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(utc("2026-01-10T09:00:00Z"));
+    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(
+      utc("2026-01-10T09:00:00Z"),
+    );
 
     services.triggers.due(clock.now());
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(1);
@@ -164,8 +233,26 @@ describe("Triggers service (schedules)", () => {
 
   test("missed runs: skip notes how many were missed, run_once starts one run for all", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const skip = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { name: "Skip", cron: "0 * * * *", timeZone: "UTC", missed: "skip" } }, req("s1"));
-    const once = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { name: "Once", cron: "0 * * * *", timeZone: "UTC", missed: "run_once" } }, req("s2"));
+    const skip = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { name: "Skip", cron: "0 * * * *", timeZone: "UTC", missed: "skip" },
+      },
+      req("s1"),
+    );
+    const once = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { name: "Once", cron: "0 * * * *", timeZone: "UTC", missed: "run_once" },
+      },
+      req("s2"),
+    );
     expect(skip.ok && once.ok).toBe(true);
     if (!skip.ok || !once.ok) return;
 
@@ -189,12 +276,25 @@ describe("Triggers service (schedules)", () => {
 
   test("pause prevents catch-up even with run_once, and exact pause end time runs", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", missed: "run_once" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", missed: "run_once" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
     // Pause from 08:00 until exactly 10:00.
-    await services.system["system.pause"](who, { on: true, until: utc("2026-01-10T10:00:00Z") }, req("pause1"));
+    await services.system["system.pause"](
+      who,
+      { on: true, until: utc("2026-01-10T10:00:00Z") },
+      req("pause1"),
+    );
 
     // At 09:00, paused -> skipped, no run.
     clock.set("2026-01-10T09:00:00Z");
@@ -215,7 +315,11 @@ describe("Triggers service (schedules)", () => {
 
   test("pause starting exactly at a due time skips that run", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -224,13 +328,33 @@ describe("Triggers service (schedules)", () => {
     services.triggers.due(clock.now());
 
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(0);
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.lastResult?.reason)).toContain("paused");
+    expect(
+      store.read((tx) => tx.table("triggers").get(saved.value.id)?.lastResult?.reason),
+    ).toContain("paused");
   });
 
   test("overlap skip skips when an earlier run is still active, allow starts a second", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const skip = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" } }, req("s1"));
-    const allow = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "allow" } }, req("s2"));
+    const skip = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" },
+      },
+      req("s1"),
+    );
+    const allow = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "allow" },
+      },
+      req("s2"),
+    );
     expect(skip.ok && allow.ok).toBe(true);
     if (!skip.ok || !allow.ok) return;
 
@@ -252,11 +376,28 @@ describe("Triggers service (schedules)", () => {
   test("missing or incomplete saved inputs record a clear reason and still advance nextAt", async () => {
     const { services, who, savePipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
     const pl = await savePipeline(inputYaml);
-    await services.pipelines["pipeline.save_inputs"](who, { id: pl, name: "prod", values: { target: "web" } }, req("si1"));
-    const saved = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC", saved: "prod" } }, req("s1"));
+    await services.pipelines["pipeline.save_inputs"](
+      who,
+      { id: pl, name: "prod", values: { target: "web" } },
+      req("si1"),
+    );
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline: pl,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "UTC", saved: "prod" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
-    await services.pipelines["pipeline.save_inputs"](who, { id: pl, name: "prod", values: null }, req("si2"));
+    await services.pipelines["pipeline.save_inputs"](
+      who,
+      { id: pl, name: "prod", values: null },
+      req("si2"),
+    );
 
     clock.set("2026-01-10T09:00:00Z");
     services.triggers.due(clock.now());
@@ -268,7 +409,11 @@ describe("Triggers service (schedules)", () => {
 
   test("deleting a pipeline or project ends its schedules", async () => {
     const { services, who, project, pipeline, store } = await setup("2026-01-10T08:00:00Z");
-    const s1 = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const s1 = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(s1.ok).toBe(true);
     if (!s1.ok) return;
 
@@ -285,19 +430,29 @@ describe("Triggers service (schedules)", () => {
 
   test("clock moving backward does not fire early", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
     clock.set("2026-01-10T07:00:00Z");
     services.triggers.due(clock.now());
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(0);
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(utc("2026-01-10T09:00:00Z"));
+    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(
+      utc("2026-01-10T09:00:00Z"),
+    );
   });
 
   test("switched-off pipeline skips with clear reason and advances nextAt", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -315,11 +470,19 @@ describe("Triggers service (schedules)", () => {
 
   test("deleting a project ends its schedules", async () => {
     const { services, who, project, pipeline, store } = await setup("2026-01-10T08:00:00Z");
-    const s1 = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const s1 = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(s1.ok).toBe(true);
     if (!s1.ok) return;
 
-    const del = await services.projects["project.delete"](who, { id: project as ProjectId }, req("prj1"));
+    const del = await services.projects["project.delete"](
+      who,
+      { id: project as ProjectId },
+      req("prj1"),
+    );
     expect(del.ok).toBe(true);
     const row = store.read((tx) => tx.table("triggers").get(s1.value.id as TriggerId));
     expect(row?.removedAt).toBeDefined();
@@ -339,10 +502,24 @@ steps:
     image: alpine:3
     run: echo ok
 `;
-    const { services, who, project, savePipeline, clock, store, backend } = await setup("2026-01-10T08:00:00Z");
-    await services.projects["project.trusted_repos.set"](who, { project, repos: ["https://git.example.com/org/repo.git"] }, req("tr1"));
+    const { services, who, project, savePipeline, clock, store, backend } =
+      await setup("2026-01-10T08:00:00Z");
+    await services.projects["project.trusted_repos.set"](
+      who,
+      { project, repos: ["https://git.example.com/org/repo.git"] },
+      req("tr1"),
+    );
     const pl = await savePipeline(repoYaml);
-    const saved = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline: pl,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "UTC" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -385,12 +562,25 @@ steps:
 
   test("item 2: >200 and >5000 missed times keep newest unpaused time and report 'more than 5000'", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T07:59:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "* * * * *", timeZone: "UTC", missed: "run_once" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "* * * * *", timeZone: "UTC", missed: "run_once" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
     // Paused 08:00-12:00, app off until 08:00 next day.
-    await services.system["system.pause"](who, { on: true, until: utc("2026-01-10T12:00:00Z") }, req("p1"));
+    await services.system["system.pause"](
+      who,
+      { on: true, until: utc("2026-01-10T12:00:00Z") },
+      req("p1"),
+    );
     clock.set("2026-01-11T08:00:00Z");
     services.triggers.due(clock.now());
 
@@ -401,7 +591,16 @@ steps:
     expect(trig?.lastResult?.reason).toContain("08:00");
 
     // Now test > 5000 missed times (8 days offline) with skip rule.
-    const skip = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "*/2 * * * *", timeZone: "UTC", missed: "skip" } }, req("s2"));
+    const skip = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "*/2 * * * *", timeZone: "UTC", missed: "skip" },
+      },
+      req("s2"),
+    );
     expect(skip.ok).toBe(true);
     if (!skip.ok) return;
     clock.set("2026-01-19T08:01:30Z");
@@ -413,22 +612,39 @@ steps:
 
   test("item 3: clock jump to 2036 and back pulls nextAt back to now", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
     clock.set("2036-06-15T10:00:00Z");
     services.triggers.due(clock.now());
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(utc("2036-06-16T09:00:00Z"));
+    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(
+      utc("2036-06-16T09:00:00Z"),
+    );
 
     clock.set("2026-01-10T10:00:00Z");
     services.triggers.due(clock.now());
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(utc("2026-01-11T09:00:00Z"));
+    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.nextAt)).toBe(
+      utc("2026-01-11T09:00:00Z"),
+    );
   });
 
   test("item 4: due-now time starts even when older times were missed, mentioning missed count", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", missed: "skip" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", missed: "skip" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -446,18 +662,35 @@ steps:
 
   test("item 5: saving or switching a schedule just after its due time handles that due time first", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
     clock.set("2026-01-10T09:00:05Z");
-    await services.triggers["trigger.switch"](who, { id: saved.value.id, on: false }, req("sw-off"));
+    await services.triggers["trigger.switch"](
+      who,
+      { id: saved.value.id, on: false },
+      req("sw-off"),
+    );
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(1);
   });
 
   test("item 7: overlap queue uses schedule:<triggerId> queue when pipeline has no concurrency key", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "queue" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "queue" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -475,8 +708,19 @@ steps:
 
   test("overlap skip counts a run that waits for an approval", async () => {
     const { services, who, clock, store, savePipeline } = await setup("2026-01-10T08:00:00Z");
-    const pipeline = await savePipeline('version: 1\nname: Gate\nsteps:\n  - { id: gate, type: approval, message: "Go?" }\n');
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" } }, req("s1"));
+    const pipeline = await savePipeline(
+      'version: 1\nname: Gate\nsteps:\n  - { id: gate, type: approval, message: "Go?" }\n',
+    );
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" },
+      },
+      req("s1"),
+    );
     if (!saved.ok) throw new Error("not saved");
     clock.set("2026-01-10T09:00:00Z");
     services.triggers.due(clock.now());
@@ -487,12 +731,23 @@ steps:
     clock.set("2026-01-10T10:00:00Z");
     services.triggers.due(clock.now());
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(1);
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id))?.lastResult?.reason).toContain("still active");
+    expect(
+      store.read((tx) => tx.table("triggers").get(saved.value.id))?.lastResult?.reason,
+    ).toContain("still active");
   });
 
   test("item 8: overlap skip treats an unclear (lost) unquiet run as still active", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -502,8 +757,16 @@ steps:
     store.change((tx) => {
       const run = tx.table("runs").find()[0];
       if (!run) return;
-      const attempts = run.facts.attempts.map((a) => ({ ...a, state: "lost" as const, quiet: false }));
-      tx.table("runs").replace(run, { ...run, state: "failed", facts: { ...run.facts, state: "failed", attempts } });
+      const attempts = run.facts.attempts.map((a) => ({
+        ...a,
+        state: "lost" as const,
+        quiet: false,
+      }));
+      tx.table("runs").replace(run, {
+        ...run,
+        state: "failed",
+        facts: { ...run.facts, state: "failed", attempts },
+      });
     });
 
     clock.set("2026-01-10T10:00:00Z");
@@ -515,7 +778,16 @@ steps:
 
   test("item 16: overlap skip sees a start request still being checked", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 * * * *", timeZone: "UTC", overlap: "skip" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -537,12 +809,18 @@ steps:
     clock.set("2026-01-10T09:00:00Z");
     services.triggers.due(clock.now());
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(0);
-    expect(store.read((tx) => tx.table("triggers").get(saved.value.id)?.lastResult?.reason)).toContain("still active");
+    expect(
+      store.read((tx) => tx.table("triggers").get(saved.value.id)?.lastResult?.reason),
+    ).toContain("still active");
   });
 
   test("item 16: schedule wakes up through the worker job queue without calling due()", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -561,7 +839,16 @@ steps:
 
   test("item 16: catch-up runs after a restart via reconcile()", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC", missed: "run_once" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "UTC", missed: "run_once" },
+      },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -583,11 +870,34 @@ steps:
     image: alpine:3
     run: echo ok
 `;
-    const { services, who, project, savePipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    await services.projects["project.trusted_repos.set"](who, { project, repos: ["https://git.example.com/org/repo.git"] }, req("tr1"));
+    const { services, who, project, savePipeline, clock, store } =
+      await setup("2026-01-10T08:00:00Z");
+    await services.projects["project.trusted_repos.set"](
+      who,
+      { project, repos: ["https://git.example.com/org/repo.git"] },
+      req("tr1"),
+    );
     const pl = await savePipeline(repoYaml);
-    const sDel = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s-del"));
-    const sOff = await services.triggers["trigger.save"](who, { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC" } }, req("s-off"));
+    const sDel = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline: pl,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "UTC" },
+      },
+      req("s-del"),
+    );
+    const sOff = await services.triggers["trigger.save"](
+      who,
+      {
+        pipeline: pl,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "UTC" },
+      },
+      req("s-off"),
+    );
     expect(sDel.ok && sOff.ok).toBe(true);
     if (!sDel.ok || !sOff.ok) return;
 
@@ -612,19 +922,31 @@ steps:
     }
 
     await services.triggers["trigger.delete"](who, { id: sDel.value.id }, req("del-mid"));
-    await services.triggers["trigger.switch"](who, { id: sOff.value.id, on: false }, req("off-mid"));
+    await services.triggers["trigger.switch"](
+      who,
+      { id: sOff.value.id, on: false },
+      req("off-mid"),
+    );
     await services.starts.check(keyDel);
     await services.starts.check(keyOff);
 
     expect(store.read((tx) => tx.table("runs").find())).toHaveLength(0);
-    expect(store.read((tx) => tx.table("start_requests").get(keyDel)?.problem)).toBe("The schedule was deleted.");
-    expect(store.read((tx) => tx.table("start_requests").get(keyOff)?.problem)).toBe("The schedule was switched off.");
+    expect(store.read((tx) => tx.table("start_requests").get(keyDel)?.problem)).toBe(
+      "The schedule was deleted.",
+    );
+    expect(store.read((tx) => tx.table("start_requests").get(keyOff)?.problem)).toBe(
+      "The schedule was switched off.",
+    );
     expect(store.everything().jobs.filter((j) => j.job.do === "delete_check_file")).toHaveLength(2);
   });
 
   test("round 3 item 2: late result of an older due time does not overwrite newer lastResult", async () => {
     const { services, who, pipeline, clock, store } = await setup("2026-01-10T08:00:00Z");
-    const saved = await services.triggers["trigger.save"](who, { pipeline, kind: "schedule", on: true, settings: { cron: "* * * * *", timeZone: "UTC" } }, req("s1"));
+    const saved = await services.triggers["trigger.save"](
+      who,
+      { pipeline, kind: "schedule", on: true, settings: { cron: "* * * * *", timeZone: "UTC" } },
+      req("s1"),
+    );
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
 
@@ -633,13 +955,19 @@ steps:
       recordScheduleStartResult(
         tx,
         utc("2026-01-10T08:02:05Z"),
-        { by: { service: "schedule", id: saved.value.id }, startKey: `schedule:${saved.value.id}:${utc("2026-01-10T08:02:00Z")}` },
+        {
+          by: { service: "schedule", id: saved.value.id },
+          startKey: `schedule:${saved.value.id}:${utc("2026-01-10T08:02:00Z")}`,
+        },
         { outcome: "started", reason: "Started 08:02." },
       );
       recordScheduleStartResult(
         tx,
         utc("2026-01-10T08:02:10Z"),
-        { by: { service: "schedule", id: saved.value.id }, startKey: `schedule:${saved.value.id}:${utc("2026-01-10T08:01:00Z")}` },
+        {
+          by: { service: "schedule", id: saved.value.id },
+          startKey: `schedule:${saved.value.id}:${utc("2026-01-10T08:01:00Z")}`,
+        },
         { outcome: "failed", reason: "Old failure." },
       );
     });
@@ -666,7 +994,12 @@ steps:
     const pl = await savePipeline(numYaml);
     const bad = await services.triggers["trigger.save"](
       who,
-      { pipeline: pl, kind: "schedule", on: true, settings: { cron: "0 9 * * *", timeZone: "UTC", inputs: { count: "not-a-number" } } },
+      {
+        pipeline: pl,
+        kind: "schedule",
+        on: true,
+        settings: { cron: "0 9 * * *", timeZone: "UTC", inputs: { count: "not-a-number" } },
+      },
       req("bad-in"),
     );
     expect(bad.ok).toBe(false);

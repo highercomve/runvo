@@ -7,7 +7,13 @@ export async function repositoryReceipt(kind: EventProvider, id: string, deliver
 }
 
 export async function minimize(event: WebhookEvent) {
-  return { ...event, deliveryId: await fingerprint(event.deliveryId), texts: await Promise.all(event.texts.map(async (item) => ({ ...item, value: await fingerprint(item.value) }))) };
+  return {
+    ...event,
+    deliveryId: await fingerprint(event.deliveryId),
+    texts: await Promise.all(
+      event.texts.map(async (item) => ({ ...item, value: await fingerprint(item.value) })),
+    ),
+  };
 }
 
 export function numericId(value: unknown): value is number {
@@ -15,7 +21,9 @@ export function numericId(value: unknown): value is number {
 }
 
 export function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value))
+    : {};
 }
 
 export async function fingerprint(value: string): Promise<string> {
@@ -39,9 +47,19 @@ export function timeOf(value: unknown) {
 /** When a provider lets us ask again, if its answer says so. */
 export function retryTime(headers: Headers, now: number) {
   const retry = headers.get("retry-after");
-  const reset = headers.get("x-ratelimit-remaining") === "0" ? headers.get("x-ratelimit-reset") : headers.get("ratelimit-remaining") === "0" ? headers.get("ratelimit-reset") : null;
+  const reset =
+    headers.get("x-ratelimit-remaining") === "0"
+      ? headers.get("x-ratelimit-reset")
+      : headers.get("ratelimit-remaining") === "0"
+        ? headers.get("ratelimit-reset")
+        : null;
   if (retry === null && reset === null) return undefined;
-  const after = retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
+  const after =
+    retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
   const end = reset === null ? 0 : Number(reset) * 1000;
-  return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
+  return Math.max(
+    now + 1000,
+    after ?? now + MINUTE,
+    Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE,
+  );
 }

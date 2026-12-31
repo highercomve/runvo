@@ -3,6 +3,7 @@ import { onPoint } from "@runvo/core";
 import { plugin } from "bun";
 
 const arm = process.env.RUNVO_C1_ARM;
+
 if (arm) {
   onPoint((point) => {
     if (!existsSync(arm) || readFileSync(arm, "utf8") !== point) return;
@@ -17,7 +18,8 @@ plugin({
   setup(build) {
     build.onLoad({ filter: /runner\/src\/start\/follow\.ts$/ }, ({ path }) => {
       const source = readFileSync(path, "utf8");
-      const before = 'if (row.reason === "disk" || row.signIn || row.cliQuestion || row.imageCheck) {';
+      const before =
+        'if (row.reason === "disk" || row.signIn || row.cliQuestion || row.imageCheck) {';
       if (source.split(before).length !== 2) throw new Error("The disk stop point moved.");
       const after = `${before} reached("runner.before_signal");${process.env.RUNVO_C1_MUTATION === "c2-disk-recover" ? " return;" : ""}`;
       return { loader: "ts", contents: source.replace(before, after) };
@@ -27,7 +29,10 @@ plugin({
         const source = readFileSync(path, "utf8");
         const before = "if (what.privateOnly) {";
         if (source.split(before).length !== 2) throw new Error("The private cleanup rule moved.");
-        return { loader: "ts", contents: source.replace(before, "if (what.privateOnly) { return;") };
+        return {
+          loader: "ts",
+          contents: source.replace(before, "if (what.privateOnly) { return;"),
+        };
       });
     }
     if (process.env.RUNVO_C1_MUTATION === "c2-disk-stop") {

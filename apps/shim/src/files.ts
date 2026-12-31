@@ -1,8 +1,20 @@
-import { closeSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, readSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  fsyncSync,
+  ftruncateSync,
+  openSync,
+  readFileSync,
+  readSync,
+  writeSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { parse } from "./lines";
 
-/** A file with one JSON value per line, that survives a power cut: what comes after the last good line is taken off, and every new line is on disk before `add` returns. */
+/**
+ * A file with one JSON value per line, that survives a power cut: what comes after the last good
+ * line is taken off, and every new line is on disk before `add` returns.
+ */
 export function openLines<T>(path: string, isGood: (value: unknown, before: number) => value is T) {
   const file = openSync(path, "a+", 0o640);
   const old: T[] = [];
@@ -36,7 +48,8 @@ export function openLines<T>(path: string, isGood: (value: unknown, before: numb
         const piece = Buffer.alloc(Math.min(length, size - from));
         const got = piece.subarray(0, readSync(file, piece, 0, piece.length, from));
         const end = got.lastIndexOf(10);
-        if (end >= 0) return { lines: got.subarray(0, end).toString("utf8").split("\n"), next: from + end + 1 };
+        if (end >= 0)
+          return { lines: got.subarray(0, end).toString("utf8").split("\n"), next: from + end + 1 };
       }
       return { lines: [], next: from };
     },

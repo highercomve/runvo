@@ -1,47 +1,63 @@
 # Checks Runvo with Runvo: types, lint, layers and every test that needs no Docker.
+
 version: 1
 name: Check Runvo
+
 inputs:
-  ref: { type: string, default: main }
+  ref:
+    type: string
+    default: main
+
 workspace:
   connection: public
   repo: "https://github.com/highercomve/runvo"
   ref: "${{ inputs.ref }}"
+
 steps:
   - id: install
     type: script
     image: "oven/bun:1.5.0"
     run: bun install --frozen-lockfile
+
   - id: checks
     parallel:
       - id: types
         type: script
         image: "oven/bun:1.5.0"
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun run check
+
       - id: rules
         type: script
         image: "oven/bun:1.5.0"
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun test packages/core packages/db packages/screens
+
       - id: services
         type: script
         image: "node:24"
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: |
           set -e
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
           export PATH="/tmp/bun/node_modules/.bin:$PATH"
           TMPDIR=/dev/shm bun test packages/services plan/pipelines
+
       - id: programs
         type: script
         image: "oven/bun:1.5.0"
-        resources: { memory: 2g }
+        resources:
+          memory: 2g
         run: bun test apps/setup apps/cli apps/server
+
       - id: pages
         type: script
         image: "mcr.microsoft.com/playwright:v1.66.1-noble"
-        resources: { memory: 3g }
+        resources:
+          memory: 3g
         run: |
           npm install --loglevel error --prefix /tmp/bun bun@1.5.0
           export PATH="/tmp/bun/node_modules/.bin:$PATH"

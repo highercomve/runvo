@@ -5,14 +5,19 @@ import { world, worldForFirstUse } from "../design/world";
 import { freePoint, keyboardKeys, screen } from "./screen";
 import { record } from "./video";
 
-const sizes = { phone: { width: 390, height: 844 }, tablet: { width: 768, height: 1024 }, desktop: { width: 1440, height: 900 } };
+const sizes = {
+  phone: { width: 390, height: 844 },
+  tablet: { width: 768, height: 1024 },
+  desktop: { width: 1440, height: 900 },
+};
 const slow = { offline: false, latency: 400, downloadThroughput: 90_000, uploadThroughput: 35_000 };
 const normal = { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
 const timeout = 7000;
 const line = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export async function session(pages: string, kind: string, output: string) {
-  if (kind !== "empty" && kind !== "day" && kind !== "much") throw Error("Choose empty, day or much.");
+  if (kind !== "empty" && kind !== "day" && kind !== "much")
+    throw Error("Choose empty, day or much.");
   const seeded = kind === "empty" ? undefined : await world(pages, kind);
   const firstUse = seeded ? undefined : await worldForFirstUse(pages);
   const fixture = seeded ?? firstUse;
@@ -24,13 +29,20 @@ export async function session(pages: string, kind: string, output: string) {
   });
   try {
     const context = await browser.newContext({ viewport: sizes.desktop, serviceWorkers: "block" });
-    await context.route("**/*", (route) => (new URL(route.request().url()).origin === origin ? route.continue() : route.abort()));
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
     await context.routeWebSocket("**/*", (socket) => {
       if (new URL(socket.url()).host === new URL(origin).host) socket.connectToServer();
       else socket.close();
     });
     if (seeded) await signIn(context, origin, seeded.cookie);
-    const tabs: { page: Page; connect: (mode: typeof normal) => Promise<unknown>; resize: () => Promise<void>; keys: () => Promise<void> }[] = [];
+    const tabs: {
+      page: Page;
+      connect: (mode: typeof normal) => Promise<unknown>;
+      resize: () => Promise<void>;
+      keys: () => Promise<void>;
+    }[] = [];
     let index = 0;
     let viewport = sizes.desktop;
     let keyboard = false;
@@ -61,10 +73,12 @@ export async function session(pages: string, kind: string, output: string) {
       page.on("requestfailed", (request) => {
         const reason = request.failure()?.errorText ?? "";
         // Leaving a page ends its requests.
-        if (reason !== "net::ERR_ABORTED") note(`Request failed: ${request.method()} ${new URL(request.url()).pathname} ${reason}`);
+        if (reason !== "net::ERR_ABORTED")
+          note(`Request failed: ${request.method()} ${new URL(request.url()).pathname} ${reason}`);
       });
       page.on("response", (response) => {
-        if (response.status() >= 400) note(`HTTP ${response.status()}: ${new URL(response.url()).pathname}`);
+        if (response.status() >= 400)
+          note(`HTTP ${response.status()}: ${new URL(response.url()).pathname}`);
       });
       const cdp = await context.newCDPSession(page);
       const connect = async (mode: typeof normal) => {
@@ -74,17 +88,26 @@ export async function session(pages: string, kind: string, output: string) {
       };
       await connect(network);
       const resize = async () => {
-        await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: touch ? 5 : 1 });
+        await cdp.send("Emulation.setTouchEmulationEnabled", {
+          enabled: touch,
+          maxTouchPoints: touch ? 5 : 1,
+        });
         await page.setViewportSize(viewport);
       };
       await resize();
       await cdp.send("Page.enable");
       let script: string | undefined;
       const keys = async () => {
-        if (script) await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+        if (script)
+          await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
         script = undefined;
         const height = keyboardHeight();
-        if (height) script = (await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${keyboardKeys})(${height})` })).identifier;
+        if (height)
+          script = (
+            await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+              source: `(${keyboardKeys})(${height})`,
+            })
+          ).identifier;
         await page.evaluate(keyboardKeys, height);
       };
       await keys();
@@ -106,8 +129,12 @@ export async function session(pages: string, kind: string, output: string) {
     const update = async (page: Page) => {
       updating = true;
       try {
-        await server.showUpdate(() => page.getByText("Runvo is being updated.", { exact: true }).waitFor({ timeout: 12000 }));
-        await page.getByText("Runvo was updated. Reload this page to use the new version.", { exact: true }).waitFor({ timeout: 12000 });
+        await server.showUpdate(() =>
+          page.getByText("Runvo is being updated.", { exact: true }).waitFor({ timeout: 12000 }),
+        );
+        await page
+          .getByText("Runvo was updated. Reload this page to use the new version.", { exact: true })
+          .waitFor({ timeout: 12000 });
       } finally {
         updating = false;
       }
@@ -165,7 +192,10 @@ export async function session(pages: string, kind: string, output: string) {
           const newWindow = args[0] === "new-tab";
           const where = newWindow ? args.slice(1).join(" ") || "/" : arg;
           const path = aliases.get(where) ?? where;
-          if (!path.startsWith("/") || new URL(path, origin).origin !== origin) throw Error("Open a local path, or use home, new-chat, project, pipeline, run or conversation.");
+          if (!path.startsWith("/") || new URL(path, origin).origin !== origin)
+            throw Error(
+              "Open a local path, or use home, new-chat, project, pipeline, run or conversation.",
+            );
           const opened = newWindow ? await newTab() : page;
           if (newWindow) index = tabs.length - 1;
           await opened.goto(new URL(path, origin).href, { waitUntil: "commit" });
@@ -181,7 +211,8 @@ export async function session(pages: string, kind: string, output: string) {
           // Like a person, click where the element can be seen: a card's button has the card's text over its middle.
           await what.waitFor();
           const free = await what.evaluate(freePoint);
-          if (free === "keyboard") throw Error("The phone's keyboard covers it. Use keyboard off first.");
+          if (free === "keyboard")
+            throw Error("The phone's keyboard covers it. Use keyboard off first.");
           await what[double ? "dblclick" : "click"](free && { position: free });
           return `Clicked ${arg}`;
         }
@@ -204,7 +235,8 @@ export async function session(pages: string, kind: string, output: string) {
         case "size": {
           const custom = /^([1-9]\d{1,3})x([1-9]\d{1,3})$/i.exec(arg);
           if (arg === "phone" || arg === "tablet" || arg === "desktop") viewport = sizes[arg];
-          else if (custom && Number(custom[1]) <= 2400 && Number(custom[2]) <= 2400) viewport = { width: Number(custom[1]), height: Number(custom[2]) };
+          else if (custom && Number(custom[1]) <= 2400 && Number(custom[2]) <= 2400)
+            viewport = { width: Number(custom[1]), height: Number(custom[2]) };
           else throw Error("Choose phone, tablet, desktop or WxH (up to 2400×2400).");
           touch = viewport.width <= 1024;
           for (const { resize, keys } of tabs) {
@@ -224,7 +256,8 @@ export async function session(pages: string, kind: string, output: string) {
           await Promise.all(tabs.map(({ keys }) => keys()));
           return `Visible height ${viewport.height - keyboardHeight()}px`;
         case "network":
-          if (arg !== "normal" && arg !== "slow" && arg !== "offline") throw Error("Choose slow, offline or normal.");
+          if (arg !== "normal" && arg !== "slow" && arg !== "offline")
+            throw Error("Choose slow, offline or normal.");
           network = arg === "slow" ? slow : { ...normal, offline: arg === "offline" };
           await Promise.all(tabs.map(({ connect }) => connect(network)));
           return `Network ${arg}`;
@@ -240,7 +273,8 @@ export async function session(pages: string, kind: string, output: string) {
           live = arg === "start";
           return `Server ${live ? "running" : "stopped"}`;
         case "picture": {
-          if (!/^[\w-]{1,60}$/.test(arg)) throw Error("Use letters, numbers, hyphens or underscores in the picture name.");
+          if (!/^[\w-]{1,60}$/.test(arg))
+            throw Error("Use letters, numbers, hyphens or underscores in the picture name.");
           const path = resolve(output, `${arg}.png`);
           await mkdir(output, { recursive: true });
           await page.screenshot({ path });
@@ -298,5 +332,7 @@ export async function session(pages: string, kind: string, output: string) {
 
 async function signIn(context: BrowserContext, origin: string, cookie: string) {
   const separator = cookie.indexOf("=");
-  await context.addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: origin }]);
+  await context.addCookies([
+    { name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: origin },
+  ]);
 }

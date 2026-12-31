@@ -38,13 +38,36 @@ const mime = (path: string) => {
   return "application/octet-stream";
 };
 
-function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; paused?: boolean; locked?: string }) {
+function startMockServer(initial?: {
+  needsSetUp?: boolean;
+  standby?: boolean;
+  paused?: boolean;
+  locked?: string;
+}) {
   const needsSetUp = initial?.needsSetUp ?? false;
   let recoveryConfirmed = false;
   let onboardingHidden = false;
-  const projects: { id: string; name: string; paused: boolean; running: number; asks: number }[] = [];
-  const pipelines: { id: string; project: string; name: string; on: boolean; version: number; images: []; savedInputs: [] }[] = [];
-  const runs: { id: string; pipeline: string; name: string; state: string; startedBy: string; begin: number; trust: string; progress: [] }[] = [];
+  const projects: { id: string; name: string; paused: boolean; running: number; asks: number }[] =
+    [];
+  const pipelines: {
+    id: string;
+    project: string;
+    name: string;
+    on: boolean;
+    version: number;
+    images: [];
+    savedInputs: [];
+  }[] = [];
+  const runs: {
+    id: string;
+    pipeline: string;
+    name: string;
+    state: string;
+    startedBy: string;
+    begin: number;
+    trust: string;
+    progress: [];
+  }[] = [];
   const key = "RVK1-TEST-ONLY-KEY";
   let pipelineSaves = 0;
   let runStarts = 0;
@@ -52,7 +75,11 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
 
   const notify = (what: string) => {
     if (!liveController) return;
-    liveController.enqueue(new TextEncoder().encode(`id: ${Date.now()}\ndata: ${JSON.stringify({ number: 1, is: "changed", what })}\n\n`));
+    liveController.enqueue(
+      new TextEncoder().encode(
+        `id: ${Date.now()}\ndata: ${JSON.stringify({ number: 1, is: "changed", what })}\n\n`,
+      ),
+    );
   };
 
   const ok = (value: unknown) => Response.json({ ok: true, value });
@@ -72,13 +99,19 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
             liveController = undefined;
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        const body = req.method === "POST" ? ((await req.json()) as { input?: Record<string, unknown> }) : undefined;
+        const body =
+          req.method === "POST"
+            ? ((await req.json()) as { input?: Record<string, unknown> })
+            : undefined;
         const queryInput = url.searchParams.get("input");
-        const input = body?.input ?? (queryInput ? (JSON.parse(queryInput) as Record<string, unknown>) : {});
+        const input =
+          body?.input ?? (queryInput ? (JSON.parse(queryInput) as Record<string, unknown>) : {});
 
         if (action === "system.status") {
           return ok({
@@ -93,7 +126,8 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
             ...(initial?.locked && { locked: initial.locked }),
           });
         }
-        if (action === "system.settings") return ok(onboardingHidden ? { onboardingHidden: true } : {});
+        if (action === "system.settings")
+          return ok(onboardingHidden ? { onboardingHidden: true } : {});
         if (action === "system.save_settings") {
           onboardingHidden = input.onboardingHidden === true;
           notify("system");
@@ -105,21 +139,49 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
           notify("system");
           return ok(null);
         }
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "app",
+            csrf: "csrf",
+          });
         if (action === "inbox.list") return ok({ items: [] });
         if (action === "project.list") return ok(projects);
         if (action === "project.save") {
-          const row = { id: p1, name: String(input.name ?? "Demo"), paused: false, running: 0, asks: 0 };
+          const row = {
+            id: p1,
+            name: String(input.name ?? "Demo"),
+            paused: false,
+            running: 0,
+            asks: 0,
+          };
           projects.push(row);
           notify("projects");
           return ok(row);
         }
         if (action === "pipeline.list") return ok({ items: pipelines });
         if (action === "pipeline.examples")
-          return ok([{ name: "Hello", about: "One script step that prints a line.", group: "Start small", needs: [], yaml: helloYaml }] satisfies Operations["pipeline.examples"]["out"]);
+          return ok([
+            {
+              name: "Hello",
+              about: "One script step that prints a line.",
+              group: "Start small",
+              needs: [],
+              yaml: helloYaml,
+            },
+          ] satisfies Operations["pipeline.examples"]["out"]);
         if (action === "pipeline.save") {
           pipelineSaves++;
-          const row = { id: pipe1, project: p1, name: "Hello", on: true, version: 1, images: [] as [], savedInputs: [] as [] };
+          const row = {
+            id: pipe1,
+            project: p1,
+            name: "Hello",
+            on: true,
+            version: 1,
+            images: [] as [],
+            savedInputs: [] as [],
+          };
           pipelines.push(row);
           notify("pipelines");
           return ok(row);
@@ -131,7 +193,16 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
         }
         if (action === "start.now") {
           runStarts++;
-          const run = { id: run1, pipeline: pipe1, name: "Hello", state: "running", startedBy: "Sam", begin: Date.now() - 1000, trust: "trusted", progress: [] as [] };
+          const run = {
+            id: run1,
+            pipeline: pipe1,
+            name: "Hello",
+            state: "running",
+            startedBy: "Sam",
+            begin: Date.now() - 1000,
+            trust: "trusted",
+            progress: [] as [],
+          };
           runs.push(run);
           return ok({ run: run1 });
         }
@@ -146,8 +217,24 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
             trust: "trusted",
             version: 1,
             compiled: {
-              pipeline: { version: 1, name: "Hello", steps: [{ id: "greet", type: "script", image: "alpine:3.22", run: 'echo "Hello $WHO"' }] },
-              steps: [{ step: { id: "greet", type: "script", image: "alpine:3.22", run: 'echo "Hello $WHO"' }, after: [] }],
+              pipeline: {
+                version: 1,
+                name: "Hello",
+                steps: [
+                  { id: "greet", type: "script", image: "alpine:3.22", run: 'echo "Hello $WHO"' },
+                ],
+              },
+              steps: [
+                {
+                  step: {
+                    id: "greet",
+                    type: "script",
+                    image: "alpine:3.22",
+                    run: 'echo "Hello $WHO"',
+                  },
+                  after: [],
+                },
+              ],
             },
             inputs: { who: "world" },
             steps: [{ name: "greet", state: "running", continuedAnyway: false, executions: [] }],
@@ -155,12 +242,18 @@ function startMockServer(initial?: { needsSetUp?: boolean; standby?: boolean; pa
             basis: "1",
           });
         }
-        return Response.json({ ok: false, problems: [{ code: "unavailable", text: `Not mocked: ${action}` }] }, { status: 503 });
+        return Response.json(
+          { ok: false, problems: [{ code: "unavailable", text: `Not mocked: ${action}` }] },
+          { status: 503 },
+        );
       }
       const filePath = join(distDir, url.pathname === "/" ? "index.html" : url.pathname);
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
 
@@ -180,12 +273,17 @@ for (const width of [1200, 390]) {
         // Step 1: Getting started is shown with all 3 steps in order.
         await page.getByRole("heading", { name: "Getting started" }).waitFor();
         await page.getByText("0 of 3 done").waitFor();
-        await page.screenshot({ path: join(shots, `onboarding-${width}-${colorScheme}-1-initial.png`), fullPage: true });
+        await page.screenshot({
+          path: join(shots, `onboarding-${width}-${colorScheme}-1-initial.png`),
+          fullPage: true,
+        });
 
         // Hide and re-show.
         await page.getByRole("button", { name: "Hide getting started" }).click();
         await page.getByRole("button", { name: "Show getting started" }).waitFor();
-        await page.getByRole("button", { name: "Save a recovery key to protect your secrets." }).waitFor();
+        await page
+          .getByRole("button", { name: "Save a recovery key to protect your secrets." })
+          .waitFor();
         await page.getByRole("button", { name: "Show getting started" }).click();
         await page.getByRole("heading", { name: "Getting started" }).waitFor();
 
@@ -206,14 +304,20 @@ for (const width of [1200, 390]) {
         await page.getByRole("button", { name: "Runvo home" }).click();
         await page.getByText("2 of 3 done").waitFor();
         await page.waitForTimeout(200);
-        await page.screenshot({ path: join(shots, `onboarding-${width}-${colorScheme}-2-project-done.png`), fullPage: true });
+        await page.screenshot({
+          path: join(shots, `onboarding-${width}-${colorScheme}-2-project-done.png`),
+          fullPage: true,
+        });
 
         // Run example opens the run page, creating Hello pipeline and run once.
         await page.getByRole("button", { name: "Run example" }).click();
         await page.waitForURL(`**/runs/${run1}`);
         await page.getByRole("heading", { name: "Hello" }).waitFor();
         expect(counts()).toEqual({ pipelineSaves: 1, runStarts: 1 });
-        await page.screenshot({ path: join(shots, `onboarding-${width}-${colorScheme}-3-run.png`), fullPage: true });
+        await page.screenshot({
+          path: join(shots, `onboarding-${width}-${colorScheme}-3-run.png`),
+          fullPage: true,
+        });
       } finally {
         await browser.close();
         server.stop(true);
@@ -226,7 +330,10 @@ test("setup page tells first-time users where to find the code and how long it l
   const { server } = startMockServer({ needsSetUp: true });
   const browser = await chromium.launch();
   try {
-    const context = await browser.newContext({ viewport: { width: 1200, height: 860 }, colorScheme: "light" });
+    const context = await browser.newContext({
+      viewport: { width: 1200, height: 860 },
+      colorScheme: "light",
+    });
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${server.port}/`);
     await page.getByText("./start logs server").waitFor();

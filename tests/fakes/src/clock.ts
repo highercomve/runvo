@@ -1,7 +1,12 @@
 import type { Clock } from "@runvo/ports";
 
-/** Time stands still until a test moves it. Ids are valid UUIDv7 and count up, so tests can compare them. */
-export function fakeClock(start = Date.UTC(2027, 0, 1)): Clock & { pass(milliseconds: number): void } {
+/**
+ * Time stands still until a test moves it. Ids are valid UUIDv7 and count up, so tests can compare
+ * them.
+ */
+export function fakeClock(
+  start = Date.UTC(2027, 0, 1),
+): Clock & { pass(milliseconds: number): void } {
   let now = start;
   let made = 0;
   let timers: { at: number; work: () => void }[] = [];

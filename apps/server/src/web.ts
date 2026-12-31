@@ -1,7 +1,27 @@
 import { createServer, type IncomingMessage, type ServerResponse, STATUS_CODES } from "node:http";
 import type { Duplex } from "node:stream";
-import { BODY_READS, CSRF_HEADER, chatFilePath, fileId, inputs, LIVE_PATH, OPERATION_HEADER, READS, statusOf, topics } from "@runvo/api";
-import { type Action, accessRules, type Caller, CHAT_FILES as CHAT_LIMITS, ok, type RequestId, type Result, refuse } from "@runvo/core";
+import {
+  BODY_READS,
+  CSRF_HEADER,
+  chatFilePath,
+  fileId,
+  inputs,
+  LIVE_PATH,
+  OPERATION_HEADER,
+  READS,
+  statusOf,
+  topics,
+} from "@runvo/api";
+import {
+  type Action,
+  accessRules,
+  type Caller,
+  CHAT_FILES as CHAT_LIMITS,
+  ok,
+  type RequestId,
+  type Result,
+  refuse,
+} from "@runvo/core";
 import type { Backend, Clock, Files, Listener, Store, Terminal } from "@runvo/ports";
 import { beyondKey, originAllowed, ownerOf, type Services, type Visitor } from "@runvo/services";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -16,18 +36,27 @@ const BODY_LIMIT = 5 * 1024 * 1024;
 /** For the whole body of a request, and for the rest of an upload that is refused. */
 const BODY_TIME = 5 * 60_000;
 const SECURITY = {
-  "content-security-policy": "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
 };
 
-export type Web = { services: Services; store: Store; files: Files; pages: string; clock: Clock; backend: Pick<Backend, "open_terminal"> };
+export type Web = {
+  services: Services;
+  store: Store;
+  files: Files;
+  pages: string;
+  clock: Clock;
+  backend: Pick<Backend, "open_terminal">;
+};
 /** One listener: where it listens, and the address people use for it. */
 export type At = { listener: Listener; address: string; port: number; hostname: string };
 
 const isAction = (name: string): name is Action => Object.hasOwn(inputs, name);
-const answer = (result: Result<unknown>, headers: Record<string, string> = {}) => Response.json(result, { status: statusOf(result), headers });
+const answer = (result: Result<unknown>, headers: Record<string, string> = {}) =>
+  Response.json(result, { status: statusOf(result), headers });
 const hooksPath = (path: string) => path === "/hooks" || path.startsWith("/hooks/");
 const noSuch = () => answer(refuse("not_found", "There is no such address."));
 
@@ -43,7 +72,8 @@ function cookies(address: string) {
   const secure = address.startsWith("https:");
   // Without https there is no `__Host-`; the port keeps two installations on localhost apart.
   const name = secure ? "__Host-runvo" : `runvo-${new URL(address).port}`;
-  const set = (value: string, until: number) => `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(until).toUTCString()}${secure ? "; Secure" : ""}`;
+  const set = (value: string, until: number) =>
+    `${name}=${value}; Path=/; HttpOnly; SameSite=Strict; Expires=${new Date(until).toUTCString()}${secure ? "; Secure" : ""}`;
   const read = (request: Request) =>
     request.headers
       .get("cookie")
@@ -60,7 +90,11 @@ export function checkLines(): void {
 }
 
 /** Sends what `Live` tells as server-sent events, until the page leaves or its sign-in ends. */
-function stream(events: AsyncIterator<{ number: number }>, signedIn: () => boolean, clock: Clock): Response {
+function stream(
+  events: AsyncIterator<{ number: number }>,
+  signedIn: () => boolean,
+  clock: Clock,
+): Response {
   const text = new TextEncoder();
   let over = false;
   let stopBeat = () => {};
@@ -95,11 +129,16 @@ function stream(events: AsyncIterator<{ number: number }>, signedIn: () => boole
     async pull(out) {
       const next = await events.next();
       check();
-      if (!over && !next.done) out.enqueue(text.encode(`id: ${next.value.number}\ndata: ${JSON.stringify(next.value)}\n\n`));
+      if (!over && !next.done)
+        out.enqueue(
+          text.encode(`id: ${next.value.number}\ndata: ${JSON.stringify(next.value)}\n\n`),
+        );
     },
     cancel: end,
   });
-  return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+  return new Response(body, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+  });
 }
 
 /** Waits until the reader has taken what was written. A reader that takes nothing for a minute is cut off. */
@@ -123,7 +162,8 @@ async function send(response: Response, out: ServerResponse, clock: Clock): Prom
   out.once("close", () => void reader.cancel().catch(() => {}));
   // A line that is ended from our side closes at once, also while it waits for the reader.
   reader.closed.catch(() => out.destroy());
-  for (let part = await reader.read(); !part.done && !out.destroyed; part = await reader.read()) if (!out.write(part.value)) await drained(out, clock);
+  for (let part = await reader.read(); !part.done && !out.destroyed; part = await reader.read())
+    if (!out.write(part.value)) await drained(out, clock);
   out.end();
 }
 
@@ -139,7 +179,11 @@ function streamed(bytes: AsyncIterable<Uint8Array>) {
   });
 }
 /** Half a surrogate pair can't be written as a percent code. */
-const headerName = (name: string) => encodeURIComponent(name.replace(/\p{Cs}/gu, "\uFFFD")).replace(/['()*]/g, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`);
+const headerName = (name: string) =>
+  encodeURIComponent(name.replace(/\p{Cs}/gu, "\uFFFD")).replace(
+    /['()*]/g,
+    (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
 
 const tooLarge = Symbol();
 
@@ -161,16 +205,25 @@ async function bodyOf(request: IncomingMessage): Promise<string | typeof tooLarg
 
 function requestOf(req: IncomingMessage, body: string | null): Request {
   const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) if (value !== undefined) headers.set(name, String(value));
-  return new Request(new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`), { method: req.method ?? "GET", headers, body });
+  for (const [name, value] of Object.entries(req.headers))
+    if (value !== undefined) headers.set(name, String(value));
+  return new Request(new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`), {
+    method: req.method ?? "GET",
+    headers,
+    body,
+  });
 }
 
-export async function serve({ services, store, files, pages, clock, backend }: Web, { listener, address, port, hostname }: At) {
+export async function serve(
+  { services, store, files, pages, clock, backend }: Web,
+  { listener, address, port, hostname }: At,
+) {
   const { door, people, live } = services;
   const sockets = new WebSocketServer({ noServer: true });
   const open = new Set<WebSocket>();
 
-  const wrongOrigin = () => answer(refuse("not_allowed", "This request came from another address."));
+  const wrongOrigin = () =>
+    answer(refuse("not_allowed", "This request came from another address."));
 
   /** Who asks, as far as the request itself can prove it. */
   function proofOf(request: Request, from: string) {
@@ -180,9 +233,13 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const cookie = bearer === undefined ? jar.read(request) : undefined;
     const csrf = request.headers.get(CSRF_HEADER) ?? undefined;
     const sameOrigin = originAllowed(request.headers.get("origin") ?? undefined, address);
-    const desktopFeed = request.method === "GET" && new URL(request.url).pathname === "/api/notification.desktop_read";
+    const desktopFeed =
+      request.method === "GET" &&
+      new URL(request.url).pathname === "/api/notification.desktop_read";
     const recheck = (write: boolean): Result<Caller> =>
-      bearer !== undefined ? people.callerByKey(bearer, listener, from, desktopFeed) : people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
+      bearer !== undefined
+        ? people.callerByKey(bearer, listener, from, desktopFeed)
+        : people.callerOf({ ...(cookie && { cookie }), ...(csrf && { csrf }), write }, listener);
     let keyCaller: Result<Caller> | undefined;
     const callerOf = (write: boolean) => {
       if (bearer === undefined) return recheck(write);
@@ -197,20 +254,31 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     request: Request,
     from: string,
     proof = proofOf(request, from),
-  ): Promise<{ terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean } | { refused: Response; over?: true }> {
+  ): Promise<
+    | { terminal: Terminal; signedIn: () => boolean; isOpen: () => boolean }
+    | { refused: Response; over?: true }
+  > {
     const { sameOrigin, callerOf, recheck } = proof;
     if (!sameOrigin) return { refused: wrongOrigin() };
     const caller = callerOf(false);
     if (!caller.ok) return { refused: answer(caller) };
     const owner = store.read((tx) => ownerOf(tx)?.id);
-    if (caller.value.key || accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes") return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
+    if (
+      caller.value.key ||
+      accessRules.can(caller.value, "agent.sign_in", { ...(owner && { owner }) }) !== "yes"
+    )
+      return { refused: answer(refuse("not_allowed", "You aren't allowed to do this.")) };
     const gone = answer(refuse("not_found", "This sign-in is over. Open it again."));
     const id = new URL(request.url).pathname.slice(TERMINALS.length);
     const terminalExecution = () => services.agents.terminal(id) ?? services.tools.terminal(id);
     const execution = terminalExecution();
     if (!execution) return { refused: gone, over: true };
     try {
-      return { terminal: await backend.open_terminal(execution), signedIn: () => recheck(false).ok, isOpen: () => terminalExecution() !== undefined };
+      return {
+        terminal: await backend.open_terminal(execution),
+        signedIn: () => recheck(false).ok,
+        isOpen: () => terminalExecution() !== undefined,
+      };
     } catch {
       return { refused: gone };
     }
@@ -218,12 +286,16 @@ export async function serve({ services, store, files, pages, clock, backend }: W
 
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Uint8Array): Promise<void> {
     const request = requestOf(req, null);
-    const found = new URL(request.url).pathname.startsWith(TERMINALS) ? await terminalOf(request, req.socket.remoteAddress ?? "unknown") : { refused: noSuch() };
+    const found = new URL(request.url).pathname.startsWith(TERMINALS)
+      ? await terminalOf(request, req.socket.remoteAddress ?? "unknown")
+      : { refused: noSuch() };
     if ("refused" in found) {
       // A page can't read why a WebSocket is refused, and would try for ever.
       if (found.over) return sockets.handleUpgrade(req, socket, head, (page) => page.close(OVER));
       const { status } = found.refused;
-      return void socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-type: application/json\r\n\r\n${await found.refused.text()}`);
+      return void socket.end(
+        `HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-type: application/json\r\n\r\n${await found.refused.text()}`,
+      );
     }
     const { terminal, signedIn, isOpen } = found;
     sockets.handleUpgrade(req, socket, head, (page) => {
@@ -257,15 +329,22 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   }
 
   /** Only the signed-in owner. A key, and so a program, never. */
-  function chatOwner(request: Request, from: string, action: "chat.upload" | "chat.get", proof = proofOf(request, from)): Result<Caller> {
+  function chatOwner(
+    request: Request,
+    from: string,
+    action: "chat.upload" | "chat.get",
+    proof = proofOf(request, from),
+  ): Result<Caller> {
     const { bearer, sameOrigin, callerOf } = proof;
     const write = action === "chat.upload";
-    if (write && bearer === undefined && !sameOrigin) return refuse("not_allowed", "This request came from another address.");
+    if (write && bearer === undefined && !sameOrigin)
+      return refuse("not_allowed", "This request came from another address.");
     const caller = callerOf(write);
     if (!caller.ok) return caller;
     if (caller.value.key && caller.value.key.may !== "use_everything") return beyondKey();
     const owner = store.read((tx) => ownerOf(tx)?.id);
-    if (accessRules.can(caller.value, action, { ...(owner && { owner }) }) !== "yes") return refuse("not_allowed", "You aren't allowed to do this.");
+    if (accessRules.can(caller.value, action, { ...(owner && { owner }) }) !== "yes")
+      return refuse("not_allowed", "You aren't allowed to do this.");
     // Looking at things stays possible while Runvo is locked.
     const locked = write ? services.system.locked() : undefined;
     return locked === undefined ? caller : refuse("locked", `The app is locked: ${locked}`);
@@ -289,7 +368,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       ? owner
       : id.success
         ? await services.chat.receive(id.data, bytes()).catch((error: unknown) => {
-            if (req.destroyed && !req.complete) return refuse("unavailable", "The connection broke. Try again.");
+            if (req.destroyed && !req.complete)
+              return refuse("unavailable", "The connection broke. Try again.");
             throw error;
           })
         : refuse("not_found", "There is no such attachment.");
@@ -310,7 +390,9 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   /** Nothing in it ever runs: only the four kinds of pictures are shown, and in a sandbox. */
   function attachment(name: string): Response {
     const id = fileId.safeParse(name);
-    const found = id.success ? services.chat.file(id.data) : refuse("not_found", "There is no such attachment.");
+    const found = id.success
+      ? services.chat.file(id.data)
+      : refuse("not_found", "There is no such attachment.");
     if (!found.ok) return answer(found);
     const { file, bytes } = found.value;
     return new Response(streamed(bytes), {
@@ -327,22 +409,29 @@ export async function serve({ services, store, files, pages, clock, backend }: W
   async function handle(request: Request, from: string): Promise<Response> {
     const url = new URL(request.url);
     if (hooksPath(url.pathname)) return noSuch();
-    if (!url.pathname.startsWith("/api/")) return request.method === "GET" ? page(pages, url.pathname) : noSuch();
+    if (!url.pathname.startsWith("/api/"))
+      return request.method === "GET" ? page(pages, url.pathname) : noSuch();
     const proof = proofOf(request, from);
     const { jar, bearer, cookie, sameOrigin, callerOf, recheck } = proof;
 
     if (bearer !== undefined && url.pathname !== "/api/notification.desktop_read") {
       const caller = callerOf(false);
       if (listener === "public_app" && !caller.ok) return answer(caller);
-      if (caller.ok && caller.value.key?.may === "desktop_notifications") return answer(refuse("not_allowed", "This key only reads desktop notifications."));
+      if (caller.ok && caller.value.key?.may === "desktop_notifications")
+        return answer(refuse("not_allowed", "This key only reads desktop notifications."));
     }
     if (url.pathname === LIVE_PATH) {
       const caller = callerOf(false);
       if (!caller.ok) return answer(caller);
       const wanted = topics.safeParse(parse(url.searchParams.get("topics") ?? "[]"));
       const after = url.searchParams.get("after");
-      if (!wanted.success || (after !== null && !/^\d+$/.test(after))) return answer(refuse("invalid", "This request isn't right."));
-      const events = live.follow(caller.value, wanted.data, after === null ? undefined : Number(after));
+      if (!wanted.success || (after !== null && !/^\d+$/.test(after)))
+        return answer(refuse("invalid", "This request isn't right."));
+      const events = live.follow(
+        caller.value,
+        wanted.data,
+        after === null ? undefined : Number(after),
+      );
       return stream(events[Symbol.asyncIterator](), () => recheck(false).ok, clock);
     }
     const workspace = /^\/api\/workspace\/([^/]+)\/([^/]+)$/.exec(url.pathname);
@@ -353,7 +442,8 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       if (!result.ok) return answer(result);
       const chunks = result.value[Symbol.asyncIterator]();
       const first = await chunks.next().catch(() => undefined);
-      if (!first || first.done) return answer(refuse("unavailable", "The workspace could not be read."));
+      if (!first || first.done)
+        return answer(refuse("unavailable", "The workspace could not be read."));
       let initial: string | undefined = first.value;
       const body = new ReadableStream<Uint8Array>({
         async pull(out) {
@@ -368,7 +458,13 @@ export async function serve({ services, store, files, pages, clock, backend }: W
         },
         cancel: () => void chunks.return?.(),
       });
-      return new Response(body, { headers: { "content-type": "application/x-tar", "content-disposition": `attachment; filename="workspace-${workspace[2]}.tar"`, "cache-control": "no-store" } });
+      return new Response(body, {
+        headers: {
+          "content-type": "application/x-tar",
+          "content-disposition": `attachment; filename="workspace-${workspace[2]}.tar"`,
+          "cache-control": "no-store",
+        },
+      });
     }
     if (request.method === "GET" && url.pathname.startsWith(CHAT_FILES)) {
       const owner = chatOwner(request, from, "chat.get", proof);
@@ -390,22 +486,43 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     if (!isAction(name)) return noSuch();
     const secretSubmission = name === "chat.secret_give" || name === "chat.secret_answer";
     const desktopRead = name === "notification.desktop_read";
-    const aboutHeaders = desktopRead || name === "system.about" || secretSubmission || name === "chat.secret_inbox" ? { "cache-control": "no-store" } : undefined;
+    const aboutHeaders =
+      desktopRead || name === "system.about" || secretSubmission || name === "chat.secret_inbox"
+        ? { "cache-control": "no-store" }
+        : undefined;
     const operation = request.headers.has(OPERATION_HEADER);
-    if (operation && (name === "person.sign_in" || name === "person.set_up")) return answer(refuse("not_allowed", "The owner signs in or sets up Runvo in the app."));
+    if (operation && (name === "person.sign_in" || name === "person.set_up"))
+      return answer(refuse("not_allowed", "The owner signs in or sets up Runvo in the app."));
     const write = !READS.includes(name);
-    const hasBody = write || ((operation || BODY_READS.includes(name)) && request.method === "POST");
+    const hasBody =
+      write || ((operation || BODY_READS.includes(name)) && request.method === "POST");
     if (request.method !== (hasBody ? "POST" : "GET")) return noSuch();
-    const body = hasBody ? parse(await request.text()) : { input: parse(url.searchParams.get("input")) };
-    if (typeof body !== "object" || body === null || !("input" in body)) return answer(refuse("invalid", "This request can't be read."), aboutHeaders);
-    const id = "request" in body && typeof body.request === "string" && body.request.length <= 100 ? (body.request as RequestId) : undefined;
+    const body = hasBody
+      ? parse(await request.text())
+      : { input: parse(url.searchParams.get("input")) };
+    if (typeof body !== "object" || body === null || !("input" in body))
+      return answer(refuse("invalid", "This request can't be read."), aboutHeaders);
+    const id =
+      "request" in body && typeof body.request === "string" && body.request.length <= 100
+        ? (body.request as RequestId)
+        : undefined;
 
     if (name === "person.sign_in" || name === "person.set_up") {
       if (!sameOrigin) return wrongOrigin();
       const proof = inputs[name].safeParse(body.input);
-      if (!proof.success) return answer(refuse("invalid", name === "person.sign_in" ? "Give your password." : "Give the setup code, a name and a password of at least 12 characters."));
+      if (!proof.success)
+        return answer(
+          refuse(
+            "invalid",
+            name === "person.sign_in"
+              ? "Give your password."
+              : "Give the setup code, a name and a password of at least 12 characters.",
+          ),
+        );
       const opened = await people.open(proof.data, listener, from);
-      return opened.ok ? answer(ok(null), { "set-cookie": jar.set(opened.value.cookie, opened.value.until) }) : answer(opened);
+      return opened.ok
+        ? answer(ok(null), { "set-cookie": jar.set(opened.value.cookie, opened.value.until) })
+        : answer(opened);
     }
 
     if (write && cookie && !sameOrigin) return wrongOrigin();
@@ -431,12 +548,19 @@ export async function serve({ services, store, files, pages, clock, backend }: W
             else out.enqueue(next.value);
           },
         }),
-        { headers: { ...headers, "content-type": "application/zip", "content-disposition": 'attachment; filename="knowledge.zip"' } },
+        {
+          headers: {
+            ...headers,
+            "content-type": "application/zip",
+            "content-disposition": 'attachment; filename="knowledge.zip"',
+          },
+        },
       );
     }
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
-    if (name === "trigger.save" || name === "trigger.text_review") return answer(result, { "cache-control": "no-store" });
+    if (name === "trigger.save" || name === "trigger.text_review")
+      return answer(result, { "cache-control": "no-store" });
     if (name !== "person.sign_out" || !result.ok) return answer(result, aboutHeaders);
     return answer(result, { "set-cookie": jar.set("", 0) });
   }
@@ -446,15 +570,39 @@ export async function serve({ services, store, files, pages, clock, backend }: W
     const { artifact, project, pipeline, owner, trust } = store.read((tx) => {
       const found = id.success ? tx.table("artifacts").get(id.data) : undefined;
       const run = found && tx.table("runs").get(found.run);
-      return { artifact: found, project: run?.project, pipeline: run?.pipeline, owner: ownerOf(tx)?.id, trust: run?.trust };
+      return {
+        artifact: found,
+        project: run?.project,
+        pipeline: run?.pipeline,
+        owner: ownerOf(tx)?.id,
+        trust: run?.trust,
+      };
     });
-    if (!artifact || artifact.removedAt !== undefined) return answer(who.key && (who.key.projects !== "all" || who.key.pipelines) ? beyondKey() : refuse("not_found", "There is no such file."));
+    if (!artifact || artifact.removedAt !== undefined)
+      return answer(
+        who.key && (who.key.projects !== "all" || who.key.pipelines)
+          ? beyondKey()
+          : refuse("not_found", "There is no such file."),
+      );
     if (trust !== "trusted" && who.key?.may === "use_everything") return answer(beyondKey());
-    if (trust === "untrusted" && (who.key || (who.entry !== "app" && who.entry !== "public_app"))) return answer(beyondKey());
-    if (accessRules.can(who, "run.files", { ...(owner && { owner }), ...(project && { project }), ...(pipeline && { pipeline }) }) !== "yes")
-      return answer(who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."));
+    if (trust === "untrusted" && (who.key || (who.entry !== "app" && who.entry !== "public_app")))
+      return answer(beyondKey());
+    if (
+      accessRules.can(who, "run.files", {
+        ...(owner && { owner }),
+        ...(project && { project }),
+        ...(pipeline && { pipeline }),
+      }) !== "yes"
+    )
+      return answer(
+        who.key ? beyondKey() : refuse("not_allowed", "You aren't allowed to do this."),
+      );
     return new Response(streamed(files.read(artifact.id)), {
-      headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename*=UTF-8''${headerName(artifact.name)}`, "cache-control": "no-store" },
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-disposition": `attachment; filename*=UTF-8''${headerName(artifact.name)}`,
+        "cache-control": "no-store",
+      },
     });
   }
 
@@ -466,25 +614,35 @@ export async function serve({ services, store, files, pages, clock, backend }: W
       if (hooksPath(new URL(path, "http://localhost").pathname)) {
         response = noSuch();
         response.headers.set("connection", "close");
-      } else if (req.method === "PUT" && path.startsWith(CHAT_FILES)) response = await receive(req, req.socket.remoteAddress ?? "unknown");
+      } else if (req.method === "PUT" && path.startsWith(CHAT_FILES))
+        response = await receive(req, req.socket.remoteAddress ?? "unknown");
       else {
-        const stop = req.headers["transfer-encoding"] || Number(req.headers["content-length"]) ? clock.after(BODY_TIME, () => req.complete || req.destroy()) : undefined;
+        const stop =
+          req.headers["transfer-encoding"] || Number(req.headers["content-length"])
+            ? clock.after(BODY_TIME, () => req.complete || req.destroy())
+            : undefined;
         const body = req.method === "POST" ? await bodyOf(req).finally(stop) : null;
         if (body === tooLarge) response = answer(refuse("invalid", "This request is too large."));
-        else if (req.method === "POST" && body === null) response = answer(refuse("invalid", "This request must be UTF-8 text."));
+        else if (req.method === "POST" && body === null)
+          response = answer(refuse("invalid", "This request must be UTF-8 text."));
         else response = await handle(requestOf(req, body), req.socket.remoteAddress ?? "unknown");
       }
     } catch (error) {
-      if (path === "/api/chat.secret_give" || path === "/api/chat.secret_answer") console.error(path, "Secret submission failed.");
+      if (path === "/api/chat.secret_give" || path === "/api/chat.secret_answer")
+        console.error(path, "Secret submission failed.");
       else console.error(path, error instanceof Error ? error.message : "unknown error");
       response = answer(refuse("unavailable", "Something went wrong. Try again."));
     }
-    for (const [header, value] of Object.entries(SECURITY)) if (!response.headers.has(header)) response.headers.set(header, value);
+    for (const [header, value] of Object.entries(SECURITY))
+      if (!response.headers.has(header)) response.headers.set(header, value);
     await send(response, out, clock);
   }
 
   const server = createServer((req, out) => void incoming(req, out).catch(() => out.destroy()));
-  server.on("upgrade", (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()));
+  server.on(
+    "upgrade",
+    (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()),
+  );
   // A live line is silent between two beats, longer than the usual wait.
   server.timeout = 0;
   // It would also end an upload that is only slow. `incoming` and `receive` have limits of their own.

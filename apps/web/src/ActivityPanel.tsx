@@ -1,7 +1,15 @@
 import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Device, openActivity, safeActivityKind, showHiddenChars, type TimelineCall, type TimelineRow, timelineRows } from "@runvo/screens";
+import {
+  type Device,
+  openActivity,
+  safeActivityKind,
+  showHiddenChars,
+  type TimelineCall,
+  type TimelineRow,
+  timelineRows,
+} from "@runvo/screens";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CallRow, GroupLine, Row, TurnProvider, useOpened } from "./Timeline";
 import { useScreen } from "./useScreen";
@@ -46,22 +54,54 @@ const FILTER_KINDS: c.ActivityKind[] = [
   "unknown",
 ];
 
-/** One line of the list. The calls of an open group are lines of their own, so that a group of thousands stays fast. */
-type Line = { key: string } & ({ row: TimelineRow } | { group: TimelineCall[]; open: boolean } | { call: TimelineCall });
+/**
+ * One line of the list. The calls of an open group are lines of their own, so that a group of
+ * thousands stays fast.
+ */
+type Line = { key: string } & (
+  | { row: TimelineRow }
+  | { group: TimelineCall[]; open: boolean }
+  | { call: TimelineCall }
+);
+
 const groupKey = (calls: TimelineCall[]) => `group:${calls[0]?.activity.id}`;
+
 function linesOf(rows: TimelineRow[], isOpen: (key: string) => boolean | undefined): Line[] {
   return rows.flatMap((row): Line[] => {
     if (row.is === "calls" && row.calls.length > 1) {
       const key = groupKey(row.calls);
       const open = isOpen(key) ?? row.calls.some(({ activity }) => isOpen(activity.id));
-      return [{ key, group: row.calls, open }, ...(open ? row.calls.map((call) => ({ key: call.activity.id, call })) : [])];
+      return [
+        { key, group: row.calls, open },
+        ...(open ? row.calls.map((call) => ({ key: call.activity.id, call })) : []),
+      ];
     }
-    return [{ key: row.is === "calls" ? (row.calls[0]?.activity.id ?? row.key) : row.is === "line" ? row.activity.id : row.key, row }];
+    return [
+      {
+        key:
+          row.is === "calls"
+            ? (row.calls[0]?.activity.id ?? row.key)
+            : row.is === "line"
+              ? row.activity.id
+              : row.key,
+        row,
+      },
+    ];
   });
 }
 
 /** It tells its height whenever that changes: what is inside a call can grow by itself. */
-function MeasuredRow({ id, top, measure, children }: { id: string; top: number; measure(id: string, height: number): void; children: ReactNode }) {
+function MeasuredRow({
+  id,
+  top,
+  measure,
+  children,
+}: {
+  id: string;
+  top: number;
+  measure(id: string, height: number): void;
+  children: ReactNode;
+}) {
   const row = useRef<HTMLDivElement>(null);
   const tell = useRef(measure);
   tell.current = measure;
@@ -75,13 +115,31 @@ function MeasuredRow({ id, top, measure, children }: { id: string; top: number; 
     return () => sizes.disconnect();
   }, [id]);
   return (
-    <div data-activity-row={id} ref={row} style={{ position: "absolute", top, left: 0, right: 0, borderBottom: "1px solid var(--line)" }}>
+    <div
+      data-activity-row={id}
+      ref={row}
+      style={{
+        position: "absolute",
+        top,
+        left: 0,
+        right: 0,
+        borderBottom: "1px solid var(--line)",
+      }}
+    >
       {children}
     </div>
   );
 }
 
-export function ActivityPanel({ client, device, step }: { client: Client; device: Device; step: api.StepView }) {
+export function ActivityPanel({
+  client,
+  device,
+  step,
+}: {
+  client: Client;
+  device: Device;
+  step: api.StepView;
+}) {
   const attempt = step.attempt;
   if (!attempt) {
     return (
@@ -90,11 +148,32 @@ export function ActivityPanel({ client, device, step }: { client: Client; device
       </div>
     );
   }
-  return <ActivityPanelInner key={attempt} client={client} device={device} attempt={attempt} step={step} />;
+  return (
+    <ActivityPanelInner
+      key={attempt}
+      client={client}
+      device={device}
+      attempt={attempt}
+      step={step}
+    />
+  );
 }
 
-function ActivityPanelInner({ client, device, attempt, step }: { client: Client; device: Device; attempt: c.AttemptId; step: api.StepView }) {
-  const { screen, state } = useScreen(() => openActivity(client, device, attempt), [client, device, attempt]);
+function ActivityPanelInner({
+  client,
+  device,
+  attempt,
+  step,
+}: {
+  client: Client;
+  device: Device;
+  attempt: c.AttemptId;
+  step: api.StepView;
+}) {
+  const { screen, state } = useScreen(
+    () => openActivity(client, device, attempt),
+    [client, device, attempt],
+  );
   const [scrollTop, setScrollTop] = useState(0);
   const [viewHeight, setViewHeight] = useState(460);
   const [measuredHeights, setMeasuredHeights] = useState<Map<string, number>>(() => new Map());
@@ -109,12 +188,19 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
     // What is found stands for itself, not inside of what it belongs to.
     () =>
       timelineRows(
-        items.map(({ activity, held }) => ({ is: "activity", activity: filtering ? { ...activity, parent: undefined } : activity, ...(held && { held }) })),
+        items.map(({ activity, held }) => ({
+          is: "activity",
+          activity: filtering ? { ...activity, parent: undefined } : activity,
+          ...(held && { held }),
+        })),
         true,
       ),
     [items, filtering],
   );
-  const opened = useMemo(() => new Map(items.map(({ activity, open }) => [activity.id, open])), [items]);
+  const opened = useMemo(
+    () => new Map(items.map(({ activity, open }) => [activity.id, open])),
+    [items],
+  );
   const isOpen = (key: string) => opened.get(key) ?? groups.isOpen(key);
   const lines = linesOf(rows, isOpen);
   const layout = lines.map(({ key }) => key).join("\n");
@@ -211,7 +297,12 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
               {items.length !== totalCount ? ` of ${totalCount}` : ""} items
             </span>
           </div>
-          <button type="button" className="btn text-xs min-h-[44px] sm:min-h-[32px] px-2.5" aria-pressed={follow} onClick={() => screen?.setFollow(!follow)}>
+          <button
+            type="button"
+            className="btn text-xs min-h-[44px] sm:min-h-[32px] px-2.5"
+            aria-pressed={follow}
+            onClick={() => screen?.setFollow(!follow)}
+          >
             {follow ? "Following" : "Follow"}
           </button>
         </div>
@@ -232,7 +323,9 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
               aria-label="Filter by kind"
               className="input text-sm min-h-[44px] sm:min-h-[36px]"
               value={selectedKind ?? ""}
-              onChange={(e) => screen?.show(e.target.value ? [safeActivityKind(e.target.value)] : undefined)}
+              onChange={(e) =>
+                screen?.show(e.target.value ? [safeActivityKind(e.target.value)] : undefined)
+              }
             >
               <option value="">All kinds</option>
               {FILTER_KINDS.map((kind) => (
@@ -246,7 +339,15 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
             type="button"
             className="btn text-sm min-h-[44px] sm:min-h-[36px] shrink-0"
             aria-pressed={Boolean(state?.errorsOnly)}
-            style={state?.errorsOnly ? { backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" } : undefined}
+            style={
+              state?.errorsOnly
+                ? {
+                    backgroundColor: "var(--bad-soft)",
+                    borderColor: "var(--bad)",
+                    color: "var(--bad)",
+                  }
+                : undefined
+            }
             onClick={() => screen?.errorsOnly(!(state?.errorsOnly ?? false))}
           >
             Errors only
@@ -255,7 +356,15 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
       </div>
 
       {state?.problems && state.problems.length > 0 ? (
-        <div role="alert" className="px-3 py-2 text-xs border-b" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}>
+        <div
+          role="alert"
+          className="px-3 py-2 text-xs border-b"
+          style={{
+            backgroundColor: "var(--bad-soft)",
+            borderColor: "var(--bad)",
+            color: "var(--bad)",
+          }}
+        >
           {state.problems.map((p) => showHiddenChars(p.text)).join(" ")}
         </div>
       ) : null}
@@ -280,7 +389,8 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
             value={{
               over: !WORKING.includes(step.state),
               isOpen,
-              toggle: (key, open) => (opened.has(key) ? screen?.toggle(key) : groups.toggle(key, open)),
+              toggle: (key, open) =>
+                opened.has(key) ? screen?.toggle(key) : groups.toggle(key, open),
               whole: (id) => screen?.whole(id) ?? Promise.reject(new Error("The page is closed.")),
               ahead: 0,
               mail: true,
@@ -288,7 +398,12 @@ function ActivityPanelInner({ client, device, attempt, step }: { client: Client;
           >
             <div className="activity-lines" style={{ height: totalHeight, position: "relative" }}>
               {visible.map((line, place) => (
-                <MeasuredRow key={line.key} id={line.key} top={offsets[startIndex + place] ?? 0} measure={measureRow}>
+                <MeasuredRow
+                  key={line.key}
+                  id={line.key}
+                  top={offsets[startIndex + place] ?? 0}
+                  measure={measureRow}
+                >
                   {"row" in line ? (
                     <Row row={line.row} />
                   ) : "group" in line ? (

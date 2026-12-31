@@ -11,7 +11,10 @@ export function useWatched<T>(watched: Watched<T>): T {
   return value;
 }
 
-export function useWatch<T>(open: () => (Watched<Loaded<T>> & { close(): void }) | undefined, deps: readonly unknown[]): Loaded<T> {
+export function useWatch<T>(
+  open: () => (Watched<Loaded<T>> & { close(): void }) | undefined,
+  deps: readonly unknown[],
+): Loaded<T> {
   const [value, setValue] = useState<Loaded<T>>({ is: "loading" });
   useEffect(() => {
     const view = open();
@@ -27,8 +30,13 @@ export function useWatch<T>(open: () => (Watched<Loaded<T>> & { close(): void })
   return value;
 }
 
-export function useScreen<S extends Screen<unknown>>(open: () => S, deps: readonly unknown[]): { screen: S | undefined; state: ReturnType<S["now"]> | undefined } {
-  const [entry, setEntry] = useState<{ screen: S; state: ReturnType<S["now"]> } | undefined>(undefined);
+export function useScreen<S extends Screen<unknown>>(
+  open: () => S,
+  deps: readonly unknown[],
+): { screen: S | undefined; state: ReturnType<S["now"]> | undefined } {
+  const [entry, setEntry] = useState<{ screen: S; state: ReturnType<S["now"]> } | undefined>(
+    undefined,
+  );
 
   useEffect(() => {
     const next = open();

@@ -16,15 +16,29 @@ export { automaticQuotaPick, canChangeModel } from "./limits";
 
 export const runRules: RunRules = {
   begin(id, compiled, inputs, given) {
-    const facts: RunFacts = { id, compiled, inputs, state: "queued", wantStop: false, basis: 0, attempts: compiled.steps.map(({ step }) => fresh(step.id, given)) };
+    const facts: RunFacts = {
+      id,
+      compiled,
+      inputs,
+      state: "queued",
+      wantStop: false,
+      basis: 0,
+      attempts: compiled.steps.map(({ step }) => fresh(step.id, given)),
+    };
     const jobs: RunJob[] = [];
     schedule(facts, given, jobs);
     return { facts, jobs };
   },
   next(facts, event, given) {
-    const repair = event.is === "tap" && event.button === "fix_failure" ? addRepairRound(facts, event, given) : undefined;
+    const repair =
+      event.is === "tap" && event.button === "fix_failure"
+        ? addRepairRound(facts, event, given)
+        : undefined;
     if (repair && !repair.ok) return repair;
-    const next: RunFacts = repair?.value.facts ?? { ...facts, attempts: facts.attempts.map((attempt) => ({ ...attempt })) };
+    const next: RunFacts = repair?.value.facts ?? {
+      ...facts,
+      attempts: facts.attempts.map((attempt) => ({ ...attempt })),
+    };
     const jobs: RunJob[] = repair?.value.jobs ?? [];
     if (event.is === "tap") {
       if (!repair) {

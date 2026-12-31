@@ -5,15 +5,19 @@ export const setupPipelines = ["build", "validate", "fix"] as const;
 export type SetupPipeline = (typeof setupPipelines)[number];
 export const setupEndings = [...telegramNotices, "stopped"] as const;
 export type SetupEnding = (typeof setupEndings)[number];
+
 const line = z
   .string()
   .max(250)
   .regex(/^[^\p{Cc}]*$/u);
+
 const command = z
   .string()
   .max(16000)
   .refine((value) => !value.includes("\0"));
+
 export const setupCheckLimit = 12;
+
 const checks = z
   .array(
     z.strictObject({
@@ -25,14 +29,19 @@ const checks = z
     }),
   )
   .max(setupCheckLimit);
+
 export const setupRepository = line.min(1);
 const buildReviewer = modelChoice.extend({ model: modelChoice.shape.model.optional() });
+
 export const setupChoices = z.strictObject({
   repository: setupRepository.optional(),
   connection: line.min(1).optional(),
   credentials: z
     .discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("secret"), name: z.string().regex(/^[A-Z][A-Z_0-9]{0,99}$/) }),
+      z.strictObject({
+        kind: z.literal("secret"),
+        name: z.string().regex(/^[A-Z][A-Z_0-9]{0,99}$/),
+      }),
       z.strictObject({ kind: z.literal("login"), name: line.min(1).optional() }),
     ])
     .optional(),
@@ -70,8 +79,22 @@ export const setupChoices = z.strictObject({
 });
 
 export type SetupChoices = z.infer<typeof setupChoices>;
-export type SetupPart = "repository" | "connection" | "credentials" | "models" | SetupPipeline | "validationTrigger" | "fixTrigger" | "idea" | "telegram" | "browser" | "webhook";
+
+export type SetupPart =
+  | "repository"
+  | "connection"
+  | "credentials"
+  | "models"
+  | SetupPipeline
+  | "validationTrigger"
+  | "fixTrigger"
+  | "idea"
+  | "telegram"
+  | "browser"
+  | "webhook";
+
 export type SetupNeed = { part: SetupPart; ready: boolean; detail: string; where: string };
+
 export type SetupState = {
   choices: SetupChoices;
   options: {
@@ -82,14 +105,40 @@ export type SetupState = {
     endings: readonly SetupEnding[];
   };
   needs: SetupNeed[];
-  pipelines: Partial<Record<SetupPipeline, { id: PipelineId; edited: boolean; on: boolean; repository?: string; connection?: string; baseBranch?: string; choices?: SetupChoices }>>;
-  triggers: Partial<Record<SetupSave["triggers"][number]["part"], { id: TriggerId; on: boolean; settings: Record<string, unknown> }>>;
+  pipelines: Partial<
+    Record<
+      SetupPipeline,
+      {
+        id: PipelineId;
+        edited: boolean;
+        on: boolean;
+        repository?: string;
+        connection?: string;
+        baseBranch?: string;
+        choices?: SetupChoices;
+      }
+    >
+  >;
+  triggers: Partial<
+    Record<
+      SetupSave["triggers"][number]["part"],
+      { id: TriggerId; on: boolean; settings: Record<string, unknown> }
+    >
+  >;
   webhook?: SetupWebhook;
   notificationsConfigured?: boolean;
   provider: string;
 };
+
 export type SetupSuggestion = Pick<SetupChoices, "image" | "install" | "checks">;
-export type SetupWebhook = { state: "pending" | "connected" | "manual"; address?: string; events: string[]; reason?: string };
+
+export type SetupWebhook = {
+  state: "pending" | "connected" | "manual";
+  address?: string;
+  events: string[];
+  reason?: string;
+};
+
 export type SetupChange = {
   part: SetupPart;
   status: "made" | "changed" | "unchanged" | "skipped";
@@ -97,11 +146,18 @@ export type SetupChange = {
   field?: keyof SetupChoices;
   id?: PipelineId | TriggerId;
 };
+
 export type SetupSave = {
   choices: SetupChoices;
   changes: SetupChange[];
   pipelines: Partial<Record<SetupPipeline, { yaml: string; existingYaml?: string }>>;
-  triggers: { part: "validationTrigger" | "fixTrigger"; pipeline: SetupPipeline; sourcePipeline?: "validate"; settings: Record<string, unknown>; on: boolean }[];
+  triggers: {
+    part: "validationTrigger" | "fixTrigger";
+    pipeline: SetupPipeline;
+    sourcePipeline?: "validate";
+    settings: Record<string, unknown>;
+    on: boolean;
+  }[];
   permissions: string[];
   webhook?: SetupWebhook;
 };

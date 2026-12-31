@@ -10,8 +10,12 @@ async function compact(done: string) {
     lsetxattr: { args: ["ptr", "ptr", "ptr", "usize", "i32"], returns: "i32" },
   });
   const [, destination, copies, ...sources] = process.argv;
-  const valid = (path: string) => /^\/files\/(attempts|generations)\/[a-f0-9-]+(?:\/(copy|copying))?\/(upper|squashed)$/.test(path);
-  if (!destination || !valid(destination) || !sources.length || !sources.every(valid)) throw new Error("Invalid compaction paths.");
+  const valid = (path: string) =>
+    /^\/files\/(attempts|generations)\/[a-f0-9-]+(?:\/(copy|copying))?\/(upper|squashed)$/.test(
+      path,
+    );
+  if (!destination || !valid(destination) || !sources.length || !sources.every(valid))
+    throw new Error("Invalid compaction paths.");
 
   const term = (path: Buffer | string) => Buffer.concat([Buffer.from(path), Buffer.alloc(1)]);
   const child = (path: Buffer, name: Buffer) => Buffer.concat([path, Buffer.from("/"), name]);
@@ -23,7 +27,10 @@ async function compact(done: string) {
     return Buffer.from(buffer.subarray(0, size));
   };
   const set = (path: Buffer, name: string, value: Buffer) => {
-    if (symbols.lsetxattr(term(path), term(name), value.length ? value : buffer, value.length, 0) !== 0) {
+    if (
+      symbols.lsetxattr(term(path), term(name), value.length ? value : buffer, value.length, 0) !==
+      0
+    ) {
       throw new Error("An overlay attribute could not be saved.");
     }
   };
@@ -32,7 +39,8 @@ async function compact(done: string) {
     if (size < 0) throw new Error("Overlay attributes could not be listed.");
     return buffer.toString("utf8", 0, size).split("\0").filter(Boolean);
   };
-  const code = (error: unknown) => (typeof error === "object" && error !== null && "code" in error ? error.code : undefined);
+  const code = (error: unknown) =>
+    typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   const info = (path: Buffer) =>
     fs.lstat(path).catch((error: unknown) => {
       if (code(error) !== "ENOENT") throw error;
@@ -43,7 +51,11 @@ async function compact(done: string) {
     await fs.lchown(to, stat.uid, stat.gid);
     if (!stat.isSymbolicLink()) await fs.chmod(to, stat.mode & 0o7777);
     for (const name of attrs(from)) {
-      if (!name.startsWith("trusted.overlay.") || (stat.isFile() && name === "trusted.overlay.whiteout")) set(to, name, get(from, name));
+      if (
+        !name.startsWith("trusted.overlay.") ||
+        (stat.isFile() && name === "trusted.overlay.whiteout")
+      )
+        set(to, name, get(from, name));
     }
     await fs.lutimes(to, stat.atime, stat.mtime);
   };
@@ -52,15 +64,25 @@ async function compact(done: string) {
     try {
       await fs.link(from, to);
     } catch (error) {
-      if (copies === "false" || !["EXDEV", "EMLINK", "EPERM", "EOPNOTSUPP"].includes(String(code(error)))) throw error;
+      if (
+        copies === "false" ||
+        !["EXDEV", "EMLINK", "EPERM", "EOPNOTSUPP"].includes(String(code(error)))
+      )
+        throw error;
       if (stat.isFile()) await fs.copyFile(from, to);
-      else if (stat.isSymbolicLink()) await fs.symlink(await fs.readlink(from, { encoding: "buffer" }), to);
+      else if (stat.isSymbolicLink())
+        await fs.symlink(await fs.readlink(from, { encoding: "buffer" }), to);
       else throw error;
       await metadata(from, to, stat);
     }
   };
 
-  const fold = async (from: Buffer[], to: Buffer, hides: boolean, stat: import("node:fs").Stats) => {
+  const fold = async (
+    from: Buffer[],
+    to: Buffer,
+    hides: boolean,
+    stat: import("node:fs").Stats,
+  ) => {
     const first = from[0];
     if (!first) throw new Error("A layer folder is missing.");
     await fs.mkdir(to, { mode: 0o700 });
@@ -70,7 +92,8 @@ async function compact(done: string) {
     for (const folder of from) {
       dirs.push(folder);
       const opaque = attrs(folder).includes(attr) ? get(folder, attr).toString() : "";
-      for (const name of await fs.readdir(folder, { encoding: "buffer" })) names.set(name.toString("base64"), name);
+      for (const name of await fs.readdir(folder, { encoding: "buffer" }))
+        names.set(name.toString("base64"), name);
       hasWhiteouts ||= opaque === "x";
       if (opaque === "y") {
         hides = true;
@@ -111,6 +134,17 @@ async function compact(done: string) {
   console.log(done);
 }
 
-export function compactCommand(paths: string[], destination: string, sharedInput: boolean): string[] {
-  return ["bun", "-e", `await (${compact.toString()})(${JSON.stringify(helperDone)});`, destination, String(!sharedInput), ...paths];
+export function compactCommand(
+  paths: string[],
+  destination: string,
+  sharedInput: boolean,
+): string[] {
+  return [
+    "bun",
+    "-e",
+    `await (${compact.toString()})(${JSON.stringify(helperDone)});`,
+    destination,
+    String(!sharedInput),
+    ...paths,
+  ];
 }

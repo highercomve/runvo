@@ -28,7 +28,13 @@ export function turnSecrets(folder = CHAT_SECRET_FOLDER, uid = AGENT_USER) {
       const made: string[] = [];
       try {
         const root = lstatSync(folder);
-        if (!root.isDirectory() || root.uid !== process.getuid?.() || root.mode & 0o022 || statfsSync(folder).type !== 0x01021994) return false;
+        if (
+          !root.isDirectory() ||
+          root.uid !== process.getuid?.() ||
+          root.mode & 0o022 ||
+          statfsSync(folder).type !== 0x01021994
+        )
+          return false;
         if (!sameUser && (root.gid !== uid || (root.mode & 0o2010) !== 0o2010)) return false;
         for (const secret of secrets)
           for (const { value } of secret.files) {
@@ -43,7 +49,13 @@ export function turnSecrets(folder = CHAT_SECRET_FOLDER, uid = AGENT_USER) {
           if (!sameUser) chmodSync(path, 0o730);
           for (const { name, value } of values) {
             const file = join(path, name);
-            const written = Bun.spawnSync([...writer, file], { cwd: "/", stdin: Buffer.from(value), stdout: "ignore", stderr: "ignore", timeout: 2000 });
+            const written = Bun.spawnSync([...writer, file], {
+              cwd: "/",
+              stdin: Buffer.from(value),
+              stdout: "ignore",
+              stderr: "ignore",
+              timeout: 2000,
+            });
             if (!written.success) throw new Error("The temporary file could not be written.");
           }
           if (!sameUser) chmodSync(path, 0o710);

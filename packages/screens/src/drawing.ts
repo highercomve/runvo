@@ -4,23 +4,46 @@ import { pipelineText } from "@runvo/core";
 import type { Drawing } from "./interfaces";
 import { words } from "./words";
 
-const ACTIVE_STATES = new Set<api.StepView["state"]>(["starting", "running", "waiting_input", "collecting"]);
+const ACTIVE_STATES = new Set<api.StepView["state"]>([
+  "starting",
+  "running",
+  "waiting_input",
+  "collecting",
+]);
+
 const PASSED_STATES = new Set<api.StepView["state"]>(["succeeded", "skipped"]);
 const BLOCKING_STATES = new Set<api.StepView["state"]>(["failed", "lost", "stopped"]);
 
-export const checkRoundTitle = (round: number) => ["Checks, second time", "Checks, third time", "Checks, fourth time", "Checks, fifth time", "Checks, sixth time"][round - 1] ?? "Checks again";
+export const checkRoundTitle = (round: number) =>
+  [
+    "Checks, second time",
+    "Checks, third time",
+    "Checks, fourth time",
+    "Checks, fifth time",
+    "Checks, sixth time",
+  ][round - 1] ?? "Checks again";
 
 /** Builds the shared read-only drawing from a compiled pipeline and optional live step views. */
 export function buildDrawing(compiled: api.RunView["compiled"], steps?: api.StepView[]): Drawing {
   const stepMap = new Map(steps?.map((step) => [step.name, step]));
   const rows: Drawing["rows"] = [];
   const notices = new Set<string>();
-  const ranRounds = new Set(compiled.steps.flatMap(({ step, recheck }) => (recheck && stepMap.get(step.id)?.state !== "skipped" ? [`${recheck.of}/${recheck.round}`] : [])));
+  const ranRounds = new Set(
+    compiled.steps.flatMap(({ step, recheck }) =>
+      recheck && stepMap.get(step.id)?.state !== "skipped"
+        ? [`${recheck.of}/${recheck.round}`]
+        : [],
+    ),
+  );
   for (const entry of compiled.steps) {
     const view = stepMap.get(entry.step.id);
     const state = view?.state;
     const repairOf = entry.repair?.of ?? entry.recheck?.of ?? entry.fixResult;
-    if (state === "skipped" && repairOf && !(entry.recheck && ranRounds.has(`${entry.recheck.of}/${entry.recheck.round}`))) {
+    if (
+      state === "skipped" &&
+      repairOf &&
+      !(entry.recheck && ranRounds.has(`${entry.recheck.of}/${entry.recheck.round}`))
+    ) {
       if (entry.repair && !notices.has(repairOf)) {
         notices.add(repairOf);
         rows.push({ repairOf, steps: [], note: view?.reason ?? "No fix needed" });
@@ -31,7 +54,11 @@ export function buildDrawing(compiled: api.RunView["compiled"], steps?: api.Step
     const item = {
       name: entry.step.id,
       type: entry.step.type,
-      title: entry.repair ? ["Fix", entry.repair.round].join(" ") : entry.fixResult ? "Check result" : (entry.recheck?.original ?? entry.step.id),
+      title: entry.repair
+        ? ["Fix", entry.repair.round].join(" ")
+        : entry.fixResult
+          ? "Check result"
+          : (entry.recheck?.original ?? entry.step.id),
       problems: [],
       ...(state !== undefined && { state }),
     };
@@ -75,7 +102,10 @@ export function groupFailFast(compiled: api.RunView["compiled"], groupName: c.St
   return false;
 }
 
-/** Summarizes a parallel group's state and the barrier after it from its members (or server override). */
+/**
+ * Summarizes a parallel group's state and the barrier after it from its members (or server
+ * override).
+ */
 export function summarizeGroup(
   memberNames: c.StepName[],
   stepMap: Map<c.StepName, api.StepView>,
@@ -83,8 +113,13 @@ export function summarizeGroup(
   serverGroup?: { state: api.StepView["state"]; reason?: string },
 ): GroupSummary {
   const firstMember = memberNames[0];
-  const failFast = firstMember !== undefined ? groupFailFast(compiled, findGroupName(compiled, firstMember) ?? firstMember) : false;
-  const members = memberNames.map((name) => stepMap.get(name)).filter((s): s is api.StepView => s !== undefined);
+  const failFast =
+    firstMember !== undefined
+      ? groupFailFast(compiled, findGroupName(compiled, firstMember) ?? firstMember)
+      : false;
+  const members = memberNames
+    .map((name) => stepMap.get(name))
+    .filter((s): s is api.StepView => s !== undefined);
   const memberContinues = new Set<c.StepName>();
   for (const entry of compiled.steps) {
     if (entry.step.type !== "approval" && entry.step.continue_on_error) {
@@ -139,22 +174,33 @@ export function summarizeGroup(
   }
 
   let state: api.StepView["state"] = "waiting";
-  if (anyActive) state = members.some((m) => m.state === "waiting_input") ? "waiting_input" : "running";
+  if (anyActive)
+    state = members.some((m) => m.state === "waiting_input") ? "waiting_input" : "running";
   else if (members.some((m) => m.state === "lost")) state = "lost";
-  else if (blockedBy.length > 0) state = members.some((m) => m.state === "failed") ? "failed" : "stopped";
+  else if (blockedBy.length > 0)
+    state = members.some((m) => m.state === "failed") ? "failed" : "stopped";
   else if (allSkipped) state = "skipped";
   else if (allCleared) state = "succeeded";
 
   return { state, failFast, barrier, barrierText, blockedBy };
 }
 
-function findGroupName(compiled: api.RunView["compiled"], stepName: c.StepName | undefined): c.StepName | undefined {
+function findGroupName(
+  compiled: api.RunView["compiled"],
+  stepName: c.StepName | undefined,
+): c.StepName | undefined {
   if (!stepName) return undefined;
   return compiled.steps.find((s) => s.step.id === stepName)?.group;
 }
 
-/** Names every step that a button will run again, including the group name for steps in parallel groups. */
-export function describeRunsAgain(runsAgain: c.StepName[], compiled: api.RunView["compiled"]): string[] {
+/**
+ * Names every step that a button will run again, including the group name for steps in parallel
+ * groups.
+ */
+export function describeRunsAgain(
+  runsAgain: c.StepName[],
+  compiled: api.RunView["compiled"],
+): string[] {
   const groups = new Map<c.StepName, c.StepName>();
   for (const entry of compiled.steps) {
     if (entry.group) groups.set(entry.step.id, entry.group);
@@ -165,8 +211,13 @@ export function describeRunsAgain(runsAgain: c.StepName[], compiled: api.RunView
   });
 }
 
-/** Plain-words explanation of a button, naming steps in other groups clearly when they run again. */
-export function explainButton(button: c.Button, compiled: api.RunView["compiled"]): { label: string; explains?: string } {
+/**
+ * Plain-words explanation of a button, naming steps in other groups clearly when they run again.
+ */
+export function explainButton(
+  button: c.Button,
+  compiled: api.RunView["compiled"],
+): { label: string; explains?: string } {
   const base = words.button(button);
   const parts: string[] = [];
   if (button.runsAgain.length > 0) {
@@ -180,15 +231,27 @@ export function explainButton(button: c.Button, compiled: api.RunView["compiled"
 }
 
 /** Formats a plain-words reason and the condition values a skipped step saw. */
-export function describeSkip(step: api.StepView): { summary: string; seen: { key: string; value: string }[] } {
+export function describeSkip(step: api.StepView): {
+  summary: string;
+  seen: { key: string; value: string }[];
+} {
   const seen: { key: string; value: string }[] = [];
   if (step.when?.saw) {
     for (const [key, value] of Object.entries(step.when.saw)) {
-      const text = value === undefined ? "(not set)" : typeof value === "string" ? value : JSON.stringify(value);
+      const text =
+        value === undefined
+          ? "(not set)"
+          : typeof value === "string"
+            ? value
+            : JSON.stringify(value);
       seen.push({ key, value: text });
     }
   }
-  const summary = step.reason ?? (seen.length > 0 ? "Skipped because its condition did not match what it saw." : "Skipped because its condition did not match.");
+  const summary =
+    step.reason ??
+    (seen.length > 0
+      ? "Skipped because its condition did not match what it saw."
+      : "Skipped because its condition did not match.");
   return { summary, seen };
 }
 
@@ -214,11 +277,25 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     idx += 1;
   }
-  return idx === 0 ? `${Math.round(value)} B` : `${value.toFixed(value >= 10 ? 0 : 1)} ${units[idx]}`;
+  return idx === 0
+    ? `${Math.round(value)} B`
+    : `${value.toFixed(value >= 10 ? 0 : 1)} ${units[idx]}`;
 }
 
 export const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024;
-const UNSAFE_PREVIEW_EXTENSIONS = [".html", ".htm", ".xhtml", ".svg", ".svgz", ".xml", ".js", ".mjs", ".css"];
+
+const UNSAFE_PREVIEW_EXTENSIONS = [
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".svg",
+  ".svgz",
+  ".xml",
+  ".js",
+  ".mjs",
+  ".css",
+];
+
 const SAFE_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
 
 /**
@@ -226,7 +303,11 @@ const SAFE_IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
  * HTML and SVG are never rendered as a page or image, even if the server labels them as previewable.
  * Text previews are limited to 1 MB; images are limited to PNG, JPEG and WebP.
  */
-export function artifactPreviewKind(file: { name: string; preview: "text" | "image" | "none"; size?: number }): "text" | "image" | "none" {
+export function artifactPreviewKind(file: {
+  name: string;
+  preview: "text" | "image" | "none";
+  size?: number;
+}): "text" | "image" | "none" {
   const lower = file.name.toLowerCase();
   if (UNSAFE_PREVIEW_EXTENSIONS.some((ext) => lower.endsWith(ext))) return "none";
   if (file.preview === "image") {

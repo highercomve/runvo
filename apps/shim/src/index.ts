@@ -1,4 +1,5 @@
-// The program that an agent's container runs. It starts as root; the CLI runs as the agent's user, without rights.
+// The program that an agent's container runs. It starts as root; the CLI runs as the agent's user,
+// without rights.
 import { extname, join } from "node:path";
 import { drivers } from "@runvo/agents/drivers";
 import { AGENT_USER, SHIM_ATTACHMENTS, SHIM_FOLDER } from "@runvo/protocol";
@@ -8,7 +9,8 @@ import { startShim } from "./shim";
 import { asUser, spawnWith } from "./spawn";
 
 // Everything of user 1000 is ended after each turn. Outside of a container that would be a person.
-if (process.getuid?.() !== 0) throw new Error("The shim runs only as root, in an agent's container.");
+if (process.getuid?.() !== 0)
+  throw new Error("The shim runs only as root, in an agent's container.");
 process.umask(0o022);
 
 const shim = startShim({
@@ -18,7 +20,11 @@ const shim = startShim({
   drivers,
   spawn: spawnWith(asUser(AGENT_USER)),
   processes: () => processesOf(AGENT_USER),
-  askCommand: [process.execPath, join(import.meta.dir, `ask${extname(import.meta.path)}`), "runvo-ask"],
+  askCommand: [
+    process.execPath,
+    join(import.meta.dir, `ask${extname(import.meta.path)}`),
+    "runvo-ask",
+  ],
   askSocket: "runvo-ask",
   mayCall: (caller) => {
     const user = callerOf(caller);

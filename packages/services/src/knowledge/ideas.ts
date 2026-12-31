@@ -1,4 +1,12 @@
-import { type Action, containsKnowledgeSecret, type Idea, type KnowledgeId, ok, reached, refuse } from "@runvo/core";
+import {
+  type Action,
+  containsKnowledgeSecret,
+  type Idea,
+  type KnowledgeId,
+  ok,
+  reached,
+  refuse,
+} from "@runvo/core";
 import type { ReadTx, Row } from "@runvo/ports";
 import { knownSecretIn } from "../connections";
 import type { Handles, Make } from "../interfaces";
@@ -9,7 +17,11 @@ import { allowed, audit, denied, memoryView, visibleMemory } from "./index";
 
 function ideaOf(tx: ReadTx, id: KnowledgeId) {
   const item = tx.table("knowledge_items").get(id);
-  return item?.kind === "idea" && !tx.table("knowledge_proposals").get(id) && (!item.project_id || projectOf(tx, item.project_id)) ? item : undefined;
+  return item?.kind === "idea" &&
+    !tx.table("knowledge_proposals").get(id) &&
+    (!item.project_id || projectOf(tx, item.project_id))
+    ? item
+    : undefined;
 }
 
 const missing = () => refuse("not_found", "There is no such idea.");
@@ -34,17 +46,29 @@ function view(tx: ReadTx, item: Row<"knowledge_items">, main: boolean): Idea {
     .map(({ run_id, change_ref, published_refs, change_edits }) => {
       const saved = tx.table("runs").get(run_id);
       const edits = new Map(change_edits);
-      const changes = (published_refs ?? []).map((published) => ({ published, url: edits.get(published) ?? published }));
-      const shown: Idea["runs"][number]["changes"] = main && saved?.trust !== "trusted" ? [] : changes.map((change) => ({ ...change, merged: wasMerged(tx, change.url) }));
-      if (change_ref && (!main || saved?.trust === "trusted")) shown.push({ url: change_ref, merged: wasMerged(tx, change_ref) });
-      const removed = !saved || saved.facts.spaceReleasedAt !== undefined || saved.spaceFreedAt !== undefined || removedFiles(tx, saved);
+      const changes = (published_refs ?? []).map((published) => ({
+        published,
+        url: edits.get(published) ?? published,
+      }));
+      const shown: Idea["runs"][number]["changes"] =
+        main && saved?.trust !== "trusted"
+          ? []
+          : changes.map((change) => ({ ...change, merged: wasMerged(tx, change.url) }));
+      if (change_ref && (!main || saved?.trust === "trusted"))
+        shown.push({ url: change_ref, merged: wasMerged(tx, change_ref) });
+      const removed =
+        !saved ||
+        saved.facts.spaceReleasedAt !== undefined ||
+        saved.spaceFreedAt !== undefined ||
+        removedFiles(tx, saved);
       return { id: run_id, state: saved?.state, removed, changes: shown };
     });
   let column: Idea["column"] = "approved";
   if (item.state === "suggested") column = "suggested";
   else if (item.state === "rejected") column = "rejected";
   else if (item.done_at !== undefined) column = "done";
-  else if (runs.some(({ state, changes }) => changes.length > 0 || (state && unfinished(state)))) column = "building";
+  else if (runs.some(({ state, changes }) => changes.length > 0 || (state && unfinished(state))))
+    column = "building";
   return { ...memoryView(tx, item, main), column, doneAt: item.done_at, runs };
 }
 
@@ -58,16 +82,26 @@ export function ideaAnswers(tx: ReadTx, id: KnowledgeId, limit?: number) {
 }
 
 type IdeaActions = Extract<Action, "knowledge.ideas" | `knowledge.idea_${string}`>;
-export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store, clock, vault }, all) => ({
+
+export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = (
+  { store, clock, vault },
+  all,
+) => ({
   async "knowledge.ideas"(who, { project }) {
     return store.read((tx) => {
       if (!allowed(tx, who, "knowledge.ideas")) return denied();
-      if (project && !projectOf(tx, project)) return refuse("not_found", "There is no such project.");
+      if (project && !projectOf(tx, project))
+        return refuse("not_found", "There is no such project.");
       return ok(
         tx
           .table("knowledge_items")
           .find({ project_id: project, kind: "idea" })
-          .filter((item) => item.state !== "retired" && visibleMemory(who, item) && !tx.table("knowledge_proposals").get(item.id))
+          .filter(
+            (item) =>
+              item.state !== "retired" &&
+              visibleMemory(who, item) &&
+              !tx.table("knowledge_proposals").get(item.id),
+          )
           .map((item) => view(tx, item, who.entry === "main_agent")),
       );
     });
@@ -82,10 +116,23 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store
       if (!existed) {
         if (!item) return missing();
         if (item.state !== "in_use") return needsApproval();
-        if (item.done_at !== undefined) return refuse("invalid", "Take back Done before starting another run.");
-        if (!target || !projectOf(tx, target.project) || (item.project_id && item.project_id !== target.project)) return refuse("not_found", "Choose a pipeline in this idea's project.");
+        if (item.done_at !== undefined)
+          return refuse("invalid", "Take back Done before starting another run.");
+        if (
+          !target ||
+          !projectOf(tx, target.project) ||
+          (item.project_id && item.project_id !== target.project)
+        )
+          return refuse("not_found", "Choose a pipeline in this idea's project.");
       }
-      const result = startRun(tx, clock, all(), { pipeline, inputs, startKey, idea: id, ...byOwner(who) }, undefined, version);
+      const result = startRun(
+        tx,
+        clock,
+        all(),
+        { pipeline, inputs, startKey, idea: id, ...byOwner(who) },
+        undefined,
+        version,
+      );
       if (result.ok && !existed && item) audit(tx, clock, who, "knowledge.idea_start", item);
       return result;
     });
@@ -100,7 +147,8 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store
       const row = table.get(run);
       if (!item || row?.item_id !== id) return missing();
       const address = change ? changeAddress(tx, change) : undefined;
-      if (change && !address) return refuse("invalid", "Enter a GitHub pull request or GitLab merge request address.");
+      if (change && !address)
+        return refuse("invalid", "Enter a GitHub pull request or GitLab merge request address.");
       if (published !== undefined) {
         if (!row.published_refs?.includes(published)) return missing();
         const edits = new Map(row.change_edits);
@@ -119,7 +167,10 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store
       if (!item) return missing();
       if (done === (item.done_at !== undefined)) return ok(null);
       if (done && item.state !== "in_use") return needsApproval();
-      tx.table("knowledge_items").replace(item, { ...item, done_at: done ? clock.now() : undefined });
+      tx.table("knowledge_items").replace(item, {
+        ...item,
+        done_at: done ? clock.now() : undefined,
+      });
       audit(tx, clock, who, "knowledge.idea_done", item);
       return ok(null);
     });
@@ -130,8 +181,16 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store
       const item = ideaOf(tx, id);
       if (!item) return missing();
       if (item.done_at === undefined) return refuse("invalid", "Mark the idea done first.");
-      if (containsKnowledgeSecret(sentence, knownSecretIn(tx, vault))) return refuse("invalid", "The answer may contain a secret.");
-      tx.table("idea_answers").add({ id: clock.newId(), item_id: id, version: item.version, verdict, sentence, at: clock.now() });
+      if (containsKnowledgeSecret(sentence, knownSecretIn(tx, vault)))
+        return refuse("invalid", "The answer may contain a secret.");
+      tx.table("idea_answers").add({
+        id: clock.newId(),
+        item_id: id,
+        version: item.version,
+        verdict,
+        sentence,
+        at: clock.now(),
+      });
       audit(tx, clock, who, "knowledge.idea_answer", item);
       return ok(null);
     });
@@ -144,7 +203,12 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = ({ store
       const done = item.done_at;
       if (done === undefined) return refuse("invalid", "Mark the idea done first.");
       const chosen = tx.table("pipelines").get(pipeline);
-      if (!chosen || chosen.removedAt !== undefined || !projectOf(tx, chosen.project) || (item.project_id && item.project_id !== chosen.project))
+      if (
+        !chosen ||
+        chosen.removedAt !== undefined ||
+        !projectOf(tx, chosen.project) ||
+        (item.project_id && item.project_id !== chosen.project)
+      )
         return refuse("not_found", "Choose a pipeline in this idea's project.");
       if (!tx.ideaNumbers) return refuse("unavailable", "Run comparison is unavailable.");
       const comparedMs = Math.min(days * 24 * 60 * 60_000, Math.max(0, clock.now() - done));

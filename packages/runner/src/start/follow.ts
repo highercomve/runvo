@@ -5,17 +5,24 @@ import type { agentFiles } from "./agent-files";
 import { LogProblem, type RunnerContainers, sameWitness } from "./containers";
 import { type Entry, fenced, isWhole, type Outcome, type RunnerJournal, written } from "./journal";
 
-export const pause = (milliseconds: number): Promise<void> => new Promise((done) => setTimeout(done, milliseconds).unref());
+export const pause = (milliseconds: number): Promise<void> =>
+  new Promise((done) => setTimeout(done, milliseconds).unref());
 
-/** Reasons of the runner itself. Once noted they count, whatever the script did in its last moment. */
+/**
+ * Reasons of the runner itself. Once noted they count, whatever the script did in its last moment.
+ */
 const NO_HEARTBEAT = "The agent stopped reporting that it was alive.";
 const OWN_REASONS = ["timeout", "log_limit", "disk", NO_HEARTBEAT];
 const BEGINNING = 5000;
 const LOG_TRIES = 20;
-const RESTARTED = "Docker or the computer may have been restarted while this ran, so lines may be missing.";
+
+const RESTARTED =
+  "Docker or the computer may have been restarted while this ran, so lines may be missing.";
+
 const LOG_PROBLEM = "Docker reported a problem with the log, so lines may be missing.";
 const LOG_EMPTY = "The log has no opening line, so lines may be missing.";
 const DISK_FULL = "The disk was full while this ran, so lines may be missing.";
+
 /** What is known from earlier looks. After a crash it is found out again. */
 type Seen = {
   createdSince?: number;
@@ -41,13 +48,28 @@ export type FollowParts = {
   createdSeconds: number;
   agents?: ReturnType<typeof agentFiles>;
 };
-/** Goes with an execution whose `start` was sent until it is over: the table "Journal, Docker, Action" of CONTRACTS 1. While Docker can't be reached nothing is decided. */
-export function makeFollow({ journal, containers, files, disk, graceSeconds, createdSeconds, agents, removeScratch, syncToolLogins }: FollowParts): (execution: ExecutionId) => Promise<void> {
+
+/**
+ * Goes with an execution whose `start` was sent until it is over: the table "Journal, Docker,
+ * Action" of CONTRACTS 1. While Docker can't be reached nothing is decided.
+ */
+export function makeFollow({
+  journal,
+  containers,
+  files,
+  disk,
+  graceSeconds,
+  createdSeconds,
+  agents,
+  removeScratch,
+  syncToolLogins,
+}: FollowParts): (execution: ExecutionId) => Promise<void> {
   const following = new Set<ExecutionId>();
 
   async function finish(row: Entry, outcome: Outcome, signInEndedAt?: number): Promise<void> {
     let last: Outcome = outcome;
-    // The flush below covers the whole volume, and what is deleted before it never reaches the disk.
+    // The flush below covers the whole volume, and what is deleted before it never reaches the
+    // disk.
     await files.remove({ execution: row.execution, privateOnly: true }).catch(() => {});
     for (let tries = 1; ; tries++) {
       try {
@@ -59,7 +81,14 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
         else {
           last =
             outcome.ending?.known && outcome.ending.success
-              ? { ending: { known: false }, why: "Its files couldn't be saved safely.", log: outcome.log, spool: outcome.spool, result: "lost", filesUnsafe: true }
+              ? {
+                  ending: { known: false },
+                  why: "Its files couldn't be saved safely.",
+                  log: outcome.log,
+                  spool: outcome.spool,
+                  result: "lost",
+                  filesUnsafe: true,
+                }
               : { ...outcome, result: "lost", filesUnsafe: true };
           break;
         }
@@ -67,28 +96,46 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     }
     // Read again: a Stop may have been noted meanwhile, and it stays noted.
     const current = journal.row(row.execution) ?? row;
-    const signIn = current.signIn ? (last.ending?.known && last.ending.success ? { signedInAt: signInEndedAt ?? Date.now() } : { discardLogin: true as const }) : {};
+    const signIn = current.signIn
+      ? last.ending?.known && last.ending.success
+        ? { signedInAt: signInEndedAt ?? Date.now() }
+        : { discardLogin: true as const }
+      : {};
     journal.write({ ...current, outcome: written(last), ...signIn });
     await removeScratch(row.execution).catch(() => {});
   }
   /** It ends by what it was fenced for, or nobody knows how. */
-  const forced = (row: Entry): Outcome["ending"] => (row.doubt ? { known: false } : { known: true, success: false, endedBeforeSignal: false, reason: row.reason });
+  const forced = (row: Entry): Outcome["ending"] =>
+    row.doubt
+      ? { known: false }
+      : { known: true, success: false, endedBeforeSignal: false, reason: row.reason };
   /** Its container is gone or never got going. */
   function without(row: Entry, why: string): Outcome {
-    if (row.refused) return { ending: forced(row), why: row.reason, log: "complete", result: "none" };
-    if (row.state !== "fenced_started" || row.doubt) return { ending: { known: false }, why, log: "lost", result: "lost" };
-    return { ending: forced(row), why: "It may have run for a moment.", log: "lost", result: "none" };
+    if (row.refused)
+      return { ending: forced(row), why: row.reason, log: "complete", result: "none" };
+    if (row.state !== "fenced_started" || row.doubt)
+      return { ending: { known: false }, why, log: "lost", result: "lost" };
+    return {
+      ending: forced(row),
+      why: "It may have run for a moment.",
+      log: "lost",
+      result: "none",
+    };
   }
 
   /** The first reason stays. */
   function noteGap(execution: ExecutionId, logGap: string): void {
     const row = journal.row(execution);
-    if (row && row.outcome === undefined && row.logGap === undefined) journal.write({ ...row, logGap });
+    if (row && row.outcome === undefined && row.logGap === undefined)
+      journal.write({ ...row, logGap });
   }
   /** Reads along, whoever else reads or doesn't. If that breaks off, the next look begins again. */
   function measure(row: Entry, id: string, seen: Seen): Promise<boolean> {
     if (seen.wrote) return seen.wrote;
-    const wrote = containers.wroteMoreThan(id, (row.logMb ?? Number.POSITIVE_INFINITY) * 1024 * 1024);
+    const wrote = containers.wroteMoreThan(
+      id,
+      (row.logMb ?? Number.POSITIVE_INFINITY) * 1024 * 1024,
+    );
     seen.wrote = wrote;
     wrote.then(
       (tooMuch) => {
@@ -105,8 +152,15 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     const first = await containers.beginning(id);
     return first === undefined || isWhole(journal, execution, first.at);
   }
-  /** The whole log once it has ended. Docker answers, so if it still can't be read after many tries, it never will be. */
-  async function checkLog(row: Entry, id: string, seen: Seen): Promise<{ log: "complete" | "lost"; tooMuch: boolean }> {
+  /**
+   * The whole log once it has ended. Docker answers, so if it still can't be read after many tries,
+   * it never will be.
+   */
+  async function checkLog(
+    row: Entry,
+    id: string,
+    seen: Seen,
+  ): Promise<{ log: "complete" | "lost"; tooMuch: boolean }> {
     try {
       const tooMuch = await measure(row, id, seen);
       const first = await containers.beginning(id);
@@ -129,50 +183,102 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     try {
       if (agents)
         for await (const event of agents.spool(row.execution, 0)) {
-          if (event.is === "finished" || event.is === "checkpointed" || event.is === "checkpoint_failed") terminal = event.is;
+          if (
+            event.is === "finished" ||
+            event.is === "checkpointed" ||
+            event.is === "checkpoint_failed"
+          )
+            terminal = event.is;
           else if (terminal) throw new Error("The agent record continued after its ending.");
         }
     } catch {
       complete = false;
     }
     const proven = sameWitness(row.witness, witness);
-    const runnerReason = row.signalled || OWN_REASONS.includes(row.reason ?? "") ? row.reason : undefined;
+    const runnerReason =
+      row.signalled || OWN_REASONS.includes(row.reason ?? "") ? row.reason : undefined;
     await finish(
       row,
       row.explainerDiskMb !== undefined && runnerReason && proven && !terminal
-        ? { ending: forced(row), log: "lost", result: "none", spool: complete ? "complete" : "lost" }
+        ? {
+            ending: forced(row),
+            log: "lost",
+            result: "none",
+            spool: complete ? "complete" : "lost",
+          }
         : terminal && complete && proven
           ? {
               ending: {
                 known: true,
                 success: terminal === "finished" && runnerReason === undefined,
                 endedBeforeSignal: !row.signalled,
-                ...(runnerReason ? { reason: runnerReason } : terminal !== "finished" ? { reason: terminal } : {}),
+                ...(runnerReason
+                  ? { reason: runnerReason }
+                  : terminal !== "finished"
+                    ? { reason: terminal }
+                    : {}),
               },
               log: "complete",
               result: terminal === "finished" ? "complete" : "none",
               spool: "complete",
             }
-          : { ending: { known: false }, why: proven ? why : RESTARTED, log: "lost", result: "lost", spool: complete ? "complete" : "lost" },
+          : {
+              ending: { known: false },
+              why: proven ? why : RESTARTED,
+              log: "lost",
+              result: "lost",
+              spool: complete ? "complete" : "lost",
+            },
     );
   }
 
-  async function ended(row: Entry, { id, exit, endedAt, oom }: ContainerFacts, witness: string | undefined, seen: Seen): Promise<void> {
-    if (row.agent) return agentEnded(row, oom ? "It ran out of memory." : (row.reason ?? (exit === 137 ? "It was killed." : `Its container ended with exit code ${exit}.`)), witness);
+  async function ended(
+    row: Entry,
+    { id, exit, endedAt, oom }: ContainerFacts,
+    witness: string | undefined,
+    seen: Seen,
+  ): Promise<void> {
+    if (row.agent)
+      return agentEnded(
+        row,
+        oom
+          ? "It ran out of memory."
+          : (row.reason ??
+              (exit === 137 ? "It was killed." : `Its container ended with exit code ${exit}.`)),
+        witness,
+      );
     if (row.imageCheck) {
       const success = exit === 0 && row.state === "start_sent";
       const completed = { ...row, ...(row.state === "start_sent" && { imageCheckExit: exit }) };
-      journal.write({ ...completed, outcome: written({ ending: { known: true, success, endedBeforeSignal: !row.signalled }, log: "complete", result: "none" }) });
+      journal.write({
+        ...completed,
+        outcome: written({
+          ending: { known: true, success, endedBeforeSignal: !row.signalled },
+          log: "complete",
+          result: "none",
+        }),
+      });
       return;
     }
     if (row.signIn) {
-      const timedOut = exit === 124 || (endedAt !== undefined && endedAt > (row.sentAt ?? 0) + 900_000);
-      const finishedBeforeRestart = row.signInRestartedAt === undefined || (endedAt !== undefined && endedAt <= row.signInRestartedAt);
-      const success = exit === 0 && !row.signalled && !row.discardLogin && !timedOut && finishedBeforeRestart;
+      const timedOut =
+        exit === 124 || (endedAt !== undefined && endedAt > (row.sentAt ?? 0) + 900_000);
+      const finishedBeforeRestart =
+        row.signInRestartedAt === undefined ||
+        (endedAt !== undefined && endedAt <= row.signInRestartedAt);
+      const success =
+        exit === 0 && !row.signalled && !row.discardLogin && !timedOut && finishedBeforeRestart;
       return finish(
         row,
         {
-          ending: { known: true, success, endedBeforeSignal: !row.signalled, ...(!success && { reason: row.reason ?? (timedOut ? "timeout" : "Sign-in did not finish.") }) },
+          ending: {
+            known: true,
+            success,
+            endedBeforeSignal: !row.signalled,
+            ...(!success && {
+              reason: row.reason ?? (timedOut ? "timeout" : "Sign-in did not finish."),
+            }),
+          },
           log: "complete",
           result: "none",
         },
@@ -180,17 +286,39 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
       );
     }
     const { log, tooMuch } = await checkLog(row, id, seen);
-    const failed = (reason: string | undefined): Outcome => ({ ending: { known: true, success: false, endedBeforeSignal: true, reason }, log, result: "none" });
+    const failed = (reason: string | undefined): Outcome => ({
+      ending: { known: true, success: false, endedBeforeSignal: true, reason },
+      log,
+      result: "none",
+    });
     const proven = sameWitness(row.witness, witness);
     if (!proven) noteGap(row.execution, RESTARTED);
-    if (row.signalled || seen.signalled) return finish(row, { ending: forced(row), log, result: "none" });
-    if (row.state === "fenced_started" && OWN_REASONS.includes(row.reason ?? "")) return finish(row, failed(row.reason));
-    if (!proven) return finish(row, { ending: { known: false }, why: "Docker or the computer may have been restarted while it ran.", log, result: "lost" });
-    if (row.seconds !== undefined && row.sentAt !== undefined && endedAt !== undefined && endedAt > row.sentAt + row.seconds * 1000) return finish(row, failed("timeout"));
+    if (row.signalled || seen.signalled)
+      return finish(row, { ending: forced(row), log, result: "none" });
+    if (row.state === "fenced_started" && OWN_REASONS.includes(row.reason ?? ""))
+      return finish(row, failed(row.reason));
+    if (!proven)
+      return finish(row, {
+        ending: { known: false },
+        why: "Docker or the computer may have been restarted while it ran.",
+        log,
+        result: "lost",
+      });
+    if (
+      row.seconds !== undefined &&
+      row.sentAt !== undefined &&
+      endedAt !== undefined &&
+      endedAt > row.sentAt + row.seconds * 1000
+    )
+      return finish(row, failed("timeout"));
     if (row.cliQuestion && exit === 124) return finish(row, failed("timeout"));
     if (tooMuch) return finish(row, failed("log_limit"));
     if (exit !== 0) return finish(row, failed(oom ? "It ran out of memory." : `exit code ${exit}`));
-    return finish(row, { ending: { known: true, success: true, endedBeforeSignal: true }, log, result: "complete" });
+    return finish(row, {
+      ending: { known: true, success: true, endedBeforeSignal: true },
+      log,
+      result: "complete",
+    });
   }
 
   /** One look. Answers whether it is over. */
@@ -204,7 +332,13 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
     if (before !== witness && !sameWitness(before, witness)) return false;
     let whole = true;
     const current = journal.row(execution);
-    if (!current?.agent && !current?.signIn && !current?.imageCheck && facts.state === "running" && performance.now() > (seen.beginningAt ?? 0)) {
+    if (
+      !current?.agent &&
+      !current?.signIn &&
+      !current?.imageCheck &&
+      facts.state === "running" &&
+      performance.now() > (seen.beginningAt ?? 0)
+    ) {
       whole = await hasBeginning(execution, id);
       seen.beginningAt = performance.now() + BEGINNING;
       const { mb, inodesPercent } = await disk.free();
@@ -225,11 +359,13 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
         seen.createdSince ??= performance.now();
         if (row.state === "fenced_started") {
           await containers.remove(id, execution);
-          if (row.agent && !row.refused) await agentEnded(row, "Docker never said whether it started.", witness);
+          if (row.agent && !row.refused)
+            await agentEnded(row, "Docker never said whether it started.", witness);
           else await finish(row, without(row, "Docker never said whether it started."));
           return true;
         }
-        if (performance.now() - seen.createdSince > createdSeconds * 1000) journal.write({ ...fenced(row, "It didn't start."), doubt: true });
+        if (performance.now() - seen.createdSince > createdSeconds * 1000)
+          journal.write({ ...fenced(row, "It didn't start."), doubt: true });
         return false;
       case "running":
         if (!row.ran || (witness !== undefined && witness !== row.witness)) {
@@ -256,6 +392,7 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
             );
           }
         }
+        // biome-ignore format: tests/crash look for this exact text
         if (row.state === "fenced_started") await end(execution, id, seen);
         else if (row.seconds !== undefined && Date.now() - (row.sentAt ?? 0) > row.seconds * 1000) journal.write(fenced({ ...row, ran: true }, "timeout"));
         else if (row.agent && agents) {
@@ -271,7 +408,8 @@ export function makeFollow({ journal, containers, files, disk, graceSeconds, cre
   async function end(execution: ExecutionId, id: string, seen: Seen): Promise<void> {
     const row = journal.row(execution);
     if (!row) return;
-    // Noted before the signal, since a crash may come between them. If the first one reaches nothing, the script had ended by itself.
+    // Noted before the signal, since a crash may come between them. If the first one reaches
+    // nothing, the script had ended by itself.
     let noted = false;
     if (!row.signalled) {
       try {

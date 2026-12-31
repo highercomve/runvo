@@ -4,7 +4,11 @@ import type { Attempt, RunFacts } from "../types";
 import { affected, current, entryOf, restartingRoots, willBeReplaced } from "./steps";
 
 const quotaChangeLimit = 3;
-export const quotaWaits = (attempt: Attempt) => (attempt.state === "waiting_input" ? (attempt.agent?.waits.filter((wait) => wait.for === "quota" && !wait.ask) ?? []) : []);
+
+export const quotaWaits = (attempt: Attempt) =>
+  attempt.state === "waiting_input"
+    ? (attempt.agent?.waits.filter((wait) => wait.for === "quota" && !wait.ask) ?? [])
+    : [];
 
 export function canChangeModel(facts: RunFacts, attempt: Attempt) {
   return (
@@ -13,19 +17,28 @@ export function canChangeModel(facts: RunFacts, attempt: Attempt) {
     attempt.quotaReached.launchVersion === attempt.launchVersion &&
     !facts.wantStop &&
     !willBeReplaced(facts, attempt) &&
-    (!facts.restarting || !affected(facts, current(facts), restartingRoots(facts)).some(({ id }) => id === attempt.id)) &&
+    (!facts.restarting ||
+      !affected(facts, current(facts), restartingRoots(facts)).some(
+        ({ id }) => id === attempt.id,
+      )) &&
     !attempt.held &&
     !attempt.stopRequested &&
     !attempt.toleratedBy &&
     !facts.restartsExpired &&
-    (attempt.state === "lost" || (attempt.state === "waiting_input" && attempt.agent?.waits.some((wait) => wait.for === "quota"))) &&
+    (attempt.state === "lost" ||
+      (attempt.state === "waiting_input" &&
+        attempt.agent?.waits.some((wait) => wait.for === "quota"))) &&
     facts.attempts.findLast(({ step }) => step === attempt.step)?.id === attempt.id &&
-    facts.attempts.filter(({ step, quotaFrom }) => step === attempt.step && quotaFrom).length < quotaChangeLimit
+    facts.attempts.filter(({ step, quotaFrom }) => step === attempt.step && quotaFrom).length <
+      quotaChangeLimit
   );
 }
 
 export function hasPendingAnswer(attempt: Attempt) {
-  return attempt.agent?.waits.some(({ for: kind }) => kind === "question" || kind === "finish") || attempt.agent?.messages.some(({ kind, state }) => kind === "answer" && state === "due");
+  return (
+    attempt.agent?.waits.some(({ for: kind }) => kind === "question" || kind === "finish") ||
+    attempt.agent?.messages.some(({ kind, state }) => kind === "answer" && state === "due")
+  );
 }
 
 export function automaticQuotaPick(facts: RunFacts, attempt: Attempt, now: number) {

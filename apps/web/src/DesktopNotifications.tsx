@@ -3,7 +3,11 @@ import { type DesktopNotificationState, openDesktopNotifications } from "@runvo/
 import { useEffect } from "react";
 import { useScreen } from "./useScreen";
 
-type DesktopBridge = { state?: DesktopNotificationState; prepare(id: string): Promise<boolean>; wake(): void };
+type DesktopBridge = {
+  state?: DesktopNotificationState;
+  prepare(id: string): Promise<boolean>;
+  wake(): void;
+};
 
 declare global {
   interface Window {
@@ -11,7 +15,13 @@ declare global {
   }
 }
 
-export function DesktopNotifications({ client, bridge }: { client: Client; bridge: DesktopBridge }) {
+export function DesktopNotifications({
+  client,
+  bridge,
+}: {
+  client: Client;
+  bridge: DesktopBridge;
+}) {
   const { screen, state } = useScreen(
     () =>
       openDesktopNotifications(client, {
@@ -46,9 +56,17 @@ export function DesktopNotifications({ client, bridge }: { client: Client; bridg
       </p>
       {state?.confirm ? (
         <>
-          <p>Allow Runvo to show notifications while its window is closed? This creates a read-only key for notifications. You can revoke it under Keys.</p>
+          <p>
+            Allow Runvo to show notifications while its window is closed? This creates a read-only
+            key for notifications. You can revoke it under Keys.
+          </p>
           <div className="flex flex-wrap gap-2">
-            <button className="btn min-h-[44px]" type="button" disabled={!state.canToggle} onClick={() => void screen?.allow()}>
+            <button
+              className="btn min-h-[44px]"
+              type="button"
+              disabled={!state.canToggle}
+              onClick={() => void screen?.allow()}
+            >
               Allow notifications
             </button>
             <button className="btn min-h-[44px]" type="button" onClick={() => screen?.cancel()}>
@@ -57,7 +75,12 @@ export function DesktopNotifications({ client, bridge }: { client: Client; bridg
           </div>
         </>
       ) : (
-        <button className="btn min-h-[44px]" type="button" disabled={!state?.canToggle} onClick={() => void screen?.choose()}>
+        <button
+          className="btn min-h-[44px]"
+          type="button"
+          disabled={!state?.canToggle}
+          onClick={() => void screen?.choose()}
+        >
           {state?.enabled ? "Turn off" : "Turn on"}
         </button>
       )}

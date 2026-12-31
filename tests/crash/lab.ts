@@ -5,7 +5,13 @@ import { join, resolve } from "node:path";
 import type { Point, Result } from "@runvo/core";
 import { runSetup } from "../../apps/setup/src";
 import { createStore } from "../../packages/db/src/store";
-import { LABEL, type LaunchSpec, launchSpec, PROXY_SOCKET, type RunnerRequests } from "../../packages/protocol/src";
+import {
+  LABEL,
+  type LaunchSpec,
+  launchSpec,
+  PROXY_SOCKET,
+  type RunnerRequests,
+} from "../../packages/protocol/src";
 import { createJournal } from "../../packages/runner/src";
 
 const repo = resolve(import.meta.dir, "../..");
@@ -18,7 +24,8 @@ export function slots(count: number) {
   let active = 0;
   const waiting: { size: number; ready: () => void }[] = [];
   return async (work: () => Promise<void>, size = 1) => {
-    if (waiting.length || active + size > count) await new Promise<void>((ready) => waiting.push({ size, ready }));
+    if (waiting.length || active + size > count)
+      await new Promise<void>((ready) => waiting.push({ size, ready }));
     else active += size;
     try {
       await work();
@@ -32,9 +39,11 @@ export function slots(count: number) {
     }
   };
 }
+
 export const labs = slots(2);
 const openLabs = new Set<Lab>();
 let interrupting = false;
+
 async function interrupt() {
   if (interrupting) return;
   interrupting = true;
@@ -45,6 +54,7 @@ async function interrupt() {
   }
 }
 process.on("SIGINT", () => void interrupt());
+
 export async function closeOpenLabs() {
   const results = await Promise.allSettled([...openLabs].map((lab) => lab.close()));
   const failed = results.filter((result) => result.status === "rejected");
@@ -55,7 +65,11 @@ export async function closeOpenLabs() {
     );
 }
 
-export async function until<T>(description: string, check: () => Promise<T | undefined> | T | undefined, ms = 60_000): Promise<T> {
+export async function until<T>(
+  description: string,
+  check: () => Promise<T | undefined> | T | undefined,
+  ms = 60_000,
+): Promise<T> {
   const end = performance.now() + ms;
   do {
     const value = await check();
@@ -64,11 +78,17 @@ export async function until<T>(description: string, check: () => Promise<T | und
   } while (performance.now() < end);
   throw new Error(`Timed out waiting for ${description}.`);
 }
+
 async function command(args: string[]) {
   const job = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", env: { PATH: process.env.PATH } });
-  const [out, err, code] = await Promise.all([new Response(job.stdout).text(), new Response(job.stderr).text(), job.exited]);
+  const [out, err, code] = await Promise.all([
+    new Response(job.stdout).text(),
+    new Response(job.stderr).text(),
+    job.exited,
+  ]);
   return { out: out.trim(), err: err.trim(), code };
 }
+
 export async function docker(...args: string[]) {
   const result = await command(["docker", "--host", `unix://${DOCKER}`, ...args]);
   if (result.code) throw new Error(`Docker ${args[0]} failed: ${result.err}`);
@@ -111,7 +131,11 @@ export function passOn(where: (first: Buffer) => Promise<string>) {
 type Program = "runner" | "server" | "setup";
 type Request = { method: string; path: string; body?: string };
 type Reply = (request: Request, upstream: () => Promise<Response>) => Promise<Response>;
-type Unary = Exclude<keyof RunnerRequests, "read_log" | "read_spool" | "read_artifact" | "read_workspace">;
+
+type Unary = Exclude<
+  keyof RunnerRequests,
+  "read_log" | "read_spool" | "read_artifact" | "read_workspace"
+>;
 
 export class Lab {
   readonly root = mkdtempSync(join(tmpdir(), "runvo-c1-"));
@@ -143,10 +167,20 @@ export class Lab {
     };
   }
   get labels() {
-    return ["--label", `runvo-test=${this.testLabel}`, "--label", `${LABEL.installation}=${this.installation}`];
+    return [
+      "--label",
+      `runvo-test=${this.testLabel}`,
+      "--label",
+      `${LABEL.installation}=${this.installation}`,
+    ];
   }
   get filters() {
-    return ["--filter", `label=runvo-test=${this.testLabel}`, "--filter", `label=${LABEL.installation}=${this.installation}`];
+    return [
+      "--filter",
+      `label=runvo-test=${this.testLabel}`,
+      "--filter",
+      `label=${LABEL.installation}=${this.installation}`,
+    ];
   }
   private procs = new Map<Program, { job: Bun.Subprocess; err: Promise<string> }>();
   private relay?: Bun.Server<undefined>;
@@ -166,7 +200,8 @@ export class Lab {
       throw new Error("C1 was interrupted.");
     }
     openLabs.add(this);
-    for (const name of ["app", "runner", "files", "run", "keys", "proxy"]) mkdirSync(join(this.root, name));
+    for (const name of ["app", "runner", "files", "run", "keys", "proxy"])
+      mkdirSync(join(this.root, name));
   }
   private async create(...args: string[]) {
     if (interrupting || this.closing) throw new Error("C1 is closing.");
@@ -179,17 +214,33 @@ export class Lab {
     }
   }
   async openDocker() {
-    // An image that was never in a registry may have no digest. The runner needs one, so the relay stands in for the registry.
+    // An image that was never in a registry may have no digest. The runner needs one, so the relay
+    // stands in for the registry.
     this.image = `${HELPER}@${await docker("image", "inspect", "-f", "{{.Id}}", HELPER)}`;
     this.usesDocker = true;
-    await this.create("volume", "create", ...this.labels, "--opt", "type=none", "--opt", "o=bind", "--opt", `device=${this.env.RUNVO_FILES_FOLDER}`, this.installation);
+    await this.create(
+      "volume",
+      "create",
+      ...this.labels,
+      "--opt",
+      "type=none",
+      "--opt",
+      "o=bind",
+      "--opt",
+      `device=${this.env.RUNVO_FILES_FOLDER}`,
+      this.installation,
+    );
     this.relay = Bun.serve({
       unix: this.relaySocket,
       idleTimeout: 0,
       fetch: async (request) => {
         const url = new URL(request.url);
         const body = request.method === "POST" && request.body ? await request.text() : undefined;
-        const fact = { method: request.method, path: url.pathname.replace(/^\/v\d+\.\d+/, "") + url.search, body };
+        const fact = {
+          method: request.method,
+          path: url.pathname.replace(/^\/v\d+\.\d+/, "") + url.search,
+          body,
+        };
         try {
           return await this.reply(fact, () => {
             const work = this.forward(fact);
@@ -209,10 +260,13 @@ export class Lab {
   private async forward({ method, path, body }: Request) {
     if (method === "POST" && path.startsWith("/images/create?")) {
       const image = new URL(path, "http://docker").searchParams.get("fromImage");
-      return image === this.image || image === `${HELPER}:latest` ? new Response("{}\n") : new Response("Pulling is disabled in C1.", { status: 403 });
+      return image === this.image || image === `${HELPER}:latest`
+        ? new Response("{}\n")
+        : new Response("Pulling is disabled in C1.", { status: 403 });
     }
     // The host address reader is outside these tests; no lab container uses the host network.
-    if (body && JSON.parse(body).HostConfig?.NetworkMode === "host") return new Response("Host networking is disabled in C1.", { status: 403 });
+    if (body && JSON.parse(body).HostConfig?.NetworkMode === "host")
+      return new Response("Host networking is disabled in C1.", { status: 403 });
     const answer = await fetch(`http://docker/v1.48${path.replace(this.image, HELPER)}`, {
       unix: DOCKER,
       method,
@@ -220,11 +274,13 @@ export class Lab {
       headers: { "content-type": "application/json" },
       signal: AbortSignal.timeout(60_000),
     });
-    if (answer.ok && method === "GET" && path.startsWith(`/images/${HELPER}`)) return Response.json({ ...(await answer.json()), RepoDigests: [this.image] });
+    if (answer.ok && method === "GET" && path.startsWith(`/images/${HELPER}`))
+      return Response.json({ ...(await answer.json()), RepoDigests: [this.image] });
     if (answer.ok && method === "POST") {
       if (path.startsWith("/containers/create?")) {
         const execution = JSON.parse(body ?? "{}").Labels?.["runvo.execution"];
-        if (typeof execution === "string") this.executions.set((await answer.clone().json()).Id, execution);
+        if (typeof execution === "string")
+          this.executions.set((await answer.clone().json()).Id, execution);
       }
       const started = /^\/containers\/([^/]+)\/start$/.exec(path)?.[1];
       const execution = started && this.executions.get(started);
@@ -266,7 +322,10 @@ export class Lab {
     await until("proxy control socket", async () => await this.rules().catch(() => undefined));
   }
   async rules(): Promise<unknown[]> {
-    const response = await fetch("http://proxy/rules", { unix: this.proxySocket, signal: AbortSignal.timeout(600) });
+    const response = await fetch("http://proxy/rules", {
+      unix: this.proxySocket,
+      signal: AbortSignal.timeout(600),
+    });
     if (!response.ok) throw new Error("Proxy rules are unavailable.");
     return response.json();
   }
@@ -277,21 +336,42 @@ export class Lab {
   }
   async hit(program: Program, point: Point | "runner.before_signal") {
     const file = join(this.root, `${program}.arm.hit`);
-    await until(point, () => (existsSync(file) && readFileSync(file, "utf8") === point ? true : undefined), 60_000);
+    await until(
+      point,
+      () => (existsSync(file) && readFileSync(file, "utf8") === point ? true : undefined),
+      60_000,
+    );
   }
   protected commandOf(_program: Program, args: string[], _env: Record<string, string | undefined>) {
     return ["bun", ...args];
   }
-  launchProgram(program: Program, file: string, args: string[] = [], extra: Record<string, string> = {}) {
+  launchProgram(
+    program: Program,
+    file: string,
+    args: string[] = [],
+    extra: Record<string, string> = {},
+  ) {
     if (interrupting || this.closing) throw new Error("C1 is closing.");
     const mutant = process.env.RUNVO_C1_MUTATION;
     const preload = mutant ? ["--preload", join(import.meta.dir, "mutation.ts")] : [];
-    const env = { ...this.env, ...extra, ...(mutant && { RUNVO_C1_MUTATION: mutant }), RUNVO_C1_ARM: join(this.root, `${program}.arm`) };
-    const job = Bun.spawn(this.commandOf(program, [...preload, "--preload", join(import.meta.dir, "point.ts"), resolve(repo, file), ...args], env), {
-      env,
-      stdout: "ignore",
-      stderr: "pipe",
-    });
+    const env = {
+      ...this.env,
+      ...extra,
+      ...(mutant && { RUNVO_C1_MUTATION: mutant }),
+      RUNVO_C1_ARM: join(this.root, `${program}.arm`),
+    };
+    const job = Bun.spawn(
+      this.commandOf(
+        program,
+        [...preload, "--preload", join(import.meta.dir, "point.ts"), resolve(repo, file), ...args],
+        env,
+      ),
+      {
+        env,
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+    );
     this.procs.set(program, { job, err: new Response(job.stderr).text() });
     return job;
   }
@@ -307,17 +387,20 @@ export class Lab {
   }
   async setup() {
     const proc = this.launchProgram("setup", "apps/setup/src/main.ts");
-    if (await proc.exited) throw new Error((await this.outcome("setup")).err || "Setup did not finish.");
+    if (await proc.exited)
+      throw new Error((await this.outcome("setup")).err || "Setup did not finish.");
   }
   async runner() {
     await this.kill("runner");
     rmSync(this.socket, { force: true });
     // The runner takes this for its emergency space. Otherwise every lab writes 2 GB.
-    for (const part of ["data", "inodes"]) mkdirSync(join(this.root, "files", ".ballast", part), { recursive: true });
+    for (const part of ["data", "inodes"])
+      mkdirSync(join(this.root, "files", ".ballast", part), { recursive: true });
     this.launchProgram("runner", "apps/runner/src/index.ts");
     await until("runner socket", async () => {
       const job = this.procs.get("runner")?.job;
-      if (job?.exitCode !== null || job.signalCode !== null) throw new Error((await this.outcome("runner")).err || "Runner exited during startup.");
+      if (job?.exitCode !== null || job.signalCode !== null)
+        throw new Error((await this.outcome("runner")).err || "Runner exited during startup.");
       return this.ask("list").catch(() => undefined);
     });
   }
@@ -329,10 +412,14 @@ export class Lab {
       keepalive: false,
       signal: AbortSignal.timeout(action === "collect" || action === "publish" ? 30_000 : 11_000),
     });
-    if (!response.ok) throw new Error(`Runner ${action} failed (${response.status}): ${await response.text()}`);
+    if (!response.ok)
+      throw new Error(`Runner ${action} failed (${response.status}): ${await response.text()}`);
     return response;
   }
-  async ask<A extends Unary>(action: A, ...args: Parameters<RunnerRequests[A]>): Promise<Awaited<ReturnType<RunnerRequests[A]>>> {
+  async ask<A extends Unary>(
+    action: A,
+    ...args: Parameters<RunnerRequests[A]>
+  ): Promise<Awaited<ReturnType<RunnerRequests[A]>>> {
     const first = await (await this.rpc(action, args)).text();
     // The socket can close after the runner has answered but before the body arrives.
     // The protocol makes these requests safe to repeat with the same arguments.
@@ -345,7 +432,13 @@ export class Lab {
       await runSetup({
         id: this.installation,
         stateDir: this.env.RUNVO_STATE_DIR,
-        volumes: { app: this.env.RUNVO_APP_DIR, runner: this.env.RUNVO_RUNNER_DIR, files: this.env.RUNVO_FILES_DIR, run: this.env.RUNVO_RUN_DIR, keys: this.env.RUNVO_KEYS_DIR },
+        volumes: {
+          app: this.env.RUNVO_APP_DIR,
+          runner: this.env.RUNVO_RUNNER_DIR,
+          files: this.env.RUNVO_FILES_DIR,
+          run: this.env.RUNVO_RUN_DIR,
+          keys: this.env.RUNVO_KEYS_DIR,
+        },
         createStore: (file, id) => createStore(file, id, 0),
         createJournal: (file) => createJournal(file, this.installation, 4),
       }),
@@ -391,17 +484,24 @@ export class Lab {
       throw new Error(`${error.message} Last runner state: ${last ?? "unknown"}.`);
     });
   }
-  /** The only door to Docker is the relay of the lab. It can't carry a terminal, so a terminal of our own sign-in goes past it. */
+  /**
+   * The only door to Docker is the relay of the lab. It can't carry a terminal, so a terminal of
+   * our own sign-in goes past it.
+   */
   terminalDoor() {
     return passOn(async (first) => {
       const container = ATTACH.exec(first.toString("latin1"))?.[1];
-      const ours = container !== undefined && (await this.detached("container", ["--no-trunc"])).includes(container);
+      const ours =
+        container !== undefined &&
+        (await this.detached("container", ["--no-trunc"])).includes(container);
       return ours ? DOCKER : this.relaySocket;
     });
   }
   async detached(kind: "network" | "container" | "volume", extra: string[] = []) {
     const args = kind === "container" ? ["-aq"] : ["-q"];
-    return (await docker(kind, "ls", ...args, ...this.filters, ...extra)).split("\n").filter(Boolean);
+    return (await docker(kind, "ls", ...args, ...this.filters, ...extra))
+      .split("\n")
+      .filter(Boolean);
   }
   close() {
     this.closing ??= this.dispose();
@@ -425,7 +525,13 @@ export class Lab {
                   await docker(kind, "rm", ...(kind === "network" ? [] : ["-f"]), ...ids);
                   return true;
                 } catch (error) {
-                  if (!(error instanceof Error) || !/already in progress|in use|No such (container|network|volume)/i.test(error.message)) throw error;
+                  if (
+                    !(error instanceof Error) ||
+                    !/already in progress|in use|No such (container|network|volume)/i.test(
+                      error.message,
+                    )
+                  )
+                    throw error;
                   return undefined;
                 }
               },
@@ -435,7 +541,8 @@ export class Lab {
             problems.push(error);
           }
         }
-        if (problems.length) throw new AggregateError(problems, "C1 could not remove all its Docker resources.");
+        if (problems.length)
+          throw new AggregateError(problems, "C1 could not remove all its Docker resources.");
       }
     } finally {
       openLabs.delete(this);
@@ -448,7 +555,13 @@ export class Lab {
       rmSync(this.root, { recursive: true, force: true });
     } catch (error) {
       // OverlayFS creates root-owned work directories even for an unprivileged step.
-      if (!this.usesDocker || !(error instanceof Error) || !("code" in error) || error.code !== "EACCES") throw error;
+      if (
+        !this.usesDocker ||
+        !(error instanceof Error) ||
+        !("code" in error) ||
+        error.code !== "EACCES"
+      )
+        throw error;
       await docker(
         "run",
         "--rm",

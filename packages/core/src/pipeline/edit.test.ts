@@ -1,17 +1,32 @@
 import { describe, expect, test } from "bun:test";
-import { type Group, type Pipeline, pipeline as pipelineSchema, type Step, type StepName } from "../types";
+import {
+  type Group,
+  type Pipeline,
+  pipeline as pipelineSchema,
+  type Step,
+  type StepName,
+} from "../types";
 import { pipelineEdit } from "./edit";
 import { pipelineText } from "./text";
 
-function script(id: StepName, extra: Partial<Extract<Step, { type: "script" }>> = {}): Extract<Step, { type: "script" }> {
+function script(
+  id: StepName,
+  extra: Partial<Extract<Step, { type: "script" }>> = {},
+): Extract<Step, { type: "script" }> {
   return { id, type: "script", image: "node:24", run: "echo ok", ...extra };
 }
 
-function agent(id: StepName, extra: Partial<Extract<Step, { type: "agent" }>> = {}): Extract<Step, { type: "agent" }> {
+function agent(
+  id: StepName,
+  extra: Partial<Extract<Step, { type: "agent" }>> = {},
+): Extract<Step, { type: "agent" }> {
   return { id, type: "agent", agent: "claude", prompt: "do work", ...extra };
 }
 
-function approval(id: StepName, extra: Partial<Extract<Step, { type: "approval" }>> = {}): Extract<Step, { type: "approval" }> {
+function approval(
+  id: StepName,
+  extra: Partial<Extract<Step, { type: "approval" }>> = {},
+): Extract<Step, { type: "approval" }> {
   return { id, type: "approval", message: "Continue?", ...extra };
 }
 
@@ -81,15 +96,29 @@ describe("pipelineEdit.apply", () => {
     expect(last.ok).toBe(true);
     if (last.ok) expect(last.value.steps[last.value.steps.length - 1]?.id).toBe("post");
 
-    const before = pipelineEdit.apply(p, { do: "add", step: script("mid"), at: { before: "review" } });
+    const before = pipelineEdit.apply(p, {
+      do: "add",
+      step: script("mid"),
+      at: { before: "review" },
+    });
     expect(before.ok).toBe(true);
-    if (before.ok) expect(before.value.steps.map((s) => s.id)).toEqual(["setup", "mid", "review", "gate"]);
+    if (before.ok)
+      expect(before.value.steps.map((s) => s.id)).toEqual(["setup", "mid", "review", "gate"]);
 
-    const after = pipelineEdit.apply(p, { do: "add", step: script("after-rev"), at: { after: "review" } });
+    const after = pipelineEdit.apply(p, {
+      do: "add",
+      step: script("after-rev"),
+      at: { after: "review" },
+    });
     expect(after.ok).toBe(true);
-    if (after.ok) expect(after.value.steps.map((s) => s.id)).toEqual(["setup", "review", "after-rev", "gate"]);
+    if (after.ok)
+      expect(after.value.steps.map((s) => s.id)).toEqual(["setup", "review", "after-rev", "gate"]);
 
-    const beside = pipelineEdit.apply(p, { do: "add", step: script("lint"), at: { beside: "review" } });
+    const beside = pipelineEdit.apply(p, {
+      do: "add",
+      step: script("lint"),
+      at: { beside: "review" },
+    });
     expect(beside.ok).toBe(true);
     if (beside.ok) {
       const grp = beside.value.steps[1];
@@ -99,7 +128,11 @@ describe("pipelineEdit.apply", () => {
         expect(grp.parallel.map((m) => m.id)).toEqual(["review", "lint"]);
       }
 
-      const join = pipelineEdit.apply(beside.value, { do: "add", step: script("vet"), at: { beside: "review" } });
+      const join = pipelineEdit.apply(beside.value, {
+        do: "add",
+        step: script("vet"),
+        at: { beside: "review" },
+      });
       expect(join.ok).toBe(true);
       if (join.ok) {
         const g2 = join.value.steps[1];
@@ -134,7 +167,9 @@ describe("pipelineEdit.apply", () => {
   test("add refuses duplicate id, missing target, and invalid step", () => {
     const p = sample();
     expect(pipelineEdit.apply(p, { do: "add", step: script("setup"), at: "last" }).ok).toBe(false);
-    expect(pipelineEdit.apply(p, { do: "add", step: script("x"), at: { after: "nope" } }).ok).toBe(false);
+    expect(pipelineEdit.apply(p, { do: "add", step: script("x"), at: { after: "nope" } }).ok).toBe(
+      false,
+    );
     const badStep = { id: "Bad Name", type: "script", image: "node:24", run: "echo" } as Step;
     expect(pipelineEdit.apply(p, { do: "add", step: badStep, at: "last" }).ok).toBe(false);
   });
@@ -214,10 +249,16 @@ describe("pipelineEdit.apply", () => {
 
   test("move refuses self-relative target and missing step", () => {
     const p = sample();
-    expect(pipelineEdit.apply(p, { do: "move", step: "setup", at: { before: "setup" } }).ok).toBe(false);
-    expect(pipelineEdit.apply(p, { do: "move", step: "setup", at: { beside: "setup" } }).ok).toBe(false);
+    expect(pipelineEdit.apply(p, { do: "move", step: "setup", at: { before: "setup" } }).ok).toBe(
+      false,
+    );
+    expect(pipelineEdit.apply(p, { do: "move", step: "setup", at: { beside: "setup" } }).ok).toBe(
+      false,
+    );
     expect(pipelineEdit.apply(p, { do: "move", step: "missing", at: "last" }).ok).toBe(false);
-    expect(pipelineEdit.apply(p, { do: "move", step: "setup", at: { after: "missing" } }).ok).toBe(false);
+    expect(pipelineEdit.apply(p, { do: "move", step: "setup", at: { after: "missing" } }).ok).toBe(
+      false,
+    );
   });
 
   test("remove refuses last step and missing step", () => {
@@ -252,8 +293,14 @@ describe("pipelineEdit.apply", () => {
           id: "g",
           when: { "steps.build.output.ok": true },
           parallel: [
-            agent("rev", { prompt: "Compare ${{ steps.build.output }} and ${{ steps.builder.output }}. Prose: steps.build.status" }),
-            approval("ok", { message: "Approve ${{ steps.build.output }}?", show: ["steps.build.output", "steps.build-v2.output"] }),
+            agent("rev", {
+              prompt:
+                "Compare ${{ steps.build.output }} and ${{ steps.builder.output }}. Prose: steps.build.status",
+            }),
+            approval("ok", {
+              message: "Approve ${{ steps.build.output }}?",
+              show: ["steps.build.output", "steps.build-v2.output"],
+            }),
           ],
         },
       ],
@@ -289,7 +336,9 @@ describe("pipelineEdit.apply", () => {
       const rev = grp.parallel[0];
       const ok = grp.parallel[1];
       if (rev?.type === "agent") {
-        expect(rev.prompt).toBe("Compare ${{ steps.compile.output }} and ${{ steps.builder.output }}. Prose: steps.build.status");
+        expect(rev.prompt).toBe(
+          "Compare ${{ steps.compile.output }} and ${{ steps.builder.output }}. Prose: steps.build.status",
+        );
       }
       if (ok?.type === "approval") {
         expect(ok.message).toBe("Approve ${{ steps.compile.output }}?");
@@ -336,17 +385,32 @@ describe("pipelineEdit.apply", () => {
       }
     }
 
-    const unknown = pipelineEdit.apply(p, { do: "change", step: "review", fields: { bogus_field: 123 } });
+    const unknown = pipelineEdit.apply(p, {
+      do: "change",
+      step: "review",
+      fields: { bogus_field: 123 },
+    });
     expect(unknown.ok).toBe(false);
     if (!unknown.ok) expect(unknown.problems[0]?.text.toLowerCase()).toContain("unknown field");
 
-    const unknownNested = pipelineEdit.apply(p, { do: "change", step: "review", fields: { "interaction.nope": "x" } });
+    const unknownNested = pipelineEdit.apply(p, {
+      do: "change",
+      step: "review",
+      fields: { "interaction.nope": "x" },
+    });
     expect(unknownNested.ok).toBe(false);
-    if (!unknownNested.ok) expect(unknownNested.problems[0]?.text.toLowerCase()).toContain("unknown field");
+    if (!unknownNested.ok)
+      expect(unknownNested.problems[0]?.text.toLowerCase()).toContain("unknown field");
 
-    expect(pipelineEdit.apply(p, { do: "change", step: "review", fields: { id: "new" } }).ok).toBe(false);
-    expect(pipelineEdit.apply(p, { do: "change", step: "review", fields: { type: "script" } }).ok).toBe(false);
-    expect(pipelineEdit.apply(p, { do: "change", step: "missing", fields: { prompt: "x" } }).ok).toBe(false);
+    expect(pipelineEdit.apply(p, { do: "change", step: "review", fields: { id: "new" } }).ok).toBe(
+      false,
+    );
+    expect(
+      pipelineEdit.apply(p, { do: "change", step: "review", fields: { type: "script" } }).ok,
+    ).toBe(false);
+    expect(
+      pipelineEdit.apply(p, { do: "change", step: "missing", fields: { prompt: "x" } }).ok,
+    ).toBe(false);
   });
 
   test("settings updates and clears fields, and refuses unknown or reserved fields", () => {
@@ -396,7 +460,12 @@ describe("pipelineEdit.places", () => {
 describe("pipelineEdit.difference", () => {
   test("returns empty list when pipelines mean the same", () => {
     const a = sample();
-    const b: Pipeline = { name: a.name, version: 1, steps: structuredClone(a.steps), inputs: structuredClone(a.inputs) };
+    const b: Pipeline = {
+      name: a.name,
+      version: 1,
+      steps: structuredClone(a.steps),
+      inputs: structuredClone(a.inputs),
+    };
     expect(pipelineEdit.difference(a, b)).toEqual([]);
   });
 
@@ -413,20 +482,32 @@ describe("pipelineEdit.difference", () => {
     const added = pipelineEdit.apply(p, { do: "add", step: script("extra"), at: "last" });
     if (added.ok) {
       const diff = pipelineEdit.difference(p, added.value);
-      expect(diff).toContainEqual({ step: "extra", field: "step", before: undefined, after: "extra" });
+      expect(diff).toContainEqual({
+        step: "extra",
+        field: "step",
+        before: undefined,
+        after: "extra",
+      });
     }
 
     const removed = pipelineEdit.apply(p, { do: "remove", step: "gate" });
     if (removed.ok) {
       const diff = pipelineEdit.difference(p, removed.value);
-      expect(diff).toContainEqual({ step: "gate", field: "step", before: "gate", after: undefined });
+      expect(diff).toContainEqual({
+        step: "gate",
+        field: "step",
+        before: "gate",
+        after: undefined,
+      });
     }
 
     const moved = pipelineEdit.apply(p, { do: "move", step: "gate", at: "first" });
     if (moved.ok) {
       const diff = pipelineEdit.difference(p, moved.value);
       const posLines = diff.filter((d) => d.field === "position");
-      expect(posLines).toEqual([{ step: "gate", field: "position", before: "after review", after: "first" }]);
+      expect(posLines).toEqual([
+        { step: "gate", field: "position", before: "after review", after: "first" },
+      ]);
     }
 
     // Removing the first step of many reports only that removal, not shifted rows.
@@ -438,7 +519,9 @@ describe("pipelineEdit.difference", () => {
     const trimmed = pipelineEdit.apply(many, { do: "remove", step: "s0" });
     expect(trimmed.ok).toBe(true);
     if (trimmed.ok) {
-      expect(pipelineEdit.difference(many, trimmed.value)).toEqual([{ step: "s0", field: "step", before: "s0", after: undefined }]);
+      expect(pipelineEdit.difference(many, trimmed.value)).toEqual([
+        { step: "s0", field: "step", before: "s0", after: undefined },
+      ]);
     }
 
     // Rename + change in one go is recognised by same neighbours and type.
@@ -446,7 +529,9 @@ describe("pipelineEdit.difference", () => {
     expect(renamedRev.ok).toBe(true);
     if (renamedRev.ok) {
       // Only the renamed step appears; gate's updated references are ignored.
-      expect(pipelineEdit.difference(p, renamedRev.value)).toEqual([{ step: "check", field: "id", before: "review", after: "check" }]);
+      expect(pipelineEdit.difference(p, renamedRev.value)).toEqual([
+        { step: "check", field: "id", before: "review", after: "check" },
+      ]);
 
       const renamedAndChanged = pipelineEdit.apply(renamedRev.value, {
         do: "change",
@@ -456,8 +541,18 @@ describe("pipelineEdit.difference", () => {
       expect(renamedAndChanged.ok).toBe(true);
       if (renamedAndChanged.ok) {
         const diff = pipelineEdit.difference(p, renamedAndChanged.value);
-        expect(diff).toContainEqual({ step: "check", field: "id", before: "review", after: "check" });
-        expect(diff).toContainEqual({ step: "check", field: "timeout", before: undefined, after: "30m" });
+        expect(diff).toContainEqual({
+          step: "check",
+          field: "id",
+          before: "review",
+          after: "check",
+        });
+        expect(diff).toContainEqual({
+          step: "check",
+          field: "timeout",
+          before: undefined,
+          after: "30m",
+        });
         expect(diff.filter((d) => d.step === "gate")).toEqual([]);
       }
     }
@@ -465,8 +560,12 @@ describe("pipelineEdit.difference", () => {
     // Moving a step beside another describes both in plain words.
     const besideRes = pipelineEdit.apply(p, { do: "move", step: "gate", at: { beside: "setup" } });
     if (besideRes.ok) {
-      const posLines = pipelineEdit.difference(p, besideRes.value).filter((d) => d.field === "position");
-      expect(posLines).toEqual([{ step: "gate", field: "position", before: "after review", after: "beside setup" }]);
+      const posLines = pipelineEdit
+        .difference(p, besideRes.value)
+        .filter((d) => d.field === "position");
+      expect(posLines).toEqual([
+        { step: "gate", field: "position", before: "after review", after: "beside setup" },
+      ]);
     }
 
     // Unwrapping a group by moving one step out reports only that step as moved.
@@ -477,7 +576,9 @@ describe("pipelineEdit.difference", () => {
     };
     const unwrapped = pipelineEdit.apply(grouped, { do: "move", step: "b", at: { after: "a" } });
     if (unwrapped.ok) {
-      const posLines = pipelineEdit.difference(grouped, unwrapped.value).filter((d) => d.field === "position");
+      const posLines = pipelineEdit
+        .difference(grouped, unwrapped.value)
+        .filter((d) => d.field === "position");
       expect(posLines.length).toBe(1);
     }
 
@@ -552,7 +653,9 @@ describe("pipelineEdit property tests", () => {
           expect(res.ok).toBe(true);
           if (res.ok) {
             next = res.value;
-            const posLines = pipelineEdit.difference(current, next).filter((d) => d.field === "position");
+            const posLines = pipelineEdit
+              .difference(current, next)
+              .filter((d) => d.field === "position");
             expect(posLines.length).toBe(1);
           }
         } else if (action === 2 && stepIds.length > 1) {
@@ -582,7 +685,10 @@ describe("pipelineEdit property tests", () => {
           expect(res.ok).toBe(true);
           if (res.ok) {
             next = res.value;
-            const undone = pipelineEdit.apply(next, { do: "settings", fields: { name: current.name } });
+            const undone = pipelineEdit.apply(next, {
+              do: "settings",
+              fields: { name: current.name },
+            });
             expect(undone.ok).toBe(true);
             if (undone.ok) expect(undone.value).toEqual(current);
           }
@@ -636,8 +742,16 @@ test("removing or moving a check preserves a parallel repair and its condition",
   const fix = { agent: "codex", prompt: "Repair the cause." };
   const group: Group = { id: "checks", parallel: [script("one"), script("two")], fix };
   const before: Pipeline = { version: 1, name: "Checks", steps: [group] };
-  expect(pipelineEdit.apply(before, { do: "remove", step: "one" })).toEqual({ ok: true, value: { ...before, steps: [{ ...group, parallel: [script("two")] }] } });
-  expect(pipelineEdit.apply(before, { do: "move", step: "one", at: "last" })).toEqual({ ok: true, value: { ...before, steps: [{ ...group, parallel: [script("two")] }, script("one")] } });
+  expect(pipelineEdit.apply(before, { do: "remove", step: "one" })).toEqual({
+    ok: true,
+    value: { ...before, steps: [{ ...group, parallel: [script("two")] }] },
+  });
+  expect(pipelineEdit.apply(before, { do: "move", step: "one", at: "last" })).toEqual({
+    ok: true,
+    value: { ...before, steps: [{ ...group, parallel: [script("two")] }, script("one")] },
+  });
   const after = { ...before, steps: [{ ...group, fix: { ...fix, rounds: 3 } }] };
-  expect(pipelineEdit.difference(before, after)).toEqual([{ step: "checks", field: "fix", before: fix, after: { ...fix, rounds: 3 } }]);
+  expect(pipelineEdit.difference(before, after)).toEqual([
+    { step: "checks", field: "fix", before: fix, after: { ...fix, rounds: 3 } },
+  ]);
 });

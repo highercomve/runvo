@@ -20,7 +20,9 @@ test("a lab needs only the image that the README builds, also when Docker has no
   const answer = async (url: URL, body: unknown) => {
     if (url.pathname.startsWith("/v1.48/images/")) {
       const known = /^\/v1\.48\/images\/runvo-helper-test(:latest)?\/json$/.test(url.pathname);
-      return known ? Response.json({ Id: ID, RepoDigests: [], Config: { User: "1000:1000" } }) : Response.json({ message: "No such image" }, { status: 404 });
+      return known
+        ? Response.json({ Id: ID, RepoDigests: [], Config: { User: "1000:1000" } })
+        : Response.json({ message: "No such image" }, { status: 404 });
     }
     if (url.pathname === "/v1.48/containers/create") {
       created.push(JSON.parse(String(body)).Image);
@@ -31,7 +33,9 @@ test("a lab needs only the image that the README builds, also when Docker has no
   const docker = spyOn(globalThis, "fetch").mockImplementation(
     Object.assign(
       (...[input, options]: Parameters<typeof fetch>) =>
-        options && "unix" in options && options.unix === "/var/run/docker.sock" ? answer(new URL(String(input)), options.body) : real(input, options),
+        options && "unix" in options && options.unix === "/var/run/docker.sock"
+          ? answer(new URL(String(input)), options.body)
+          : real(input, options),
       { preconnect: real.preconnect },
     ),
   );
@@ -67,8 +71,13 @@ test("the Docker tests start no stock image where the one of this repository wil
   for await (const file of new Bun.Glob("{apps,packages,tests}/**/*.ts").scan(repo)) {
     if (file.includes("node_modules") || file === "tests/crash/lab.test.ts") continue;
     const text = await Bun.file(join(repo, file)).text();
-    if (!/\.test\.ts$|^tests\/crash\//.test(file) || !/RUNVO_DOCKER|docker\.sock|\.\/lab"/.test(text)) continue;
-    // Not here: the tools on Alpine and Debian, and the pipelines of a whole installation, which always asks the registry.
+    if (
+      !/\.test\.ts$|^tests\/crash\//.test(file) ||
+      !/RUNVO_DOCKER|docker\.sock|\.\/lab"/.test(text)
+    )
+      continue;
+    // Not here: the tools on Alpine and Debian, and the pipelines of a whole installation, which
+    // always asks the registry.
     if (/debian:stable|oven\/bun:|FROM alpine|harnessnitor/.test(text)) found.push(file);
   }
   expect(found).toEqual([]);

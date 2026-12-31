@@ -5,9 +5,27 @@ import { Link } from "@tanstack/react-router";
 
 const button = "btn text-xs min-h-[44px] sm:min-h-[34px]";
 const border = { borderColor: "var(--line)" };
-const results = { pending: "Received", checking: "Checking code", held: "Held", refused: "Refused", skipped: "Skipped", started: "Started" };
 
-export function TriggerStart({ call, release, follows, startLabel }: { call: WebCall; release: (start: boolean) => void; follows?: RunId; startLabel?: string }) {
+const results = {
+  pending: "Received",
+  checking: "Checking code",
+  held: "Held",
+  refused: "Refused",
+  skipped: "Skipped",
+  started: "Started",
+};
+
+export function TriggerStart({
+  call,
+  release,
+  follows,
+  startLabel,
+}: {
+  call: WebCall;
+  release: (start: boolean) => void;
+  follows?: RunId;
+  startLabel?: string;
+}) {
   return (
     <li className="space-y-2 border-t pt-2 break-words" style={border}>
       <div className="flex flex-wrap gap-x-2">
@@ -33,7 +51,9 @@ export function TriggerStart({ call, release, follows, startLabel }: { call: Web
       ) : call.state === "held" ? (
         <>
           {call.inputs && Object.keys(call.inputs).length > 0 ? (
-            <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{showHiddenChars(JSON.stringify(call.inputs, null, 2))}</pre>
+            <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">
+              {showHiddenChars(JSON.stringify(call.inputs, null, 2))}
+            </pre>
           ) : null}
           <div className="flex flex-wrap gap-2">
             {call.canStart ? (

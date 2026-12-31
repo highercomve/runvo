@@ -47,11 +47,21 @@ export function FailureExplanation({
     }
   };
   return (
-    <section aria-label="Failure explanation" className="card p-4 text-sm space-y-3 min-w-0 break-words">
+    <section
+      aria-label="Failure explanation"
+      className="card p-4 text-sm space-y-3 min-w-0 break-words"
+    >
       {latest?.state === "running" && (
         <div className="flex flex-wrap gap-2 items-center justify-between">
-          <p role="status">{latest.earlierAttempt ? "Explaining an earlier attempt…" : "Explaining this failure…"}</p>
-          <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press(latest.id)}>
+          <p role="status">
+            {latest.earlierAttempt ? "Explaining an earlier attempt…" : "Explaining this failure…"}
+          </p>
+          <button
+            type="button"
+            className="btn min-h-11"
+            disabled={busy}
+            onClick={() => void press(latest.id)}
+          >
             Stop explanation
           </button>
         </div>
@@ -65,14 +75,24 @@ export function FailureExplanation({
             <p>Accepted for learning</p>
           ) : (
             latest.id && (
-              <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press(undefined, latest.id)}>
+              <button
+                type="button"
+                className="btn min-h-11"
+                disabled={busy}
+                onClick={() => void press(undefined, latest.id)}
+              >
                 Accept explanation
               </button>
             )
           )}
           <p>Confidence: {answer.sure}</p>
           {latest.checkoutNote && <p>{showHiddenChars(latest.checkoutNote)}</p>}
-          {answer.lines.length > 0 && <HelperLogLines label="Quoted log lines" lines={answer.lines.map((text) => ({ key: text, text }))} />}
+          {answer.lines.length > 0 && (
+            <HelperLogLines
+              label="Quoted log lines"
+              lines={answer.lines.map((text) => ({ key: text, text }))}
+            />
+          )}
           {answer.suggestion && (
             <>
               <h4 className="font-semibold">Suggested change</h4>
@@ -81,12 +101,22 @@ export function FailureExplanation({
           )}
           {diff && (
             <>
-              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{showHiddenChars(diff)}</pre>
+              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">
+                {showHiddenChars(diff)}
+              </pre>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn min-h-11" onClick={() => void transfer(diff, false)}>
+                <button
+                  type="button"
+                  className="btn min-h-11"
+                  onClick={() => void transfer(diff, false)}
+                >
                   Copy diff
                 </button>
-                <button type="button" className="btn min-h-11" onClick={() => void transfer(diff, true)}>
+                <button
+                  type="button"
+                  className="btn min-h-11"
+                  onClick={() => void transfer(diff, true)}
+                >
                   Download diff
                 </button>
               </div>
@@ -97,7 +127,12 @@ export function FailureExplanation({
       {view.reason && <p>{showHiddenChars(view.reason)}</p>}
       <div className="flex flex-wrap gap-2">
         {view.available && (
-          <button type="button" className="btn min-h-11" disabled={busy} onClick={() => void press()}>
+          <button
+            type="button"
+            className="btn min-h-11"
+            disabled={busy}
+            onClick={() => void press()}
+          >
             Explain this failure
           </button>
         )}

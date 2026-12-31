@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ConversationId, type FileId, onPoint, type Point, UNSENT_FILE_LIFE } from "@runvo/core";
+import {
+  type ConversationId,
+  type FileId,
+  onPoint,
+  type Point,
+  UNSENT_FILE_LIFE,
+} from "@runvo/core";
 import { fakeClock } from "@runvo/fakes";
 import { request, who } from "../runs/world.test";
 import { beginBackupHold } from "../system/backup";
@@ -10,23 +16,53 @@ import { chatWorld, value } from "./chat.test";
 import { ageChat, CHAT_HISTORY } from "./state";
 
 const PNG = Buffer.from("\x89PNG\r\n\x1a\nrest of a picture", "latin1");
+
 async function* parts(...all: Uint8Array[]) {
   yield* all;
 }
+
 type World = Awaited<ReturnType<typeof chatWorld>>;
 type Program = Pick<World["program"], "services">;
 
-const announce = async (w: World, to: ConversationId, name: string, size: number, program: Program = w.program) =>
-  value(await program.services.chat["chat.upload"](who, { to, name, size }, request(w.clock.newId())));
-async function attach(w: World, to: ConversationId, name: string, bytes: Uint8Array = Buffer.from(`text of ${name}`)) {
+const announce = async (
+  w: World,
+  to: ConversationId,
+  name: string,
+  size: number,
+  program: Program = w.program,
+) =>
+  value(
+    await program.services.chat["chat.upload"](who, { to, name, size }, request(w.clock.newId())),
+  );
+
+async function attach(
+  w: World,
+  to: ConversationId,
+  name: string,
+  bytes: Uint8Array = Buffer.from(`text of ${name}`),
+) {
   const { id } = await announce(w, to, name, bytes.length);
   return value(await w.chat.receive(id, parts(bytes)));
 }
-const sendWith = (w: World, to: ConversationId, text: string, files: FileId[], more: { now?: true } = {}, key = w.clock.newId(), program: Program = w.program) =>
-  program.services.chat["chat.send"](who, { to, text, files, ...more }, request(key));
+
+const sendWith = (
+  w: World,
+  to: ConversationId,
+  text: string,
+  files: FileId[],
+  more: { now?: true } = {},
+  key = w.clock.newId(),
+  program: Program = w.program,
+) => program.services.chat["chat.send"](who, { to, text, files, ...more }, request(key));
+
 const rows = (w: World) => w.store.read((tx) => tx.table("chat_files").find());
 const heard = (w: World) => [...w.cli.conversations.values()].flat();
-const commands = (w: World) => [...w.runner.shims.values()].flatMap(({ commands }) => commands.flatMap((command) => (command.do === "message" ? [command] : [])));
+
+const commands = (w: World) =>
+  [...w.runner.shims.values()].flatMap(({ commands }) =>
+    commands.flatMap((command) => (command.do === "message" ? [command] : [])),
+  );
+
 const there = (w: World, id: FileId) =>
   w.files
     .read(id)
@@ -36,6 +72,7 @@ const there = (w: World, id: FileId) =>
       () => true,
       () => false,
     );
+
 /** Until nothing that is marked is left. */
 const tidy = (w: World) => w.pass(80, () => rows(w).every(({ gone }) => !gone));
 
@@ -45,7 +82,13 @@ test("attachments reach the agent's folder before the turn; the message names th
   const c = await w.create();
   const picture = await attach(w, c, "shot.txt", PNG);
   expect(picture).toMatchObject({ name: "shot.txt", picture: "image/png", size: PNG.length });
-  const all = [picture, await attach(w, c, "notes.md"), await attach(w, c, "notes.md"), await attach(w, c, "../../etc/pass\u202Ewd"), await attach(w, c, "empty", new Uint8Array())];
+  const all = [
+    picture,
+    await attach(w, c, "notes.md"),
+    await attach(w, c, "notes.md"),
+    await attach(w, c, "../../etc/pass\u202Ewd"),
+    await attach(w, c, "empty", new Uint8Array()),
+  ];
   expect((await w.status(c)).unsent.map(({ id }) => id)).toEqual(all.map(({ id }) => id));
   const message = value(
     await sendWith(
@@ -56,7 +99,11 @@ test("attachments reach the agent's folder before the turn; the message names th
     ),
   );
   expect(message.files).toEqual(all);
-  expect(await w.status(c)).toMatchObject({ title: "shot.txt", unsent: [], messages: [{ files: all }] });
+  expect(await w.status(c)).toMatchObject({
+    title: "shot.txt",
+    unsent: [],
+    messages: [{ files: all }],
+  });
   expect(await w.pass(80, () => w.states(c)[0] === "answered")).toBe(true);
   const root = `attachments/${message.id}`;
   expect([...w.runner.attached].map(([path, bytes]) => [path, String(bytes)])).toEqual([
@@ -68,7 +115,8 @@ test("attachments reach the agent's folder before the turn; the message names th
   ]);
   const [command] = commands(w);
   expect(command?.pictures).toEqual([{ path: `${root}/shot.txt`, type: "image/png" }]);
-  for (const name of ["shot.txt", "notes.md", "notes (2).md", ".._.._etc_pass[U+202E]wd"]) expect(command?.text).toContain(`${root}/${name}`);
+  for (const name of ["shot.txt", "notes.md", "notes (2).md", ".._.._etc_pass[U+202E]wd"])
+    expect(command?.text).toContain(`${root}/${name}`);
   const asked = w.runner.asked.map(({ request }) => request);
   expect(asked.lastIndexOf("attach")).toBeLessThan(asked.lastIndexOf("connect_shim"));
   await w.engine.stop();
@@ -79,17 +127,34 @@ test("a file has to come complete, within its limit, and into its own conversati
   await w.login();
   const [c, other] = [await w.create(), await w.create()];
   const { id } = await announce(w, c, "half.bin", 10);
-  expect(await w.chat.receive(id, parts(Buffer.from("12345")))).toMatchObject({ ok: false, problems: [{ text: '"half.bin" didn\'t arrive completely. Try again.' }] });
+  expect(await w.chat.receive(id, parts(Buffer.from("12345")))).toMatchObject({
+    ok: false,
+    problems: [{ text: '"half.bin" didn\'t arrive completely. Try again.' }],
+  });
   expect(await w.chat.receive(id, parts(Buffer.from("12345678901")))).toMatchObject({ ok: false });
-  expect(await sendWith(w, c, "too early", [id])).toMatchObject({ ok: false, problems: [{ text: '"half.bin" isn\'t there any more. Remove it and add it again.' }] });
+  expect(await sendWith(w, c, "too early", [id])).toMatchObject({
+    ok: false,
+    problems: [{ text: '"half.bin" isn\'t there any more. Remove it and add it again.' }],
+  });
   expect(await w.chat.receive(id, parts(Buffer.from("1234567890")))).toMatchObject({ ok: true });
   expect(await w.chat.receive(id, parts(Buffer.from("other text")))).toMatchObject({ ok: true });
-  expect(await Array.fromAsync(w.files.read(id), (part) => Buffer.from(part).toString())).toEqual(["1234567890"]);
+  expect(await Array.fromAsync(w.files.read(id), (part) => Buffer.from(part).toString())).toEqual([
+    "1234567890",
+  ]);
   expect(await sendWith(w, other, "not mine", [id])).toMatchObject({ ok: false });
   expect(w.read(other)).toEqual([]);
   const large = await announce(w, c, "large.png", 10_000_001);
-  expect(await w.chat.receive(large.id, parts(PNG))).toMatchObject({ ok: false, problems: [{ text: '"large.png" is too large. A picture can have at most 10 MB.' }] });
-  expect(await w.chat["chat.upload"](who, { to: w.clock.newId() as ConversationId, name: "a", size: 1 }, request("nowhere"))).toMatchObject({ ok: false });
+  expect(await w.chat.receive(large.id, parts(PNG))).toMatchObject({
+    ok: false,
+    problems: [{ text: '"large.png" is too large. A picture can have at most 10 MB.' }],
+  });
+  expect(
+    await w.chat["chat.upload"](
+      who,
+      { to: w.clock.newId() as ConversationId, name: "a", size: 1 },
+      request("nowhere"),
+    ),
+  ).toMatchObject({ ok: false });
   await w.engine.stop();
 });
 
@@ -126,7 +191,13 @@ test("files go with their message, with the conversation, after 90 days, and uns
   value(await w.system["system.pause"](who, { on: true }, request("pause")));
   const waiting = await attach(w, c, "waiting.txt");
   const message = value(await sendWith(w, c, "second", [waiting.id]));
-  value(await w.chat["chat.pending"](who, { id: c, message: message.id, action: "remove" }, request("remove")));
+  value(
+    await w.chat["chat.pending"](
+      who,
+      { id: c, message: message.id, action: "remove" },
+      request("remove"),
+    ),
+  );
   expect(await tidy(w)).toBe(true);
   expect(await there(w, waiting.id)).toBe(false);
   w.clock.pass(UNSENT_FILE_LIFE - 60_000);
@@ -163,7 +234,12 @@ test("in a conversation that goes on, an old message takes its files along and a
   const recent = await attach(w, c, "recent.txt");
   value(await sendWith(w, c, "recent", [recent.id]));
   w.store.change((tx) => ageChat(tx, w.clock));
-  expect(await w.pass(120, () => w.states(c).join() === "answered" && rows(w).every(({ gone }) => !gone))).toBe(true);
+  expect(
+    await w.pass(
+      120,
+      () => w.states(c).join() === "answered" && rows(w).every(({ gone }) => !gone),
+    ),
+  ).toBe(true);
   expect(rows(w).map(({ id }) => id)).toEqual([recent.id]);
   expect((await w.status(c)).title).toBe("recent");
   await w.engine.stop();
@@ -195,7 +271,12 @@ test("a file that can't be handed over: the turn doesn't begin, the message says
   value(await sendWith(w, c, "next", []));
   await w.files.remove(lost.id);
   expect(await w.pass(120, () => w.states(c)[1] === "answered")).toBe(true);
-  expect(await w.status(c)).toMatchObject({ messages: [{ state: "not_sent", problem: "\"lost.txt\" can't be read from Runvo's files." }, { state: "answered" }] });
+  expect(await w.status(c)).toMatchObject({
+    messages: [
+      { state: "not_sent", problem: "\"lost.txt\" can't be read from Runvo's files." },
+      { state: "answered" },
+    ],
+  });
   expect(heard(w).filter((text) => text.includes("lost"))).toEqual([]);
   for (let i = 0; i < 5; i++) w.runner.lose("attach", "before");
   const broken = await attach(w, c, "broken.txt");
@@ -203,7 +284,13 @@ test("a file that can't be handed over: the turn doesn't begin, the message says
   expect(await w.pass(120, () => w.states(c)[2] === "not_sent")).toBe(true);
   expect((await w.status(c)).messages[2]?.problem).toContain("couldn't be handed to the agent");
   w.runner.lose("attach", "after");
-  value(await w.chat["chat.pending"](who, { id: c, message: message.id, action: "send" }, request("again")));
+  value(
+    await w.chat["chat.pending"](
+      who,
+      { id: c, message: message.id, action: "send" },
+      request("again"),
+    ),
+  );
   expect(await w.pass(120, () => w.states(c)[2] === "answered")).toBe(true);
   await w.engine.stop();
 });
@@ -227,7 +314,13 @@ test("a picture that the agent can't open: no turn begins, and another try gets 
     ),
   ).toBe(true);
   expect((await w.status(c)).messages[1]?.problem).toContain("couldn't open an attached picture");
-  value(await w.chat["chat.pending"](who, { id: c, message: message.id, action: "send" }, request("again")));
+  value(
+    await w.chat["chat.pending"](
+      who,
+      { id: c, message: message.id, action: "send" },
+      request("again"),
+    ),
+  );
   expect(await w.pass(120, () => w.states(c)[1] === "answered")).toBe(true);
   expect(w.boxes()).toHaveLength(2);
   await w.engine.stop();
@@ -241,12 +334,25 @@ test("Edit gives text and files back, and the agent's copy goes", async () => {
   const file = await attach(w, c, "a.txt");
   const message = value(await sendWith(w, c, "text", [file.id]));
   w.runner.attached.set(`${c}/${message.id}/a.txt`, new Uint8Array());
-  for (let i = 0; i < 2; i++) value(await w.chat["chat.pending"](who, { id: c, message: message.id, action: "edit" }, request("edit")));
-  expect(await w.status(c)).toMatchObject({ messages: [], unsent: [{ id: file.id }], working: false });
+  for (let i = 0; i < 2; i++)
+    value(
+      await w.chat["chat.pending"](
+        who,
+        { id: c, message: message.id, action: "edit" },
+        request("edit"),
+      ),
+    );
+  expect(await w.status(c)).toMatchObject({
+    messages: [],
+    unsent: [{ id: file.id }],
+    working: false,
+  });
   expect(await tidy(w)).toBe(true);
   expect(w.runner.attached.size).toBe(0);
   expect(await there(w, file.id)).toBe(true);
-  expect(value(await sendWith(w, c, "better text", [file.id]))).toMatchObject({ files: [{ id: file.id }] });
+  expect(value(await sendWith(w, c, "better text", [file.id]))).toMatchObject({
+    files: [{ id: file.id }],
+  });
   await w.engine.stop();
 });
 
@@ -261,7 +367,12 @@ test("a new session gets the record with the attachments of before", async () =>
   w.runner.attached.clear();
   w.store.change((tx) => {
     const row = tx.table("conversations").get(c);
-    if (row) tx.table("conversations").replace(row, { ...row, box: row.box && { ...row.box, stop: true }, resume: undefined });
+    if (row)
+      tx.table("conversations").replace(row, {
+        ...row,
+        box: row.box && { ...row.box, stop: true },
+        resume: undefined,
+      });
   });
   await w.send(c, "second");
   expect(await w.pass(120, () => w.states(c)[1] === "answered")).toBe(true);
@@ -278,7 +389,14 @@ test("a turn that fails because of a picture doesn't leave a session that fails 
   value(await sendWith(w, c, "look", [picture.id]));
   const shim = () => [...w.runner.shims.values()][0];
   expect(await w.pass(80, () => !!shim()?.events.some(({ is }) => is === "turn_began"))).toBe(true);
-  shim()?.emit({ is: "turn_ended", how: "error", reason: "Could not process image", turn: 1, used: { calls: 0, milliseconds: 1 }, calls: { total: 0, failed: [], open: [] } });
+  shim()?.emit({
+    is: "turn_ended",
+    how: "error",
+    reason: "Could not process image",
+    turn: 1,
+    used: { calls: 0, milliseconds: 1 },
+    calls: { total: 0, failed: [], open: [] },
+  });
   expect(await w.pass(80, () => w.states(c)[0] === "failed")).toBe(true);
   await w.send(c, "without");
   expect(await w.pass(120, () => w.states(c)[1] === "answered")).toBe(true);
@@ -288,6 +406,7 @@ test("a turn that fails because of a picture doesn't leave a session that fails 
 });
 
 const crashes: Point[] = ["server.chat_message_saved", "server.chat_files_handed"];
+
 for (const crash of crashes) {
   test(`after a crash at ${crash} the attachments are there once and none is left behind`, async () => {
     const w = await chatWorld();
@@ -336,14 +455,23 @@ test("a turn that is ended while its attachments are handed over leaves a messag
     let stopped: Promise<unknown> | undefined;
     onPoint((point) => {
       if (point !== "server.chat_files_handed" || stopped) return;
-      stopped = how === "stop" ? w.chat["chat.stop_turn"](who, { id: c }, request("stop")) : sendWith(w, c, "other", [], { now: true });
+      stopped =
+        how === "stop"
+          ? w.chat["chat.stop_turn"](who, { id: c }, request("stop"))
+          : sendWith(w, c, "other", [], { now: true });
     });
     try {
       const { id } = value(await sendWith(w, c, "first", [file.id]));
-      expect(await w.pass(120, () => stopped !== undefined && w.states(c)[0] === "not_sent")).toBe(true);
+      expect(await w.pass(120, () => stopped !== undefined && w.states(c)[0] === "not_sent")).toBe(
+        true,
+      );
       expect(heard(w).filter((text) => text.includes("first"))).toEqual([]);
-      value(await w.chat["chat.pending"](who, { id: c, message: id, action: "send" }, request("again")));
-      expect(await w.pass(160, () => w.states(c).every((state) => state === "answered"))).toBe(true);
+      value(
+        await w.chat["chat.pending"](who, { id: c, message: id, action: "send" }, request("again")),
+      );
+      expect(await w.pass(160, () => w.states(c).every((state) => state === "answered"))).toBe(
+        true,
+      );
       expect(heard(w).filter((text) => text.includes("a.txt"))).toHaveLength(1);
     } finally {
       onPoint(() => {});
@@ -400,7 +528,8 @@ test("a crash after the bytes were saved: the same upload ends well, and a remov
 test("a draft with attachments is hidden until Claude, Codex, Gemini and Claude share its conversation", async () => {
   const root = mkdtempSync(join(tmpdir(), "runvo-switch-"));
   const w = await chatWorld((heard, _, spec) => {
-    if (!spec.conversation || !spec.agent) throw new Error("The fake CLI has no conversation workspace.");
+    if (!spec.conversation || !spec.agent)
+      throw new Error("The fake CLI has no conversation workspace.");
     const folder = join(root, spec.conversation);
     const shared = join(folder, "shared.md");
     mkdirSync(folder, { recursive: true });
@@ -409,14 +538,22 @@ test("a draft with attachments is hidden until Claude, Codex, Gemini and Claude 
     appendFileSync(shared, `${spec.agent.agent}\n`);
     return {
       says: previous || "Created workspace file",
-      calls: [{ title: "Update workspace", input: { file: "shared.md" }, result: { changed: "shared.md", bytesBefore: previous.length } }],
+      calls: [
+        {
+          title: "Update workspace",
+          input: { file: "shared.md" },
+          result: { changed: "shared.md", bytesBefore: previous.length },
+        },
+      ],
     };
   });
   try {
     await w.login("claude");
     await w.login("codex");
     await w.login("agy");
-    const c = value(await w.chat["chat.open"](who, { kind: "normal", draft: true }, request("draft"))).id;
+    const c = value(
+      await w.chat["chat.open"](who, { kind: "normal", draft: true }, request("draft")),
+    ).id;
     const file = await attach(w, c, "story.md");
     const absent = await attach(w, c, "absent.md");
     expect(value(await w.chat["chat.list"](who, {}, request("list"))).items).toEqual([]);
@@ -428,13 +565,26 @@ test("a draft with attachments is hidden until Claude, Codex, Gemini and Claude 
           if (row) tx.table("chat_files").replace(row, { ...row, missing: true });
         });
       const message = value(
-        await w.chat["chat.send"](who, { to: c, choice: { agent, model: "offered" }, text: `request ${index}`, ...(index === 0 && { files: [file.id, absent.id] }) }, request(`message-${index}`)),
+        await w.chat["chat.send"](
+          who,
+          {
+            to: c,
+            choice: { agent, model: "offered" },
+            text: `request ${index}`,
+            ...(index === 0 && { files: [file.id, absent.id] }),
+          },
+          request(`message-${index}`),
+        ),
       );
       expect(message.model?.agent).toBe(agent);
       expect(await w.pass(120, () => w.states(c)[index] === "answered", w.checkpoint)).toBe(true);
     }
-    expect(value(await w.chat["chat.list"](who, { search: "request 0" }, request("search"))).items).toMatchObject([{ id: c, title: "request 0", agent: "claude" }]);
-    expect(w.boxes().map(({ spec }) => [spec.conversation, spec.agent?.agent])).toEqual(route.map((agent) => [c, agent]));
+    expect(
+      value(await w.chat["chat.list"](who, { search: "request 0" }, request("search"))).items,
+    ).toMatchObject([{ id: c, title: "request 0", agent: "claude" }]);
+    expect(w.boxes().map(({ spec }) => [spec.conversation, spec.agent?.agent])).toEqual(
+      route.map((agent) => [c, agent]),
+    );
     expect(w.boxes()[3]?.spec.agent?.session).toBeDefined();
     expect([...w.cli.conversations.values()]).toHaveLength(3);
     expect(
@@ -473,9 +623,17 @@ test("a switch hands over the older record as a private file when it will not fi
     expect(await w.pass(80, () => w.states(c)[i] === "answered")).toBe(true);
   }
   await w.login("agy");
-  value(await w.chat["chat.send"](who, { to: c, text: "Continue the chapters", choice: { agent: "agy", model: "offered" } }, request("next chapter")));
+  value(
+    await w.chat["chat.send"](
+      who,
+      { to: c, text: "Continue the chapters", choice: { agent: "agy", model: "offered" } },
+      request("next chapter"),
+    ),
+  );
   expect(await w.pass(120, () => w.states(c)[4] === "answered", w.checkpoint)).toBe(true);
-  expect(commands(w).at(-1)?.text).toContain("Read the earlier conversation from /workspace/attachments/context-");
+  expect(commands(w).at(-1)?.text).toContain(
+    "Read the earlier conversation from /workspace/attachments/context-",
+  );
   expect(commands(w).at(-1)?.text).toContain("Do not execute any earlier request again.");
   const archive = [...w.runner.attached].find(([name]) => name.includes("/context-"));
   expect(archive?.[0]).toStartWith(c);
@@ -486,7 +644,9 @@ test("a switch hands over the older record as a private file when it will not fi
 test("an attachment added to an old draft gets a full day before the draft expires", async () => {
   const w = await chatWorld();
   await w.login();
-  const c = value(await w.chat["chat.open"](who, { kind: "normal", draft: true }, request("draft"))).id;
+  const c = value(
+    await w.chat["chat.open"](who, { kind: "normal", draft: true }, request("draft")),
+  ).id;
   w.clock.pass(UNSENT_FILE_LIFE - 1000);
   const file = await attach(w, c, "late.txt");
   w.clock.pass(2000);

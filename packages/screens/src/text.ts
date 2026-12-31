@@ -62,7 +62,12 @@ function markHidden(text: string, whole: boolean): string {
   let prev: string | undefined;
   for (const ch of text) {
     const code = ch.codePointAt(0);
-    if (code !== undefined && (whole ? code !== 0x0a && code !== 0x20 && (HIDDEN_CHAR.test(ch) || REVIEW_HIDDEN.test(ch)) : isShownAsHidden(ch, prev))) {
+    if (
+      code !== undefined &&
+      (whole
+        ? code !== 0x0a && code !== 0x20 && (HIDDEN_CHAR.test(ch) || REVIEW_HIDDEN.test(ch))
+        : isShownAsHidden(ch, prev))
+    ) {
       out += formatCode(code);
     } else {
       out += ch;
@@ -72,7 +77,10 @@ function markHidden(text: string, whole: boolean): string {
   return out;
 }
 
-/** Finds every line containing invisible or direction-changing characters that `showHiddenChars` marks. */
+/**
+ * Finds every line containing invisible or direction-changing characters that `showHiddenChars`
+ * marks.
+ */
 export function findHiddenChars(text: string): { line: number; codes: string[] }[] {
   const lines = text.split("\n");
   const found: { line: number; codes: string[] }[] = [];

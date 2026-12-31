@@ -18,8 +18,15 @@ export const usage = {
         .trim()
         .replace(/\s+models?$/i, "")
         .split(/\s+and\s+|,\s*/i);
-      windows.push({ name, used: 100 - left, counts, ...(Number.isFinite(at) && { resetsAt: at }) });
+      windows.push({
+        name,
+        used: 100 - left,
+        counts,
+        ...(Number.isFinite(at) && { resetsAt: at }),
+      });
     }
-    return windows.length ? ok(windows) : refuse("unavailable", "This CLI didn't say what is left.");
+    return windows.length
+      ? ok(windows)
+      : refuse("unavailable", "This CLI didn't say what is left.");
   },
 };

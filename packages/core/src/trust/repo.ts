@@ -21,14 +21,19 @@ function hasSpaceOrControl(value: string): boolean {
 export function isValidGitRef(ref: string): boolean {
   if (!ref || ref.length > 255 || hasSpaceOrControl(ref)) return false;
   if (isCommitSha(ref)) return true;
-  if (ref.startsWith("-") || ref.startsWith("/") || ref.endsWith("/") || ref.endsWith(".")) return false;
-  if (ref.includes("..") || ref.includes("@{") || ref.includes("//") || ref.includes("\\")) return false;
+  if (ref.startsWith("-") || ref.startsWith("/") || ref.endsWith("/") || ref.endsWith("."))
+    return false;
+  if (ref.includes("..") || ref.includes("@{") || ref.includes("//") || ref.includes("\\"))
+    return false;
   if (/[~^:?*[]/.test(ref)) return false;
   const parts = ref.split("/");
   return parts.every((part) => part.length > 0 && !part.startsWith(".") && !part.endsWith(".lock"));
 }
 
-/** Validates a public HTTPS repository URL with no credentials, query or fragment. Pure string parsing so it stays portable. */
+/**
+ * Validates a public HTTPS repository URL with no credentials, query or fragment. Pure string
+ * parsing so it stays portable.
+ */
 export function parseRepoUrl(raw: string): Result<RepoUrl> {
   if (!raw || hasSpaceOrControl(raw)) return refuse("invalid", "The repository URL is invalid.");
   const schemeEnd = raw.indexOf("://");
@@ -36,15 +41,19 @@ export function parseRepoUrl(raw: string): Result<RepoUrl> {
   const scheme = raw.slice(0, schemeEnd).toLowerCase();
   if (scheme !== "https") return refuse("invalid", "Only public HTTPS repositories are supported.");
   const rest = raw.slice(schemeEnd + 3);
-  if (rest.includes("?") || rest.includes("#")) return refuse("invalid", "The repository URL must not include a query or fragment.");
+  if (rest.includes("?") || rest.includes("#"))
+    return refuse("invalid", "The repository URL must not include a query or fragment.");
   const slash = rest.indexOf("/");
   if (slash === -1) return refuse("invalid", "The repository URL has no repository path.");
   const authority = rest.slice(0, slash);
   const path = rest.slice(slash);
-  if (authority.includes("@")) return refuse("invalid", "Repository URLs must not contain credentials.");
+  if (authority.includes("@"))
+    return refuse("invalid", "Repository URLs must not contain credentials.");
   if (!authority) return refuse("invalid", "The repository URL has no host.");
   if (!path || path === "/") return refuse("invalid", "The repository URL has no repository path.");
-  const host = authority.startsWith("[") ? authority.slice(0, authority.indexOf("]") + 1) : (authority.split(":")[0] ?? "");
+  const host = authority.startsWith("[")
+    ? authority.slice(0, authority.indexOf("]") + 1)
+    : (authority.split(":")[0] ?? "");
   if (!host) return refuse("invalid", "The repository URL has no host.");
   return ok({ url: `https://${authority}${path}`, host });
 }

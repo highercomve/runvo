@@ -9,9 +9,12 @@ type Tail = { position: number; offset: number };
 type Index = { end: Tail; points: Tail[]; stamp: string };
 const beginning = { position: 0, offset: 0 };
 const interval = 128;
-const stampOf = (info: { size: bigint; mtimeNs: bigint; ctimeNs: bigint }) => `${info.size}/${info.mtimeNs}/${info.ctimeNs}`;
 
-const checksum = (record: string): string => new Bun.CryptoHasher("sha256").update(record).digest("hex");
+const stampOf = (info: { size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
+  `${info.size}/${info.mtimeNs}/${info.ctimeNs}`;
+
+const checksum = (record: string): string =>
+  new Bun.CryptoHasher("sha256").update(record).digest("hex");
 
 function decode(record: string, position: number): LogLine | undefined {
   const tab = record.lastIndexOf("\t");
@@ -37,7 +40,10 @@ function decode(record: string, position: number): LogLine | undefined {
   }
 }
 
-async function* records(file: string, from = beginning): AsyncGenerator<{ line: LogLine; offset: number }> {
+async function* records(
+  file: string,
+  from = beginning,
+): AsyncGenerator<{ line: LogLine; offset: number }> {
   let parts: Buffer[] = [];
   let { position, offset } = from;
   for await (const chunk of createReadStream(file, { start: offset })) {
@@ -59,12 +65,16 @@ async function* records(file: string, from = beginning): AsyncGenerator<{ line: 
 async function readPosition(file: string): Promise<number> {
   const text = await readFile(file, "utf8");
   const position = Number(text);
-  if (!validPosition(position) || text !== `${position}\n`) throw new Error("The number beside the log is damaged.");
+  if (!validPosition(position) || text !== `${position}\n`)
+    throw new Error("The number beside the log is damaged.");
   return position;
 }
 
-const validPosition = (position: number): boolean => Number.isSafeInteger(position) && position >= 0;
-const writePosition = (file: string, position: number) => replaceFile(file, (tmp) => writeFile(tmp, `${position}\n`));
+const validPosition = (position: number): boolean =>
+  Number.isSafeInteger(position) && position >= 0;
+
+const writePosition = (file: string, position: number) =>
+  replaceFile(file, (tmp) => writeFile(tmp, `${position}\n`));
 
 export function openLogs(folder: string): LogStore {
   const ready = prepareFolder(folder);
@@ -72,10 +82,15 @@ export function openLogs(folder: string): LogStore {
   const pending = new Map<ExecutionId, Promise<unknown>>();
   const indexes = new Map<ExecutionId, Index>();
 
-  async function withLog<T>(id: ExecutionId, work: (file: string, beside: string) => Promise<T>): Promise<T> {
+  async function withLog<T>(
+    id: ExecutionId,
+    work: (file: string, beside: string) => Promise<T>,
+  ): Promise<T> {
     await ready;
     const file = pathFor(folder, id);
-    const run = (pending.get(id) ?? Promise.resolve()).catch(() => {}).then(() => work(file, `${file}.position`));
+    const run = (pending.get(id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => work(file, `${file}.position`));
     pending.set(id, run);
     try {
       return await run;
@@ -99,7 +114,8 @@ export function openLogs(folder: string): LogStore {
 
   async function tail(id: ExecutionId, file: string): Promise<Index> {
     const found = await index(id, file);
-    if (found.end.offset !== (await stat(file)).size) throw new Error("The log must be repaired before writing.");
+    if (found.end.offset !== (await stat(file)).size)
+      throw new Error("The log must be repaired before writing.");
     return found;
   }
 
@@ -131,7 +147,8 @@ export function openLogs(folder: string): LogStore {
         let offset = end.offset;
         const data = lines
           .map((line, index) => {
-            if (line.position !== end.position + index) throw new Error("The log line is out of order.");
+            if (line.position !== end.position + index)
+              throw new Error("The log line is out of order.");
             const body = JSON.stringify(line);
             const record = `${body}\t${checksum(body)}\n`;
             const position = line.position + 1;
@@ -147,12 +164,21 @@ export function openLogs(folder: string): LogStore {
           const bytes = Buffer.from(data);
           let written = 0;
           while (written < bytes.length) {
-            const { bytesWritten } = await handle.write(bytes, written, bytes.length - written, end.offset + written);
+            const { bytesWritten } = await handle.write(
+              bytes,
+              written,
+              bytes.length - written,
+              end.offset + written,
+            );
             if (!bytesWritten) throw new Error("Could not write the log.");
             written += bytesWritten;
           }
           await handle.sync();
-          indexes.set(id, { end: { position: end.position + lines.length, offset }, points: points.concat(newPoints), stamp: stampOf(await handle.stat({ bigint: true })) });
+          indexes.set(id, {
+            end: { position: end.position + lines.length, offset },
+            points: points.concat(newPoints),
+            stamp: stampOf(await handle.stat({ bigint: true })),
+          });
         } catch (error) {
           await handle.truncate(end.offset);
           await handle.sync();
@@ -165,12 +191,18 @@ export function openLogs(folder: string): LogStore {
     confirm: (id, position) =>
       withLog(id, async (file, beside) => {
         const witness = await readPosition(beside);
-        if (!validPosition(position) || position < witness || position > (await tail(id, file)).end.position) throw new Error("Invalid confirmed log position.");
+        if (
+          !validPosition(position) ||
+          position < witness ||
+          position > (await tail(id, file)).end.position
+        )
+          throw new Error("Invalid confirmed log position.");
         if (position !== witness) await writePosition(beside, position);
       }),
     compare: (id, position) =>
       withLog(id, async (file, beside) => {
-        if (!validPosition(position)) return refuse("locked", "The database has an invalid log position.");
+        if (!validPosition(position))
+          return refuse("locked", "The database has an invalid log position.");
         try {
           const witness = await readPosition(beside).catch((error: unknown) => {
             if (!missing(error)) throw error;
@@ -188,10 +220,12 @@ export function openLogs(folder: string): LogStore {
             await create(file, beside);
             return ok(null);
           }
-          if (witness === undefined) return refuse("locked", "The number beside the log is missing.");
+          if (witness === undefined)
+            return refuse("locked", "The number beside the log is missing.");
           if (position < witness) return refuse("locked", "The database is older than the log.");
           const found = await index(id, file);
-          if (found.end.position < position) return refuse("locked", "The log is shorter than the database says.");
+          if (found.end.position < position)
+            return refuse("locked", "The log is shorter than the database says.");
           const base = found.points[Math.floor(position / interval)] ?? beginning;
           let end = base.offset;
           if (base.position < position) {
@@ -215,8 +249,10 @@ export function openLogs(folder: string): LogStore {
           if (position !== witness) await writePosition(beside, position);
           return ok(null);
         } catch (error) {
-          if (missing(error)) return refuse("locked", "The log or the number beside it is missing.");
-          if (error instanceof Error && error.message === "The number beside the log is damaged.") return refuse("locked", error.message);
+          if (missing(error))
+            return refuse("locked", "The log or the number beside it is missing.");
+          if (error instanceof Error && error.message === "The number beside the log is damaged.")
+            return refuse("locked", error.message);
           throw error;
         }
       }),
@@ -231,7 +267,8 @@ export function openLogs(folder: string): LogStore {
           found.set(name as ExecutionId, await readPosition(join(folder, `${name}.position`)));
         } catch (error) {
           if (missing(error)) continue;
-          if (error instanceof Error && error.message === "The number beside the log is damaged.") return refuse("locked", error.message);
+          if (error instanceof Error && error.message === "The number beside the log is damaged.")
+            return refuse("locked", error.message);
           throw error;
         }
       }

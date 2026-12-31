@@ -7,14 +7,22 @@ const LIMIT = 3000;
 const AGENTS = { claude: "Claude Code", codex: "Codex", agy: "Antigravity" };
 
 /** The versions of everything that runs. Keep a good answer and retry when a caller waits for one after a failure. */
-export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store" | "backend" | "about" | "clock">): System["system.about"] {
+export function aboutRunvo({
+  store,
+  backend,
+  about,
+  clock,
+}: Pick<Ports, "store" | "backend" | "about" | "clock">): System["system.about"] {
   type Answer = Awaited<ReturnType<typeof backend.versions>> | { unknown: string };
   let asked: Promise<Answer> | undefined;
   let retryAt = 0;
   let answer: Answer = { unknown: "asking the runner" };
   async function ask(): Promise<Answer> {
     const late = Promise.withResolvers<Answer>();
-    const timer = setTimeout(() => late.resolve({ unknown: "the runner didn't answer in time" }), LIMIT);
+    const timer = setTimeout(
+      () => late.resolve({ unknown: "the runner didn't answer in time" }),
+      LIMIT,
+    );
     try {
       return await Promise.race([backend.versions(), late.promise]);
     } catch {
@@ -31,10 +39,16 @@ export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store"
     }
     asked ??= ask().then((result) => {
       const commit = about.build.commit;
-      const incomplete = "unknown" in result || !result.proxy || "unknown" in result.proxy || (commit && (result.runner.commit !== commit || result.proxy.commit !== commit));
+      const incomplete =
+        "unknown" in result ||
+        !result.proxy ||
+        "unknown" in result.proxy ||
+        (commit && (result.runner.commit !== commit || result.proxy.commit !== commit));
       retryAt = incomplete ? clock.now() + 5_000 : 0;
       answer = result;
-      store.change((tx) => tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } }));
+      store.change((tx) =>
+        tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "system" } }),
+      );
       return result;
     });
     const seen = wait ? await asked : answer;
@@ -49,10 +63,23 @@ export function aboutRunvo({ store, backend, about, clock }: Pick<Ports, "store"
       }));
     const result: About = {
       ...(about.updatedAt !== undefined && { updatedAt: about.updatedAt }),
-      parts: { server: { ...about.build, ...(about.updatedAt !== undefined && { updatedAt: about.updatedAt }) }, runner: told?.runner ?? unknown, proxy: told?.proxy ?? unknown },
+      parts: {
+        server: {
+          ...about.build,
+          ...(about.updatedAt !== undefined && { updatedAt: about.updatedAt }),
+        },
+        runner: told?.runner ?? unknown,
+        proxy: told?.proxy ?? unknown,
+      },
       schema: about.schema,
-      agents: Object.entries(AGENTS).map(([cli, name]) => ({ name, version: told?.agents[cli] ?? unknown })),
-      tools: (["gh", "glab"] as const).map((name) => ({ name, ...(told?.tools[name] ?? { version: unknown }) })),
+      agents: Object.entries(AGENTS).map(([cli, name]) => ({
+        name,
+        version: told?.agents[cli] ?? unknown,
+      })),
+      tools: (["gh", "glab"] as const).map((name) => ({
+        name,
+        ...(told?.tools[name] ?? { version: unknown }),
+      })),
       added: added.sort((a, b) => a.name.localeCompare(b.name)),
       underneath: [
         { name: "Bun", version: { version: about.bun } },

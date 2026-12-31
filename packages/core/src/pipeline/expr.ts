@@ -1,11 +1,25 @@
-import { type Condition, type Known, ok, type Problem, type Result, refuse, type Value } from "../types";
+import {
+  type Condition,
+  type Known,
+  ok,
+  type Problem,
+  type Result,
+  refuse,
+  type Value,
+} from "../types";
 
-export type Ref = { kind: "input"; name: string } | { kind: "status"; step: string; rounds?: string[] } | { kind: "output"; step: string; path: string[]; rounds?: string[] };
+export type Ref =
+  | { kind: "input"; name: string }
+  | { kind: "status"; step: string; rounds?: string[] }
+  | { kind: "output"; step: string; path: string[]; rounds?: string[] };
 
 const IDENT = /^[a-zA-Z_][a-zA-Z0-9_-]*$/;
 const STEP_ID = /^[a-z][a-z0-9_-]{0,39}$/;
 
-/** Parses a lookup reference such as `inputs.repo`, `steps.build.status`, or `steps.review.output.verdict`. */
+/**
+ * Parses a lookup reference such as `inputs.repo`, `steps.build.status`, or
+ * `steps.review.output.verdict`.
+ */
 export function parseRef(raw: string, compiled = false): Result<Ref> {
   const expr = raw.trim();
   if (!expr) return refuse("invalid", "Empty expression");
@@ -24,7 +38,12 @@ export function parseRef(raw: string, compiled = false): Result<Ref> {
   if (root === "steps") {
     const [step, ...rounds] = (parts[1] ?? "").split("|");
     const prop = parts[2];
-    if (!step || !STEP_ID.test(step) || (rounds.length > 0 && (!compiled || rounds.some((id) => !STEP_ID.test(id)))) || !prop) {
+    if (
+      !step ||
+      !STEP_ID.test(step) ||
+      (rounds.length > 0 && (!compiled || rounds.some((id) => !STEP_ID.test(id)))) ||
+      !prop
+    ) {
       return refuse("invalid", `Invalid step reference "${expr}"`);
     }
     if (prop === "status") {
@@ -38,17 +57,27 @@ export function parseRef(raw: string, compiled = false): Result<Ref> {
       }
       return ok({ kind: "output", step, path, ...(rounds.length && { rounds }) });
     }
-    return refuse("invalid", `Unknown step property "${prop}" in "${expr}". Use "output" or "status"`);
+    return refuse(
+      "invalid",
+      `Unknown step property "${prop}" in "${expr}". Use "output" or "status"`,
+    );
   }
 
   if (root === "event" || root === "trigger") {
-    return refuse("invalid", `Pipelines read "inputs", not "${expr}". Map the trigger event to an input`);
+    return refuse(
+      "invalid",
+      `Pipelines read "inputs", not "${expr}". Map the trigger event to an input`,
+    );
   }
 
-  return refuse("invalid", `Unknown reference "${expr}". Only "inputs.<name>" and "steps.<id>.output" or "steps.<id>.status" are allowed`);
+  return refuse(
+    "invalid",
+    `Unknown reference "${expr}". Only "inputs.<name>" and "steps.<id>.output" or "steps.<id>.status" are allowed`,
+  );
 }
 
-export type ExprToken = { kind: "text"; value: string } | { kind: "expr"; raw: string; start: number };
+export type ExprToken =
+  { kind: "text"; value: string } | { kind: "expr"; raw: string; start: number };
 
 /** Splits a string into literal text and `${{ ... }}` expressions. Reports unclosed tags. */
 export function scanTemplate(text: string): Result<ExprToken[]> {
@@ -98,7 +127,10 @@ export function readJsonObject(raw: string): Record<string, unknown> | undefined
   return parsed as Record<string, unknown>;
 }
 
-export function readPath(obj: Record<string, unknown>, path: string[]): { found: true; value: unknown } | { found: false } {
+export function readPath(
+  obj: Record<string, unknown>,
+  path: string[],
+): { found: true; value: unknown } | { found: false } {
   let current: unknown = obj;
   for (const segment of path) {
     if (typeof current !== "object" || current === null || Array.isArray(current)) {
@@ -135,7 +167,8 @@ function failedCheck(history: string, known: Known) {
 
 function refValue(ref: Ref, known: Known): Result<string> {
   // Optional inputs not given resolve to empty text.
-  if (ref.kind === "input") return ok(Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : "");
+  if (ref.kind === "input")
+    return ok(Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : "");
   const st = stepValue(ref, known);
   if (!st) return refuse("invalid", `Unknown step "${ref.step}"`);
   if (ref.kind === "status") return ok(st.status);
@@ -147,7 +180,10 @@ function refValue(ref: Ref, known: Known): Result<string> {
   return ok(hit?.found ? formatValue(hit.value) : "");
 }
 
-/** Replaces every `${{ }}` expression in `text` using `known`. `empty` stands where a value is missing or empty. */
+/**
+ * Replaces every `${{ }}` expression in `text` using `known`. `empty` stands where a value is
+ * missing or empty.
+ */
 export function fillTemplate(text: string, known: Known, empty = ""): Result<string> {
   const scanned = scanTemplate(text);
   if (!scanned.ok) return scanned;
@@ -170,7 +206,8 @@ function knownValue(raw: string, known: Known): string | undefined {
   const parsed = parseRef(raw, true);
   if (!parsed.ok || parsed.value.kind === "status") return undefined;
   const ref = parsed.value;
-  if (ref.kind === "input") return Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : undefined;
+  if (ref.kind === "input")
+    return Object.hasOwn(known.inputs, ref.name) ? String(known.inputs[ref.name]) : undefined;
   const step = stepValue(ref, known);
   if (step?.status !== "succeeded") return undefined;
   // A step that wrote no output has an empty one.
@@ -180,7 +217,10 @@ function knownValue(raw: string, known: Known): string | undefined {
   return hit?.found && hit.value !== null ? formatValue(hit.value) : undefined;
 }
 
-/** Like `fillTemplate`, but only once every value is there. A step that failed or was skipped has none. */
+/**
+ * Like `fillTemplate`, but only once every value is there. A step that failed or was skipped has
+ * none.
+ */
 export function fillKnown(text: string, known: Known): string | undefined {
   const scanned = scanTemplate(text);
   if (!scanned.ok) return undefined;
@@ -197,23 +237,32 @@ type Matcher = Value | Value[] | { not: Value };
 
 function matchesValue(actual: unknown, matcher: Matcher): boolean {
   if (Array.isArray(matcher)) return matcher.some((item) => actual === item);
-  if (typeof matcher === "object" && matcher !== null && "not" in matcher) return actual !== matcher.not;
+  if (typeof matcher === "object" && matcher !== null && "not" in matcher)
+    return actual !== matcher.not;
   return actual === matcher;
 }
 
-/** Evaluates every line of a `when` condition against `known` before returning `false`, so missing fields are always reported. */
+/**
+ * Evaluates every line of a `when` condition against `known` before returning `false`, so missing
+ * fields are always reported.
+ */
 export function matchesCondition(when: Condition, known: Known): Result<boolean> {
   const problems: Problem[] = [];
   let matched = true;
 
   for (const [rawRef, matcher] of Object.entries(when)) {
     if (rawRef === "@failed" && Array.isArray(matcher)) {
-      if (!matcher.some((name) => typeof name === "string" && failedCheck(name, known))) matched = false;
+      if (!matcher.some((name) => typeof name === "string" && failedCheck(name, known)))
+        matched = false;
       continue;
     }
     const parsed = parseRef(rawRef, true);
     if (!parsed.ok) {
-      problems.push({ code: "invalid", text: parsed.problems[0]?.text ?? `Invalid condition "${rawRef}"`, at: { field: `when.${rawRef}` } });
+      problems.push({
+        code: "invalid",
+        text: parsed.problems[0]?.text ?? `Invalid condition "${rawRef}"`,
+        at: { field: `when.${rawRef}` },
+      });
       continue;
     }
     const ref = parsed.value;
@@ -227,7 +276,11 @@ export function matchesCondition(when: Condition, known: Known): Result<boolean>
 
     const st = stepValue(ref, known);
     if (!st) {
-      problems.push({ code: "invalid", text: `Step "${ref.step}" hasn't finished yet`, at: { field: `when.${rawRef}` } });
+      problems.push({
+        code: "invalid",
+        text: `Step "${ref.step}" hasn't finished yet`,
+        at: { field: `when.${rawRef}` },
+      });
       continue;
     }
 

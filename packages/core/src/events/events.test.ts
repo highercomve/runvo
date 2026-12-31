@@ -1,27 +1,66 @@
 import { describe, expect, test } from "bun:test";
 import { footerLine } from "../pipeline/footer";
 import { trustRules } from "../trust";
-import type { AuthorAnswer, EventProvider, EventText, OriginAnswers, WebhookEvent } from "../types/events";
+import type {
+  AuthorAnswer,
+  EventProvider,
+  EventText,
+  OriginAnswers,
+  WebhookEvent,
+} from "../types/events";
 import { inputsOf, matches, originOf, postingRules, readEvent, startKeysOf } from "./index";
 
 const commit = "a".repeat(40);
 const created = "2026-03-01T13:00:00Z";
 const updated = "2026-03-02T13:00:00Z";
 const repo = "https://forge.example/imaginary/clockwork";
-const gh = (hook: string, delivery = "g-17") => ({ "X-GitHub-Event": hook, "X-GitHub-Delivery": delivery });
-const gl = (hook: string, delivery = "l-17") => ({ "X-Gitlab-Event": hook, "Webhook-Id": delivery });
+
+const gh = (hook: string, delivery = "g-17") => ({
+  "X-GitHub-Event": hook,
+  "X-GitHub-Delivery": delivery,
+});
+
+const gl = (hook: string, delivery = "l-17") => ({
+  "X-Gitlab-Event": hook,
+  "Webhook-Id": delivery,
+});
 
 // GitHub Docs, Webhook events and payloads
 const ghUser = { id: 11, login: "invented-otter", type: "User" };
 const ghBase = { repository: { id: 73, html_url: repo }, sender: ghUser };
-const ghIssue = { id: 199, number: 3, html_url: `${repo}/issues/3`, title: "Wind the clock", body: "A small change", user: ghUser, updated_at: updated, labels: [{ name: "clocks" }] };
-const ghPR = { ...ghIssue, id: 222, html_url: `${repo}/pull/3`, head: { ref: "fix/clock", sha: commit, repo: { id: 73 } } };
+
+const ghIssue = {
+  id: 199,
+  number: 3,
+  html_url: `${repo}/issues/3`,
+  title: "Wind the clock",
+  body: "A small change",
+  user: ghUser,
+  updated_at: updated,
+  labels: [{ name: "clocks" }],
+};
+
+const ghPR = {
+  ...ghIssue,
+  id: 222,
+  html_url: `${repo}/pull/3`,
+  head: { ref: "fix/clock", sha: commit, repo: { id: 73 } },
+};
+
 const ghComment = { id: 999, body: "/review please", user: ghUser, updated_at: updated };
-const ghReview = { id: 333, body: "Looks sound", user: ghUser, submitted_at: updated, commit_id: commit };
+
+const ghReview = {
+  id: 333,
+  body: "Looks sound",
+  user: ghUser,
+  submitted_at: updated,
+  commit_id: commit,
+};
 
 // GitLab Docs, Webhook events
 const glUser = { id: 11, username: "invented-otter" };
 const glBase = { project: { id: 73, web_url: repo }, user: glUser };
+
 const glIssue = {
   id: 199,
   iid: 3,
@@ -34,6 +73,7 @@ const glIssue = {
   updated_at: updated,
   labels: [{ id: 2, title: "clocks" }],
 };
+
 const glMR = {
   ...glIssue,
   id: 222,
@@ -42,14 +82,32 @@ const glMR = {
   source_project_id: 73,
   last_commit: { id: commit },
 };
-const glNote = { id: 999, action: "create", note: "/review please", author_id: 11, noteable_type: "MergeRequest", updated_at: updated };
+
+const glNote = {
+  id: 999,
+  action: "create",
+  note: "/review please",
+  author_id: 11,
+  noteable_type: "MergeRequest",
+  updated_at: updated,
+};
+
 const glIssueNote = {
   ...glBase,
   object_kind: "note",
   issue: { ...glIssue, url: undefined },
-  object_attributes: { ...glNote, noteable_type: "Issue", action: "update", url: `${glIssue.url}#note_999` },
+  object_attributes: {
+    ...glNote,
+    noteable_type: "Issue",
+    action: "update",
+    url: `${glIssue.url}#note_999`,
+  },
 };
-const glChange = { previous: glIssue.labels, current: [...glIssue.labels, { id: 3, title: "urgent" }] };
+
+const glChange = {
+  previous: glIssue.labels,
+  current: [...glIssue.labels, { id: 3, title: "urgent" }],
+};
 
 function eventOf(provider: EventProvider, headers: Record<string, unknown>, payload: unknown) {
   const read = readEvent(provider, headers, payload);
@@ -59,51 +117,226 @@ function eventOf(provider: EventProvider, headers: Record<string, unknown>, payl
 }
 
 const fixtures = [
-  ["github", gh("push"), { ...ghBase, ref: "refs/heads/fix/clock", after: commit }, "push", "pushed"],
-  ["github", gh("pull_request"), { ...ghBase, action: "opened", pull_request: ghPR }, "pr", "opened"],
-  ["github", gh("pull_request"), { ...ghBase, action: "synchronize", pull_request: ghPR }, "pr", "updated"],
-  ["github", gh("pull_request"), { ...ghBase, action: "closed", pull_request: ghPR }, "pr", "closed"],
-  ["github", gh("issue_comment"), { ...ghBase, action: "created", issue: { ...ghIssue, pull_request: { html_url: ghPR.html_url } }, comment: ghComment }, "comment", "created"],
-  ["github", gh("issue_comment"), { ...ghBase, action: "edited", issue: ghIssue, comment: ghComment }, "comment", "edited"],
-  ["github", gh("pull_request_review_comment"), { ...ghBase, action: "created", pull_request: ghPR, comment: ghComment }, "comment", "created"],
-  ["github", gh("pull_request_review"), { ...ghBase, action: "submitted", pull_request: ghPR, review: ghReview }, "review", "submitted"],
-  ["github", gh("issues"), { ...ghBase, action: "opened", issue: ghIssue }, "issue", "opened"],
-  ["github", gh("issues"), { ...ghBase, action: "edited", issue: ghIssue, changes: { body: { from: null } } }, "issue", "edited"],
-  ["github", gh("pull_request"), { ...ghBase, action: "labeled", pull_request: ghPR, label: { name: "urgent" } }, "label", "added"],
-  ["github", gh("issues"), { ...ghBase, action: "labeled", issue: ghIssue, label: { name: "urgent" } }, "label", "added"],
-  ["gitlab", gl("Push Hook"), { ...glBase, object_kind: "push", ref: "refs/heads/fix/clock", after: commit, user_id: 11, user_username: glUser.username }, "push", "pushed"],
-  ["gitlab", gl("Merge Request Hook"), { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "open" } }, "pr", "opened"],
-  ["gitlab", gl("Merge Request Hook"), { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "update", oldrev: "b".repeat(40) } }, "pr", "updated"],
-  ["gitlab", gl("Merge Request Hook"), { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "merge" } }, "pr", "closed"],
-  ["gitlab", gl("Note Hook"), { ...glBase, object_kind: "note", merge_request: glMR, object_attributes: glNote }, "comment", "created"],
-  ["gitlab", gl("Note Hook"), glIssueNote, "comment", "edited"],
-  ["gitlab", gl("Merge Request Hook"), { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "approval", actioned_at: updated } }, "review", "approved"],
-  ["gitlab", gl("Issue Hook"), { ...glBase, object_kind: "issue", object_attributes: { ...glIssue, action: "open" } }, "issue", "opened"],
   [
-    "gitlab",
-    gl("Issue Hook"),
-    { ...glBase, object_kind: "issue", object_attributes: { ...glIssue, action: "update" }, changes: { description: { previous: null, current: glIssue.description } } },
+    "github",
+    gh("push"),
+    { ...ghBase, ref: "refs/heads/fix/clock", after: commit },
+    "push",
+    "pushed",
+  ],
+  [
+    "github",
+    gh("pull_request"),
+    { ...ghBase, action: "opened", pull_request: ghPR },
+    "pr",
+    "opened",
+  ],
+  [
+    "github",
+    gh("pull_request"),
+    { ...ghBase, action: "synchronize", pull_request: ghPR },
+    "pr",
+    "updated",
+  ],
+  [
+    "github",
+    gh("pull_request"),
+    { ...ghBase, action: "closed", pull_request: ghPR },
+    "pr",
+    "closed",
+  ],
+  [
+    "github",
+    gh("issue_comment"),
+    {
+      ...ghBase,
+      action: "created",
+      issue: { ...ghIssue, pull_request: { html_url: ghPR.html_url } },
+      comment: ghComment,
+    },
+    "comment",
+    "created",
+  ],
+  [
+    "github",
+    gh("issue_comment"),
+    { ...ghBase, action: "edited", issue: ghIssue, comment: ghComment },
+    "comment",
+    "edited",
+  ],
+  [
+    "github",
+    gh("pull_request_review_comment"),
+    { ...ghBase, action: "created", pull_request: ghPR, comment: ghComment },
+    "comment",
+    "created",
+  ],
+  [
+    "github",
+    gh("pull_request_review"),
+    { ...ghBase, action: "submitted", pull_request: ghPR, review: ghReview },
+    "review",
+    "submitted",
+  ],
+  ["github", gh("issues"), { ...ghBase, action: "opened", issue: ghIssue }, "issue", "opened"],
+  [
+    "github",
+    gh("issues"),
+    { ...ghBase, action: "edited", issue: ghIssue, changes: { body: { from: null } } },
     "issue",
     "edited",
   ],
-  ["gitlab", gl("Issue Hook"), { ...glBase, object_kind: "issue", object_attributes: { ...glIssue, action: "update" }, changes: { labels: glChange } }, "label", "added"],
-  ["gitlab", gl("Merge Request Hook"), { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "update" }, changes: { labels: glChange } }, "label", "added"],
+  [
+    "github",
+    gh("pull_request"),
+    { ...ghBase, action: "labeled", pull_request: ghPR, label: { name: "urgent" } },
+    "label",
+    "added",
+  ],
+  [
+    "github",
+    gh("issues"),
+    { ...ghBase, action: "labeled", issue: ghIssue, label: { name: "urgent" } },
+    "label",
+    "added",
+  ],
+  [
+    "gitlab",
+    gl("Push Hook"),
+    {
+      ...glBase,
+      object_kind: "push",
+      ref: "refs/heads/fix/clock",
+      after: commit,
+      user_id: 11,
+      user_username: glUser.username,
+    },
+    "push",
+    "pushed",
+  ],
+  [
+    "gitlab",
+    gl("Merge Request Hook"),
+    { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "open" } },
+    "pr",
+    "opened",
+  ],
+  [
+    "gitlab",
+    gl("Merge Request Hook"),
+    {
+      ...glBase,
+      object_kind: "merge_request",
+      object_attributes: { ...glMR, action: "update", oldrev: "b".repeat(40) },
+    },
+    "pr",
+    "updated",
+  ],
+  [
+    "gitlab",
+    gl("Merge Request Hook"),
+    { ...glBase, object_kind: "merge_request", object_attributes: { ...glMR, action: "merge" } },
+    "pr",
+    "closed",
+  ],
+  [
+    "gitlab",
+    gl("Note Hook"),
+    { ...glBase, object_kind: "note", merge_request: glMR, object_attributes: glNote },
+    "comment",
+    "created",
+  ],
+  ["gitlab", gl("Note Hook"), glIssueNote, "comment", "edited"],
+  [
+    "gitlab",
+    gl("Merge Request Hook"),
+    {
+      ...glBase,
+      object_kind: "merge_request",
+      object_attributes: { ...glMR, action: "approval", actioned_at: updated },
+    },
+    "review",
+    "approved",
+  ],
+  [
+    "gitlab",
+    gl("Issue Hook"),
+    { ...glBase, object_kind: "issue", object_attributes: { ...glIssue, action: "open" } },
+    "issue",
+    "opened",
+  ],
+  [
+    "gitlab",
+    gl("Issue Hook"),
+    {
+      ...glBase,
+      object_kind: "issue",
+      object_attributes: { ...glIssue, action: "update" },
+      changes: { description: { previous: null, current: glIssue.description } },
+    },
+    "issue",
+    "edited",
+  ],
+  [
+    "gitlab",
+    gl("Issue Hook"),
+    {
+      ...glBase,
+      object_kind: "issue",
+      object_attributes: { ...glIssue, action: "update" },
+      changes: { labels: glChange },
+    },
+    "label",
+    "added",
+  ],
+  [
+    "gitlab",
+    gl("Merge Request Hook"),
+    {
+      ...glBase,
+      object_kind: "merge_request",
+      object_attributes: { ...glMR, action: "update" },
+      changes: { labels: glChange },
+    },
+    "label",
+    "added",
+  ],
 ] as const;
 
-const pr = eventOf("github", gh("pull_request"), { ...ghBase, action: "opened", pull_request: ghPR });
-const comment = eventOf("gitlab", gl("Note Hook"), { ...glBase, object_kind: "note", merge_request: glMR, object_attributes: glNote });
+const pr = eventOf("github", gh("pull_request"), {
+  ...ghBase,
+  action: "opened",
+  pull_request: ghPR,
+});
+
+const comment = eventOf("gitlab", gl("Note Hook"), {
+  ...glBase,
+  object_kind: "note",
+  merge_request: glMR,
+  object_attributes: glNote,
+});
 
 describe("readEvent", () => {
   for (const [provider, headers, body, kind, action] of fixtures) {
     test(`${provider} ${Object.values(headers)[0]} ${action} ${"issue" in body ? "with issue" : ""}`, () => {
       const event = eventOf(provider, headers, { ...body, extra: { anything: true } });
-      expect(event).toMatchObject({ provider, kind, action, repository: { id: 73, url: repo }, sender: { id: 11, login: ghUser.login } });
+      expect(event).toMatchObject({
+        provider,
+        kind,
+        action,
+        repository: { id: 73, url: repo },
+        sender: { id: 11, login: ghUser.login },
+      });
       expect(event).toEqual(eventOf(provider, headers, body));
       if (kind === "push") expect(event).toMatchObject({ branch: "fix/clock", commit });
       else expect(event.subject?.number).toBe(3);
       if (kind === "comment") {
         expect(event.commit).toBeUndefined();
-        expect(event.texts.at(-1)).toMatchObject({ name: "comment", value: "/review please", authorId: 11 });
+        expect(event.texts.at(-1)).toMatchObject({
+          name: "comment",
+          value: "/review please",
+          authorId: 11,
+        });
       }
       if (kind === "label") {
         expect(event.labels).toEqual(["urgent"]);
@@ -124,12 +357,26 @@ describe("readEvent", () => {
       { ...body, pull_request: { ...ghPR, head: { ...ghPR.head, sha: "main" } } },
       { ...body, pull_request: { ...ghPR, html_url: "https://name@forge.example/project" } },
     ])
-      expect(readEvent("github", gh("pull_request"), broken)).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
-    expect(readEvent("github", { ...gh("pull_request"), "x-github-delivery": "other" }, body)).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
-    expect(readEvent("github", { "X-GitHub-Event": "pull_request" }, body)).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
-    expect(readEvent("github", gh("push"), { ...ghBase, ref: "refs/tags/v1", after: commit })).toMatchObject({ ok: true, value: { is: "ignored" } });
-    expect(readEvent("github", gh("push"), { ...ghBase, ref: "refs/heads/main", after: "0".repeat(40) })).toMatchObject({ ok: true, value: { is: "ignored" } });
-    expect(readEvent("github", gh("issue_comment"), { ...ghBase, action: "deleted" })).toMatchObject({ ok: true, value: { is: "ignored" } });
+      expect(readEvent("github", gh("pull_request"), broken)).toMatchObject({
+        ok: false,
+        problems: [{ code: "invalid" }],
+      });
+    expect(
+      readEvent("github", { ...gh("pull_request"), "x-github-delivery": "other" }, body),
+    ).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
+    expect(readEvent("github", { "X-GitHub-Event": "pull_request" }, body)).toMatchObject({
+      ok: false,
+      problems: [{ code: "invalid" }],
+    });
+    expect(
+      readEvent("github", gh("push"), { ...ghBase, ref: "refs/tags/v1", after: commit }),
+    ).toMatchObject({ ok: true, value: { is: "ignored" } });
+    expect(
+      readEvent("github", gh("push"), { ...ghBase, ref: "refs/heads/main", after: "0".repeat(40) }),
+    ).toMatchObject({ ok: true, value: { is: "ignored" } });
+    expect(
+      readEvent("github", gh("issue_comment"), { ...ghBase, action: "deleted" }),
+    ).toMatchObject({ ok: true, value: { is: "ignored" } });
     expect(
       readEvent("gitlab", gl("Issue Hook"), {
         ...glBase,
@@ -142,9 +389,16 @@ describe("readEvent", () => {
 
   test("reads GitLab's stable delivery header and fallback", () => {
     const body = { ...glBase, object_kind: "note", merge_request: glMR, object_attributes: glNote };
-    expect(eventOf("gitlab", { ...gl("Note Hook"), "Idempotency-Key": "l-17" }, body).deliveryId).toBe("l-17");
-    expect(readEvent("gitlab", { ...gl("Note Hook"), "Idempotency-Key": "different" }, body)).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
-    expect(eventOf("gitlab", { "x-gitlab-event": "Note Hook", "idempotency-key": "older" }, body).deliveryId).toBe("older");
+    expect(
+      eventOf("gitlab", { ...gl("Note Hook"), "Idempotency-Key": "l-17" }, body).deliveryId,
+    ).toBe("l-17");
+    expect(
+      readEvent("gitlab", { ...gl("Note Hook"), "Idempotency-Key": "different" }, body),
+    ).toMatchObject({ ok: false, problems: [{ code: "invalid" }] });
+    expect(
+      eventOf("gitlab", { "x-gitlab-event": "Note Hook", "idempotency-key": "older" }, body)
+        .deliveryId,
+    ).toBe("older");
   });
 });
 
@@ -162,31 +416,69 @@ test("both start keys are deterministic across deliveries and field order", () =
     expect(found.objectVersion).toBeDefined();
     expect(found.objectVersion).toBe(keys.objectVersion);
     expect(startKeysOf("trigger-2", event).objectVersion).not.toBe(keys.objectVersion);
-    if (event.kind === "push") expect(startKeysOf("trigger-1", { ...event, commit: "b".repeat(40) }).objectVersion).not.toBe(keys.objectVersion);
+    if (event.kind === "push")
+      expect(startKeysOf("trigger-1", { ...event, commit: "b".repeat(40) }).objectVersion).not.toBe(
+        keys.objectVersion,
+      );
     else if (!["opened", "created", "submitted"].includes(event.action)) {
-      expect(startKeysOf("trigger-1", { ...event, updatedAt: created }).objectVersion).not.toBe(keys.objectVersion);
+      expect(startKeysOf("trigger-1", { ...event, updatedAt: created }).objectVersion).not.toBe(
+        keys.objectVersion,
+      );
     }
   }
   const body = { ...ghBase, action: "edited", issue: ghIssue };
-  const version = (updated_at: string) => startKeysOf("trigger", eventOf("github", gh("issues"), { ...body, issue: { ...ghIssue, updated_at } }));
+  const version = (updated_at: string) =>
+    startKeysOf(
+      "trigger",
+      eventOf("github", gh("issues"), { ...body, issue: { ...ghIssue, updated_at } }),
+    );
   expect(version("2026-03-02T14:00:00.000+01:00")).toEqual(version(updated));
-  expect(version("2026-03-02T13:00:00.000001Z").objectVersion).not.toBe(version(updated).objectVersion);
+  expect(version("2026-03-02T13:00:00.000001Z").objectVersion).not.toBe(
+    version(updated).objectVersion,
+  );
   expect(version("tomorrow").objectVersion).toBeUndefined();
 });
 
 test("filters combine constraints and require the whole command at the start", () => {
   expect(matches({}, comment)).toBe(false);
   expect(matches({ kinds: [] }, comment)).toBe(false);
-  expect(matches({ kinds: ["comment"], repositories: [73], branches: ["f*x/cl*"], labels: ["clocks"], authors: [11], commentBeginsWith: "/review" }, comment)).toBe(true);
-  for (const filter of [{ branches: ["fix/[clock]"] }, { authors: [99] }, { repositories: [22] }, { labels: ["urgent"] }, { commentBeginsWith: "/rev" }, { commentBeginsWith: "please" }]) {
+  expect(
+    matches(
+      {
+        kinds: ["comment"],
+        repositories: [73],
+        branches: ["f*x/cl*"],
+        labels: ["clocks"],
+        authors: [11],
+        commentBeginsWith: "/review",
+      },
+      comment,
+    ),
+  ).toBe(true);
+  for (const filter of [
+    { branches: ["fix/[clock]"] },
+    { authors: [99] },
+    { repositories: [22] },
+    { labels: ["urgent"] },
+    { commentBeginsWith: "/rev" },
+    { commentBeginsWith: "please" },
+  ]) {
     expect(matches(filter, comment)).toBe(false);
   }
-  expect(matches({ commentBeginsWith: "/review" }, { ...comment, texts: [{ name: "comment", value: " /review", authorId: 11 }] })).toBe(false);
+  expect(
+    matches(
+      { commentBeginsWith: "/review" },
+      { ...comment, texts: [{ name: "comment", value: " /review", authorId: 11 }] },
+    ),
+  ).toBe(false);
 });
 
 test("input mappings return only fixed values and record each exact text once", () => {
   const command = { name: "comment", value: "{{ pr.title }}", authorId: 11 } as const;
-  const event = { ...comment, texts: [...comment.texts.filter((item) => item.name !== "comment"), command] };
+  const event = {
+    ...comment,
+    texts: [...comment.texts.filter((item) => item.name !== "comment"), command],
+  };
   const result = inputsOf(
     {
       url: "pr.url",
@@ -199,18 +491,44 @@ test("input mappings return only fixed values and record each exact text once", 
     },
     event,
   );
-  expect(result.values).toEqual({ url: glMR.url, number: 3, title: glMR.title, command: command.value, again: command.value });
-  expect(result.texts).toEqual([comment.texts.find((item) => item.name === "title"), command].filter((item) => item !== undefined));
-  expect(inputsOf({ ["__proto__"]: "branch" }, event).values).toHaveProperty("__proto__", "fix/clock");
+  expect(result.values).toEqual({
+    url: glMR.url,
+    number: 3,
+    title: glMR.title,
+    command: command.value,
+    again: command.value,
+  });
+  expect(result.texts).toEqual(
+    [comment.texts.find((item) => item.name === "title"), command].filter(
+      (item) => item !== undefined,
+    ),
+  );
+  expect(inputsOf({ ["__proto__"]: "branch" }, event).values).toHaveProperty(
+    "__proto__",
+    "fix/clock",
+  );
 });
 
 const trusted: AuthorAnswer = { id: 11, permission: "write" };
-const code = { repositoryListed: true, sourceRepositoryId: 73, checkout: { branchCheck: { commit, onBranch: true } } };
-const trust = (event: WebhookEvent, answers: OriginAnswers) => trustRules.of(originOf(event, answers).origin).trust;
+
+const code = {
+  repositoryListed: true,
+  sourceRepositoryId: 73,
+  checkout: { branchCheck: { commit, onBranch: true } },
+};
+
+const trust = (event: WebhookEvent, answers: OriginAnswers) =>
+  trustRules.of(originOf(event, answers).origin).trust;
 
 test("origin resolves the PR comment commit and checks the provider's source, not the claimed source", () => {
-  expect(originOf(comment, { ...code, authors: [trusted] })).toMatchObject({ needsCommit: true, origin: { code: { onBranch: false } } });
-  expect(originOf(comment, { ...code, authors: [trusted], resolvedCommit: commit })).toMatchObject({ needsCommit: false, commit });
+  expect(originOf(comment, { ...code, authors: [trusted] })).toMatchObject({
+    needsCommit: true,
+    origin: { code: { onBranch: false } },
+  });
+  expect(originOf(comment, { ...code, authors: [trusted], resolvedCommit: commit })).toMatchObject({
+    needsCommit: false,
+    commit,
+  });
   expect(trust(comment, { ...code, authors: [trusted], resolvedCommit: commit })).toBe("trusted");
   for (const facts of [
     { ...code, sourceRepositoryId: 74 },
@@ -225,12 +543,26 @@ test("origin resolves the PR comment commit and checks the provider's source, no
 });
 
 function orders<T>(items: T[]): T[][] {
-  return items.length === 0 ? [[]] : items.flatMap((item, i) => orders(items.filter((_, j) => j !== i)).map((rest) => [item, ...rest]));
+  return items.length === 0
+    ? [[]]
+    : items.flatMap((item, i) =>
+        orders(items.filter((_, j) => j !== i)).map((rest) => [item, ...rest]),
+      );
 }
 
 test("no ordering or missing permission can make a stranger's unmapped text trusted", () => {
-  const stranger: EventText = { name: "body", value: "A stranger's words", authorId: 20, lastEditorId: 11 };
-  const facts: AuthorAnswer[] = [trusted, { id: 20, permission: "read" }, { id: 20, permission: "unknown" }, { id: 97, permission: "owner" }];
+  const stranger: EventText = {
+    name: "body",
+    value: "A stranger's words",
+    authorId: 20,
+    lastEditorId: 11,
+  };
+  const facts: AuthorAnswer[] = [
+    trusted,
+    { id: 20, permission: "read" },
+    { id: 20, permission: "unknown" },
+    { id: 97, permission: "owner" },
+  ];
   for (let subset = 0; subset < 1 << facts.length; subset++) {
     for (const authors of orders(facts.filter((_, i) => subset & (1 << i)))) {
       for (const texts of orders([stranger, ...pr.texts.filter((item) => item.name !== "body")])) {
@@ -238,24 +570,52 @@ test("no ordering or missing permission can make a stranger's unmapped text trus
       }
     }
   }
-  expect(trust({ ...pr, texts: [stranger] }, { ...code, authors: [trusted, { id: 20, permission: "write" }, { id: 20, permission: "bot" }] })).toBe("untrusted");
+  expect(
+    trust(
+      { ...pr, texts: [stranger] },
+      {
+        ...code,
+        authors: [trusted, { id: 20, permission: "write" }, { id: 20, permission: "bot" }],
+      },
+    ),
+  ).toBe("untrusted");
 });
 
 test("edited text needs both the author and last editor across every order", () => {
-  const facts: AuthorAnswer[] = [trusted, { id: 20, permission: "listed" }, { id: 21, permission: "write" }];
-  const event = { ...pr, texts: [{ name: "body", value: "Edited body", authorId: 20, edited: true } as const] };
+  const facts: AuthorAnswer[] = [
+    trusted,
+    { id: 20, permission: "listed" },
+    { id: 21, permission: "write" },
+  ];
+  const event = {
+    ...pr,
+    texts: [{ name: "body", value: "Edited body", authorId: 20, edited: true } as const],
+  };
   for (let subset = 0; subset < 1 << facts.length; subset++) {
     for (const authors of orders(facts.filter((_, i) => subset & (1 << i)))) {
       for (const body of [undefined, null, 21]) {
-        expect(trust(event, { ...code, authors, lastEditors: { body } })).toBe(subset === 7 && body === 21 ? "trusted" : "untrusted");
+        expect(trust(event, { ...code, authors, lastEditors: { body } })).toBe(
+          subset === 7 && body === 21 ? "trusted" : "untrusted",
+        );
       }
     }
   }
 });
 
-const approved = { template: "Runvo ({pipeline}): {run} finished", comments: true, descriptions: true };
+const approved = {
+  template: "Runvo ({pipeline}): {run} finished",
+  comments: true,
+  descriptions: true,
+};
+
 const older = { ...approved, template: "From Runvo · step {step} · run {run}" };
-const footer = (template = approved.template) => footerLine(template, { pipeline: "Clock repair #15", step: "check", run: "01900000-0000-7000-8000-000000000002" });
+
+const footer = (template = approved.template) =>
+  footerLine(template, {
+    pipeline: "Clock repair #15",
+    step: "check",
+    run: "01900000-0000-7000-8000-000000000002",
+  });
 
 test("posting uses the first applicable rule with every combination of footer, text and brake", () => {
   for (let flags = 0; flags < 16; flags++) {
@@ -263,7 +623,12 @@ test("posting uses the first applicable rule with every combination of footer, t
     const shared = !!(flags & 2);
     const mapped = !!(flags & 4);
     const braked = !!(flags & 8);
-    const body = { name: "body", value: marked ? `Body\r\n${footer(older.template)}` : "Body", authorId: 11, lastEditorId: null } as const;
+    const body = {
+      name: "body",
+      value: marked ? `Body\r\n${footer(older.template)}` : "Body",
+      authorId: 11,
+      lastEditorId: null,
+    } as const;
     const event = { ...pr, texts: [body] };
     const rules = postingRules(event, {
       shared: shared ? [11] : [],
@@ -273,7 +638,12 @@ test("posting uses the first applicable rule with every combination of footer, t
     });
     if (marked) expect(rules.is).toBe("ignore");
     else if (shared && mapped) expect(rules).toMatchObject({ is: "wait", texts: [body] });
-    else if (!mapped && braked) expect(rules).toMatchObject({ is: "wait", texts: [], because: expect.stringContaining("Six runs") });
+    else if (!mapped && braked)
+      expect(rules).toMatchObject({
+        is: "wait",
+        texts: [],
+        because: expect.stringContaining("Six runs"),
+      });
     else expect(rules).toEqual({ is: "continue", withheld: shared ? [body] : [] });
   }
 });
@@ -290,7 +660,12 @@ test("only this event's final line counts as a footer, regardless of dates", () 
       [`prefix ${footer()}`, "continue"],
       ["Runvo", "continue"],
     ] as const) {
-      const event = eventOf("github", gh("issue_comment"), { ...ghBase, action: "created", issue: decorated, comment: { ...ghComment, body, updated_at } });
+      const event = eventOf("github", gh("issue_comment"), {
+        ...ghBase,
+        action: "created",
+        issue: decorated,
+        comment: { ...ghComment, body, updated_at },
+      });
       expect(postingRules(event, account).is).toBe(expected);
     }
   }
@@ -298,29 +673,65 @@ test("only this event's final line counts as a footer, regardless of dates", () 
 
 test("shared labels always wait, confirmation covers only exact text of this delivery, and bots are ignored", () => {
   const shared = { shared: [11] };
-  const confirm = { deliveryId: comment.deliveryId, provider: comment.provider, repositoryId: 73, texts: comment.texts };
-  expect(postingRules({ ...comment, kind: "label", action: "added" }, shared, confirm)).toMatchObject({ is: "wait" });
+  const confirm = {
+    deliveryId: comment.deliveryId,
+    provider: comment.provider,
+    repositoryId: 73,
+    texts: comment.texts,
+  };
+  expect(
+    postingRules({ ...comment, kind: "label", action: "added" }, shared, confirm),
+  ).toMatchObject({ is: "wait" });
   expect(postingRules(comment, shared)).toMatchObject({ is: "wait", texts: comment.texts });
   expect(postingRules(comment, shared, confirm)).toMatchObject({ is: "continue" });
-  expect(postingRules({ ...comment, deliveryId: "later" }, shared, confirm)).toMatchObject({ is: "wait", texts: comment.texts });
+  expect(postingRules({ ...comment, deliveryId: "later" }, shared, confirm)).toMatchObject({
+    is: "wait",
+    texts: comment.texts,
+  });
   const changed = { name: "comment", value: "new text", authorId: 11, lastEditorId: null } as const;
-  expect(postingRules({ ...comment, texts: [changed] }, shared, confirm)).toMatchObject({ is: "wait", texts: [changed] });
+  expect(postingRules({ ...comment, texts: [changed] }, shared, confirm)).toMatchObject({
+    is: "wait",
+    texts: [changed],
+  });
   expect(postingRules(comment, { ...shared, ignored: [11] })).toMatchObject({ is: "ignore" });
-  expect(trust(comment, { ...code, resolvedCommit: commit, posting: { accounts: shared, confirmed: confirm } })).toBe("untrusted");
+  expect(
+    trust(comment, {
+      ...code,
+      resolvedCommit: commit,
+      posting: { accounts: shared, confirmed: confirm },
+    }),
+  ).toBe("untrusted");
 });
 
 test("only unmapped text by shared accounts alone can be withheld from trust calculation", () => {
-  const mixed = { name: "body", value: "Edited by an outsider", authorId: 11, lastEditorId: 19, edited: true } as const;
+  const mixed = {
+    name: "body",
+    value: "Edited by an outsider",
+    authorId: 11,
+    lastEditorId: 19,
+    edited: true,
+  } as const;
   const accounts = { shared: [11], mappedTexts: [], startsInLastHour: 0 };
   const posting = postingRules(pr, accounts);
   expect(posting).toEqual({ is: "continue", withheld: [...pr.texts] });
-  expect(originOf(pr, { ...code, authors: [trusted], posting: { accounts } }).origin.text).toEqual([]);
-  expect(postingRules({ ...pr, texts: [mixed] }, accounts)).toMatchObject({ is: "wait", texts: [mixed] });
-  expect(postingRules(pr, { ...accounts, startsInLastHour: undefined })).toMatchObject({ is: "wait" });
+  expect(originOf(pr, { ...code, authors: [trusted], posting: { accounts } }).origin.text).toEqual(
+    [],
+  );
+  expect(postingRules({ ...pr, texts: [mixed] }, accounts)).toMatchObject({
+    is: "wait",
+    texts: [mixed],
+  });
+  expect(postingRules(pr, { ...accounts, startsInLastHour: undefined })).toMatchObject({
+    is: "wait",
+  });
 });
 
 test("the push brake requires a known branch count and still uses normal trust rules", () => {
-  const push = eventOf("github", gh("push"), { ...ghBase, ref: "refs/heads/fix/clock", after: commit });
+  const push = eventOf("github", gh("push"), {
+    ...ghBase,
+    ref: "refs/heads/fix/clock",
+    after: commit,
+  });
   for (const startsInLastHour of [undefined, -1, 1.5, 6, 7]) {
     expect(postingRules(push, { startsInLastHour }).is).toBe("wait");
   }
@@ -334,12 +745,21 @@ test("a GitLab label update retains evidence of simultaneous text edits", () => 
   const event = eventOf("gitlab", gl("Issue Hook"), {
     ...glBase,
     object_kind: "issue",
-    object_attributes: { ...glIssue, action: "update", last_edited_by_id: 20, last_edited_at: "a strange date" },
+    object_attributes: {
+      ...glIssue,
+      action: "update",
+      last_edited_by_id: 20,
+      last_edited_at: "a strange date",
+    },
     changes: { labels: glChange, description: { previous: "Old", current: glIssue.description } },
   });
   expect(event.kind).toBe("label");
   expect(event.ownTexts).toEqual([]);
-  expect(event.texts.find((item) => item.name === "body")).toMatchObject({ authorId: 11, lastEditorId: 20, edited: true });
+  expect(event.texts.find((item) => item.name === "body")).toMatchObject({
+    authorId: 11,
+    lastEditorId: 20,
+    edited: true,
+  });
   expect(trust(event, { checkout: "none", authors: [trusted] })).toBe("untrusted");
   const authors: AuthorAnswer[] = [trusted, { id: 20, permission: "write" }];
   expect(trust(event, { checkout: "none", authors })).toBe("untrusted");
@@ -348,9 +768,17 @@ test("a GitLab label update retains evidence of simultaneous text edits", () => 
 
 test("discussion and diff comment IDs are separate GitHub object namespaces", () => {
   const payload = { ...ghBase, action: "created", comment: ghComment };
-  const discussion = eventOf("github", gh("issue_comment"), { ...payload, issue: { ...ghIssue, pull_request: { html_url: ghPR.html_url } } });
-  const diff = eventOf("github", gh("pull_request_review_comment"), { ...payload, pull_request: ghPR });
-  expect(startKeysOf("trigger", discussion).objectVersion).not.toBe(startKeysOf("trigger", diff).objectVersion);
+  const discussion = eventOf("github", gh("issue_comment"), {
+    ...payload,
+    issue: { ...ghIssue, pull_request: { html_url: ghPR.html_url } },
+  });
+  const diff = eventOf("github", gh("pull_request_review_comment"), {
+    ...payload,
+    pull_request: ghPR,
+  });
+  expect(startKeysOf("trigger", discussion).objectVersion).not.toBe(
+    startKeysOf("trigger", diff).objectVersion,
+  );
 });
 
 test("a GitLab text edit identifies the editor only for the changed field", () => {
@@ -358,7 +786,12 @@ test("a GitLab text edit identifies the editor only for the changed field", () =
     eventOf("gitlab", gl("Merge Request Hook"), {
       ...glBase,
       object_kind: "merge_request",
-      object_attributes: { ...glMR, action: "update", last_edited_by_id: editor, last_edited_at: updated },
+      object_attributes: {
+        ...glMR,
+        action: "update",
+        last_edited_by_id: editor,
+        last_edited_at: updated,
+      },
       changes: { [field]: { previous: "Old", current: glMR[field] } },
     });
   const first = update("title", 20);
@@ -369,7 +802,9 @@ test("a GitLab text edit identifies the editor only for the changed field", () =
   expect(trust(first, answers)).toBe("untrusted");
   expect(trust(later, answers)).toBe("untrusted");
   expect(trust(later, { ...answers, lastEditors: { title: 20 } })).toBe("untrusted");
-  expect(postingRules(later, { shared: [20], mappedTexts: later.texts, lastEditors: { title: 20 } })).toMatchObject({ is: "wait", texts: [later.texts[0]] });
+  expect(
+    postingRules(later, { shared: [20], mappedTexts: later.texts, lastEditors: { title: 20 } }),
+  ).toMatchObject({ is: "wait", texts: [later.texts[0]] });
 });
 
 test("the brake applies to mapped PR updates after confirmation", () => {
@@ -378,26 +813,58 @@ test("the brake applies to mapped PR updates after confirmation", () => {
     object_kind: "merge_request",
     object_attributes: { ...glMR, action: "update", oldrev: "b".repeat(40) },
   });
-  const confirmed = { provider: event.provider, repositoryId: event.repository.id, deliveryId: event.deliveryId, texts: event.texts };
-  const accounts = { shared: [11], mappedTexts: inputsOf({ title: "pr.title" }, event).texts, startsInLastHour: 50 };
+  const confirmed = {
+    provider: event.provider,
+    repositoryId: event.repository.id,
+    deliveryId: event.deliveryId,
+    texts: event.texts,
+  };
+  const accounts = {
+    shared: [11],
+    mappedTexts: inputsOf({ title: "pr.title" }, event).texts,
+    startsInLastHour: 50,
+  };
   expect(postingRules(event, accounts)).toMatchObject({ is: "wait", texts: event.texts });
-  expect(postingRules(event, accounts, confirmed)).toMatchObject({ is: "wait", texts: [], because: expect.stringContaining("Six runs") });
+  expect(postingRules(event, accounts, confirmed)).toMatchObject({
+    is: "wait",
+    texts: [],
+    because: expect.stringContaining("Six runs"),
+  });
   expect(postingRules(event, { ...accounts, startsInLastHour: 5 }, confirmed).is).toBe("continue");
 });
 
 test("GitHub synchronize uses the same exact editor answers for posting and trust", () => {
-  const event = eventOf("github", gh("pull_request"), { ...ghBase, action: "synchronize", pull_request: ghPR });
+  const event = eventOf("github", gh("pull_request"), {
+    ...ghBase,
+    action: "synchronize",
+    pull_request: ghPR,
+  });
   const accounts = { shared: [20], mappedTexts: [], startsInLastHour: 1 };
   expect(postingRules(event, accounts)).toMatchObject({ is: "wait", texts: event.texts });
   const lastEditors = { title: null, body: 12 };
-  expect(postingRules(event, { ...accounts, lastEditors })).toEqual({ is: "continue", withheld: [] });
-  expect(trust(event, { ...code, authors: [trusted, { id: 12, permission: "write" }], lastEditors, posting: { accounts } })).toBe("trusted");
-  expect(postingRules(event, { ...accounts, lastEditors: { ...lastEditors, body: 20 } })).toMatchObject({ is: "wait", texts: [event.texts[1]] });
+  expect(postingRules(event, { ...accounts, lastEditors })).toEqual({
+    is: "continue",
+    withheld: [],
+  });
+  expect(
+    trust(event, {
+      ...code,
+      authors: [trusted, { id: 12, permission: "write" }],
+      lastEditors,
+      posting: { accounts },
+    }),
+  ).toBe("trusted");
+  expect(
+    postingRules(event, { ...accounts, lastEditors: { ...lastEditors, body: 20 } }),
+  ).toMatchObject({ is: "wait", texts: [event.texts[1]] });
 });
 
 test("a GitHub discussion comment can use a resolved PR branch, and issue comments need no checkout commit", () => {
   const payload = { ...ghBase, action: "created", comment: ghComment };
-  const event = eventOf("github", gh("issue_comment"), { ...payload, issue: { ...ghIssue, pull_request: { html_url: ghPR.html_url } } });
+  const event = eventOf("github", gh("issue_comment"), {
+    ...payload,
+    issue: { ...ghIssue, pull_request: { html_url: ghPR.html_url } },
+  });
   const filter = { branches: ["fix/*"], commentBeginsWith: "/review" };
   expect(event.needsBranch).toBe(true);
   expect(matches(filter, event)).toBe(false);
@@ -411,9 +878,24 @@ test("a GitHub discussion comment can use a resolved PR branch, and issue commen
 });
 
 test("the second key distinguishes actions and added labels even within one second", () => {
-  const key = (action: string, name = "urgent") => startKeysOf("trigger", eventOf("github", gh("pull_request"), { ...ghBase, action, pull_request: ghPR, label: { name } })).objectVersion;
-  expect(new Set([key("labeled"), key("labeled", "ready"), key("synchronize"), key("closed")]).size).toBe(4);
-  const closed = eventOf("github", gh("pull_request"), { ...ghBase, action: "closed", pull_request: ghPR });
+  const key = (action: string, name = "urgent") =>
+    startKeysOf(
+      "trigger",
+      eventOf("github", gh("pull_request"), {
+        ...ghBase,
+        action,
+        pull_request: ghPR,
+        label: { name },
+      }),
+    ).objectVersion;
+  expect(
+    new Set([key("labeled"), key("labeled", "ready"), key("synchronize"), key("closed")]).size,
+  ).toBe(4);
+  const closed = eventOf("github", gh("pull_request"), {
+    ...ghBase,
+    action: "closed",
+    pull_request: ghPR,
+  });
   expect(matches({ kinds: ["pr"], actions: ["opened", "updated"] }, closed)).toBe(false);
   expect(matches({ actions: ["closed"] }, closed)).toBe(true);
 });
@@ -434,7 +916,11 @@ test("GitLab webhook and API versions agree despite differences in timestamp pre
 });
 
 test("GitLab ignores metadata-only MR updates and unsupported work items", () => {
-  for (const changes of [undefined, { labels: { previous: glChange.current, current: glChange.previous } }, { title: { previous: glMR.title, current: glMR.title } }]) {
+  for (const changes of [
+    undefined,
+    { labels: { previous: glChange.current, current: glChange.previous } },
+    { title: { previous: glMR.title, current: glMR.title } },
+  ]) {
     expect(
       readEvent("gitlab", gl("Merge Request Hook"), {
         ...glBase,
@@ -445,7 +931,12 @@ test("GitLab ignores metadata-only MR updates and unsupported work items", () =>
     ).toMatchObject({ ok: true, value: { is: "ignored" } });
   }
   for (const type of ["Task", "Incident"]) {
-    expect(readEvent("gitlab", gl("Issue Hook"), { object_kind: "work_item", object_attributes: { type } })).toMatchObject({
+    expect(
+      readEvent("gitlab", gl("Issue Hook"), {
+        object_kind: "work_item",
+        object_attributes: { type },
+      }),
+    ).toMatchObject({
       ok: true,
       value: { is: "ignored" },
     });
@@ -453,12 +944,20 @@ test("GitLab ignores metadata-only MR updates and unsupported work items", () =>
 });
 
 test("review recovery waits for an actual update version", () => {
-  const review = (action: string) => eventOf("github", gh("pull_request_review"), { ...ghBase, action, pull_request: ghPR, review: ghReview });
+  const review = (action: string) =>
+    eventOf("github", gh("pull_request_review"), {
+      ...ghBase,
+      action,
+      pull_request: ghPR,
+      review: ghReview,
+    });
   expect(review("submitted").submittedAt).toBe(updated);
   expect(startKeysOf("trigger", review("submitted")).objectVersion).toBeDefined();
   for (const action of ["edited", "dismissed"]) {
     expect(startKeysOf("trigger", review(action))).toMatchObject({ holdRecovery: true });
-    expect(startKeysOf("trigger", review(action), "2026-03-02T13:00:02Z").objectVersion).toBeDefined();
+    expect(
+      startKeysOf("trigger", review(action), "2026-03-02T13:00:02Z").objectVersion,
+    ).toBeDefined();
   }
   const approval = eventOf("gitlab", gl("Merge Request Hook"), {
     ...glBase,
@@ -475,13 +974,29 @@ test("withheld shared text never counts against trust, while the starter and map
   const accounts = { shared: [11], mappedTexts: [], startsInLastHour: 0 };
   expect(postingRules(event, accounts)).toMatchObject({ is: "continue", withheld: event.texts });
   for (const permission of ["read", "bot", "unknown"] as const) {
-    expect(trust(event, { ...code, authors: [colleague, { id: 11, permission }], posting: { accounts } })).toBe("trusted");
-    expect(trust(event, { ...code, authors: [{ id: 12, permission }, trusted], posting: { accounts } })).toBe("untrusted");
+    expect(
+      trust(event, {
+        ...code,
+        authors: [colleague, { id: 11, permission }],
+        posting: { accounts },
+      }),
+    ).toBe("trusted");
+    expect(
+      trust(event, { ...code, authors: [{ id: 12, permission }, trusted], posting: { accounts } }),
+    ).toBe("untrusted");
   }
   const mapped = { ...accounts, mappedTexts: event.texts };
-  expect(trust(event, { ...code, authors: [colleague], posting: { accounts: mapped } })).toBe("untrusted");
-  expect(originOf(event, { ...code, authors: [colleague, trusted], posting: { accounts: mapped } }).origin.text).toHaveLength(2);
-  expect(originOf({ ...comment, kind: "push" }, { ...code, authors: [trusted], posting: { accounts } }).origin.text).toHaveLength(comment.texts.length);
+  expect(trust(event, { ...code, authors: [colleague], posting: { accounts: mapped } })).toBe(
+    "untrusted",
+  );
+  expect(
+    originOf(event, { ...code, authors: [colleague, trusted], posting: { accounts: mapped } })
+      .origin.text,
+  ).toHaveLength(2);
+  expect(
+    originOf({ ...comment, kind: "push" }, { ...code, authors: [trusted], posting: { accounts } })
+      .origin.text,
+  ).toHaveLength(comment.texts.length);
 });
 
 test("GitLab issue comments can supply the parent URL through the note anchor", () => {
@@ -490,11 +1005,21 @@ test("GitLab issue comments can supply the parent URL through the note anchor", 
 });
 
 test("repository and subject URLs require a well-formed host and optional port", () => {
-  for (const bad of ["https://:/repo", "https://forge.example:/repo", "https://forge.example:65536/repo", "https://forge..example/repo", "https://[123]/repo"]) {
+  for (const bad of [
+    "https://:/repo",
+    "https://forge.example:/repo",
+    "https://forge.example:65536/repo",
+    "https://forge..example/repo",
+    "https://[123]/repo",
+  ]) {
     const headers = gh("pull_request");
     const body = { ...ghBase, action: "opened", pull_request: ghPR };
-    expect(readEvent("github", headers, { ...body, repository: { id: 73, html_url: bad } })).toMatchObject({ ok: false });
-    expect(readEvent("github", headers, { ...body, pull_request: { ...ghPR, html_url: bad } })).toMatchObject({ ok: false });
+    expect(
+      readEvent("github", headers, { ...body, repository: { id: 73, html_url: bad } }),
+    ).toMatchObject({ ok: false });
+    expect(
+      readEvent("github", headers, { ...body, pull_request: { ...ghPR, html_url: bad } }),
+    ).toMatchObject({ ok: false });
   }
   const local = "http://[2001:db8::1]:8080/imaginary/clockwork";
   expect(

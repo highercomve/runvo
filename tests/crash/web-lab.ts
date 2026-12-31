@@ -5,7 +5,8 @@ import { makeClient } from "../../packages/client/src";
 import { bunPlatform } from "../../packages/client/src/bun";
 import { docker, Lab, until, value } from "./lab";
 
-export const waitForRelease = "while [ ! -f /workspace/c1-release ]; do sleep 0.1; done; rm /workspace/c1-release";
+export const waitForRelease =
+  "while [ ! -f /workspace/c1-release ]; do sleep 0.1; done; rm /workspace/c1-release";
 
 export class WebLab extends Lab {
   protected address = "";
@@ -15,7 +16,10 @@ export class WebLab extends Lab {
   readonly launches: { execution: string; owner: string; generation: number }[] = [];
   readonly runnerCalls: string[] = [];
   private runnerRelay?: Bun.Server<undefined>;
-  runnerReply: (path: string, forward: () => Promise<Response>) => Promise<Response> = (_, forward) => forward();
+  runnerReply: (path: string, forward: () => Promise<Response>) => Promise<Response> = (
+    _,
+    forward,
+  ) => forward();
   private readonly platform = bunPlatform({ server: "http://localhost", keepIn: this.keepIn });
   readonly client = makeClient("http://localhost", {
     ...this.platform,
@@ -26,7 +30,11 @@ export class WebLab extends Lab {
       let body = options.body;
       if (body) {
         const request = JSON.parse(body);
-        if (process.env.RUNVO_C1_MUTATION === "request-id" && url.pathname === "/api/start.now" && this.writes.some((write) => write.path === url.pathname)) {
+        if (
+          process.env.RUNVO_C1_MUTATION === "request-id" &&
+          url.pathname === "/api/start.now" &&
+          this.writes.some((write) => write.path === url.pathname)
+        ) {
           request.request = Bun.randomUUIDv7();
           body = JSON.stringify(request);
         }
@@ -57,10 +65,21 @@ export class WebLab extends Lab {
           const [{ execution, owner, generation }] = JSON.parse(body);
           this.launches.push({ execution, owner, generation });
         }
-        return this.runnerReply(path, () => fetch(`http://runner${path}`, { unix: this.socket, method: "POST", body, keepalive: false }));
+        return this.runnerReply(path, () =>
+          fetch(`http://runner${path}`, {
+            unix: this.socket,
+            method: "POST",
+            body,
+            keepalive: false,
+          }),
+        );
       },
     });
-    const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(null) });
+    const reservation = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(null),
+    });
     const port = String(reservation.port);
     await reservation.stop(true);
     const job = this.launchProgram("server", "tests/crash/server.ts", [], {
@@ -73,11 +92,15 @@ export class WebLab extends Lab {
     });
     this.address = `http://127.0.0.1:${port}`;
     await until("server listener", async () => {
-      if (job.exitCode !== null || job.signalCode !== null) throw new Error((await this.outcome("server")).err || "Server exited during startup.");
-      const response = await fetch(`${this.address}/api/system.status`, { signal: AbortSignal.timeout(1_000) }).catch(() => undefined);
+      if (job.exitCode !== null || job.signalCode !== null)
+        throw new Error((await this.outcome("server")).err || "Server exited during startup.");
+      const response = await fetch(`${this.address}/api/system.status`, {
+        signal: AbortSignal.timeout(1_000),
+      }).catch(() => undefined);
       return response && (locked || response.ok) ? true : undefined;
     });
-    if (!locked && !this.cookie) value(await this.client.session.signIn({ password: "C1 disposable owner password" }));
+    if (!locked && !this.cookie)
+      value(await this.client.session.signIn({ password: "C1 disposable owner password" }));
   }
   override async close() {
     await this.runnerRelay?.stop(true);
@@ -88,7 +111,10 @@ export class WebLab extends Lab {
   }
   async pipeline(steps: string, extra = "") {
     const project = await this.call("project.save", { name: "C1" });
-    const saved = await this.call("pipeline.save", { project: project.id, yaml: `version: 1\nname: C1\n${extra}steps:\n${steps}` });
+    const saved = await this.call("pipeline.save", {
+      project: project.id,
+      yaml: `version: 1\nname: C1\n${extra}steps:\n${steps}`,
+    });
     await until("local image approved", async () => {
       const { images } = await this.call("pipeline.get", { id: saved.id });
       const failed = images.find((image) => image.state === "failed");
@@ -100,14 +126,22 @@ export class WebLab extends Lab {
   async release(execution: string | undefined) {
     if (!execution) throw new Error("The runner did not expose an execution.");
     await until("the script workspace", async () => {
-      const [container] = await this.detached("container", ["--filter", `label=runvo.execution=${execution}`, "--filter", "status=running"]);
+      const [container] = await this.detached("container", [
+        "--filter",
+        `label=runvo.execution=${execution}`,
+        "--filter",
+        "status=running",
+      ]);
       if (!container) return undefined;
       await docker("exec", "--user", "1000:1000", container, "touch", "/workspace/c1-release");
       return true;
     });
   }
   downloadWorkspace(run: RunId, attempt: string) {
-    return fetch(`${this.address}/api/workspace/${run}/${attempt}`, { headers: { cookie: this.cookie }, signal: AbortSignal.timeout(20_000) });
+    return fetch(`${this.address}/api/workspace/${run}/${attempt}`, {
+      headers: { cookie: this.cookie },
+      signal: AbortSignal.timeout(20_000),
+    });
   }
   get(run: RunId) {
     return this.call("run.get", { id: run });
@@ -129,7 +163,11 @@ export class WebLab extends Lab {
     return this.call("run.press", { id: run, button, step, basis });
   }
   startsOf(run: RunId, step: StepName) {
-    const executions = new Set(this.launches.filter(({ owner }) => owner === `${run}/${step}`).map(({ execution }) => execution));
+    const executions = new Set(
+      this.launches
+        .filter(({ owner }) => owner === `${run}/${step}`)
+        .map(({ execution }) => execution),
+    );
     return this.starts.filter((execution) => executions.has(execution));
   }
 }

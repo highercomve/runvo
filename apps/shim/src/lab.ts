@@ -1,4 +1,5 @@
-// For tests: the shim as its own program that can be killed, with the fake `claude`, and only with processes that this test started.
+// For tests: the shim as its own program that can be killed, with the fake `claude`, and only with
+// processes that this test started.
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { drivers } from "@runvo/agents/drivers";
@@ -10,9 +11,18 @@ import { spawnWith } from "./spawn";
 const folder = process.env.LAB ?? "";
 const shimFolder = process.env.LAB_SHIM_FOLDER ?? join(folder, "shim");
 const home = process.env.LAB_AGENT_HOME ?? join(folder, "home");
-const fake = (cli: string) => join(import.meta.dir, `../../../packages/agents/src/${cli}/fake-${cli}.ts`);
+
+const fake = (cli: string) =>
+  join(import.meta.dir, `../../../packages/agents/src/${cli}/fake-${cli}.ts`);
+
 /** Stands for the program that changes the user, and writes down what it could see. */
-const changeUser = ["sh", "-c", 'cat /proc/$$/environ /proc/$$/cmdline > "$LAB/changer"; exec "$@"', "sh"];
+const changeUser = [
+  "sh",
+  "-c",
+  'cat /proc/$$/environ /proc/$$/cmdline > "$LAB/changer"; exec "$@"',
+  "sh",
+];
+
 /** A CLI that takes its time to end when it is asked to. */
 const slow = process.env.LAB_SLOW ? ["sh", "-c", 'trap "" TERM; "$0" "$@"; exit $?'] : [];
 const mark = `LAB_AGENT=${folder}\0`;
@@ -28,6 +38,7 @@ onPoint((point) => {
 const secrets = join(folder, "secret-files");
 const uid = process.getuid?.();
 if (uid !== undefined && !existsSync(secrets)) mkdirSync(secrets, { mode: 0o711 });
+
 const shim = startShim({
   ...(uid !== undefined && { secretFiles: { folder: secrets, user: uid } }),
   folder: shimFolder,
@@ -42,15 +53,25 @@ const shim = startShim({
             const started = await claude.start(options);
             if (!started.ok) return started;
             const hang = () => new Promise<never>(() => {});
-            return ok({ ...started.value, ...(stalled === "close" ? { close: hang } : { saved: hang }) });
+            return ok({
+              ...started.value,
+              ...(stalled === "close" ? { close: hang } : { saved: hang }),
+            });
           },
         },
       }
     : drivers,
   spawn(command, { cwd, env, helper, path }) {
     const cli = command[0] ?? "";
-    const argv = process.env.LAB_SILENT ? ["sleep", "600"] : ["claude", "codex", "agy"].includes(cli) ? [...slow, process.execPath, fake(cli), ...command.slice(1)] : command;
-    const hold = helper && process.env.LAB_HOLD_READER ? ["sh", "-c", 'while [ ! -f "$LAB/read-now" ]; do sleep 0.01; done; exec "$@"', "sh"] : [];
+    const argv = process.env.LAB_SILENT
+      ? ["sleep", "600"]
+      : ["claude", "codex", "agy"].includes(cli)
+        ? [...slow, process.execPath, fake(cli), ...command.slice(1)]
+        : command;
+    const hold =
+      helper && process.env.LAB_HOLD_READER
+        ? ["sh", "-c", 'while [ ! -f "$LAB/read-now" ]; do sleep 0.01; done; exec "$@"', "sh"]
+        : [];
     return spawnWith(changeUser)([...hold, ...argv], {
       cwd: cli === "agy" && cwd === "/opt/runvo/start" ? join(folder, "workspace") : cwd,
       path,

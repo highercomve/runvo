@@ -19,12 +19,24 @@ export function StepInDoubt({
   actions(ready: boolean): ReactNode;
 }) {
   const hasAnswer = items.some(({ kind }) => kind === "answer");
-  const view = useWatch(() => (hasAnswer && attempt ? client.watch("run.given", { id: run, attempt }) : undefined), [client, run, attempt, hasAnswer]);
+  const view = useWatch(
+    () => (hasAnswer && attempt ? client.watch("run.given", { id: run, attempt }) : undefined),
+    [client, run, attempt, hasAnswer],
+  );
   const text = view.is === "ready" && view.value.type === "agent" ? view.value.text : undefined;
-  const answers = text?.state === "recorded" ? text.messages.filter((message) => message.inDoubt) : [];
+  const answers =
+    text?.state === "recorded" ? text.messages.filter((message) => message.inDoubt) : [];
   const other = items.filter((item) => item.kind !== "answer");
   return (
-    <section className="rounded-lg border p-4 space-y-2" aria-label="In doubt" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+    <section
+      className="rounded-lg border p-4 space-y-2"
+      aria-label="In doubt"
+      style={{
+        backgroundColor: "var(--asks-soft)",
+        borderColor: "var(--asks)",
+        color: "var(--asks-ink)",
+      }}
+    >
       <h3 className="text-sm font-bold">What may already have happened</h3>
       {hasAnswer && !answers.length && (
         <p className="text-sm" role="status">

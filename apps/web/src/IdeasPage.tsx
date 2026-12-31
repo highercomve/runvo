@@ -16,23 +16,60 @@ import {
   pipelineText,
   type RunId,
 } from "@runvo/core";
-import { collectInputValues, formatDuration, ideaInputValues, memoryBasis, memoryFields, openMemoryReview, safeHref, showHiddenChars } from "@runvo/screens";
+import {
+  collectInputValues,
+  formatDuration,
+  ideaInputValues,
+  memoryBasis,
+  memoryFields,
+  openMemoryReview,
+  safeHref,
+  showHiddenChars,
+} from "@runvo/screens";
 import { useEffect, useId, useRef, useState } from "react";
-import { CheckingBanner, PageShell, ProblemsList, StateBadge, useStartChecking } from "./components";
+import {
+  CheckingBanner,
+  PageShell,
+  ProblemsList,
+  StateBadge,
+  useStartChecking,
+} from "./components";
 import { EntryDetails, ideaAnswerLabels, MemoryFields, time } from "./MemoriesPage";
 import { useWatch, useWatched } from "./useScreen";
 
-const columns = { suggested: "Suggested", approved: "Approved", building: "Being built", done: "Done", rejected: "Rejected" };
+const columns = {
+  suggested: "Suggested",
+  approved: "Approved",
+  building: "Being built",
+  done: "Done",
+  rejected: "Rejected",
+};
 
 type Context = { client: Client; onRun: (run: RunId) => void };
 
-function ChoosePipeline({ client, scope, pipeline, pick }: { client: Client; scope: ProjectId | null; pipeline?: PipelineId; pick: (id?: PipelineId) => void }) {
+function ChoosePipeline({
+  client,
+  scope,
+  pipeline,
+  pick,
+}: {
+  client: Client;
+  scope: ProjectId | null;
+  pipeline?: PipelineId;
+  pick: (id?: PipelineId) => void;
+}) {
   const pickerId = useId();
   const [project, setProject] = useState<ProjectId>();
   const [next, setNext] = useState<string>();
   const target = scope ?? project;
-  const projects = useWatch(() => (scope ? undefined : client.watch("project.list", {})), [client, scope]);
-  const pipelines = useWatch(() => (target ? client.watch("pipeline.list", { project: target, next }) : undefined), [client, target, next]);
+  const projects = useWatch(
+    () => (scope ? undefined : client.watch("project.list", {})),
+    [client, scope],
+  );
+  const pipelines = useWatch(
+    () => (target ? client.watch("pipeline.list", { project: target, next }) : undefined),
+    [client, target, next],
+  );
   return (
     <div className="space-y-2">
       {!scope && (
@@ -62,7 +99,12 @@ function ChoosePipeline({ client, scope, pipeline, pick }: { client: Client; sco
       {target && (
         <div>
           <label htmlFor={`${pickerId}-pipeline`}>Pipeline</label>
-          <select id={`${pickerId}-pipeline`} className="input block w-full" value={pipeline ?? ""} onChange={(event) => pick(id<"pipeline">().safeParse(event.target.value).data)}>
+          <select
+            id={`${pickerId}-pipeline`}
+            className="input block w-full"
+            value={pipeline ?? ""}
+            onChange={(event) => pick(id<"pipeline">().safeParse(event.target.value).data)}
+          >
             <option value="">Choose a pipeline</option>
             {pipelines.is === "ready" &&
               pipelines.value.items.map(({ id, name }) => (
@@ -73,7 +115,9 @@ function ChoosePipeline({ client, scope, pipeline, pick }: { client: Client; sco
           </select>
         </div>
       )}
-      {pipelines.is === "ready" && pipelines.value.items.length === 0 && <p>No pipelines in this project.</p>}
+      {pipelines.is === "ready" && pipelines.value.items.length === 0 && (
+        <p>No pipelines in this project.</p>
+      )}
       {target && pipelines.is === "loading" && <p role="status">Loading pipelines…</p>}
       {pipelines.is === "failed" && <ProblemsList problems={pipelines.problems} />}
       {next && (
@@ -104,7 +148,19 @@ function ChoosePipeline({ client, scope, pipeline, pick }: { client: Client; sco
   );
 }
 
-function StartInputs({ client, onRun, idea, pipeline, version, rules }: Context & { idea: Idea; pipeline: PipelineId; version: number; rules: Record<string, InputRule> }) {
+function StartInputs({
+  client,
+  onRun,
+  idea,
+  pipeline,
+  version,
+  rules,
+}: Context & {
+  idea: Idea;
+  pipeline: PipelineId;
+  version: number;
+  rules: Record<string, InputRule>;
+}) {
   const [values, setValues] = useState(() => ideaInputValues(rules, idea));
   const [problems, setProblems] = useState<Problem[]>([]);
   const [busy, setBusy] = useState(false);
@@ -119,7 +175,12 @@ function StartInputs({ client, onRun, idea, pipeline, version, rules }: Context 
     setProblems([]);
     check.clearError();
     try {
-      const result = await client.call("knowledge.idea_start", { id: idea.id, pipeline, inputs: inputs.value, version });
+      const result = await client.call("knowledge.idea_start", {
+        id: idea.id,
+        pipeline,
+        inputs: inputs.value,
+        version,
+      });
       if (!result.ok) setProblems(result.problems);
       else if (result.value.run) onRun(result.value.run);
       else if (result.value.checking) check.start(result.value.checking);
@@ -136,9 +197,21 @@ function StartInputs({ client, onRun, idea, pipeline, version, rules }: Context 
             {rule.required && " (required)"}
           </label>
           {rule.type === "boolean" ? (
-            <input id={`${inputId}-${name}`} type="checkbox" className="ml-2 w-5 h-5" checked={Boolean(values[name])} onChange={(event) => setValues({ ...values, [name]: event.target.checked })} />
+            <input
+              id={`${inputId}-${name}`}
+              type="checkbox"
+              className="ml-2 w-5 h-5"
+              checked={Boolean(values[name])}
+              onChange={(event) => setValues({ ...values, [name]: event.target.checked })}
+            />
           ) : rule.type === "string" ? (
-            <textarea id={`${inputId}-${name}`} className="input block w-full" rows={2} value={String(values[name] ?? "")} onChange={(event) => setValues({ ...values, [name]: event.target.value })} />
+            <textarea
+              id={`${inputId}-${name}`}
+              className="input block w-full"
+              rows={2}
+              value={String(values[name] ?? "")}
+              onChange={(event) => setValues({ ...values, [name]: event.target.value })}
+            />
           ) : (
             <input
               id={`${inputId}-${name}`}
@@ -153,8 +226,20 @@ function StartInputs({ client, onRun, idea, pipeline, version, rules }: Context 
       ))}
       {Object.keys(rules).length === 0 && <p>This pipeline has no inputs.</p>}
       {problems.length > 0 && <ProblemsList problems={problems} />}
-      <CheckingBanner checking={check.checking} offline={check.offline} reason={check.reason} error={check.error} onStop={() => check.stop()} onRetry={() => check.clearError()} />
-      <button type="button" className="btn btn-primary" disabled={busy || check.checking} onClick={() => void start()}>
+      <CheckingBanner
+        checking={check.checking}
+        offline={check.offline}
+        reason={check.reason}
+        error={check.error}
+        onStop={() => check.stop()}
+        onRetry={() => check.clearError()}
+      />
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={busy || check.checking}
+        onClick={() => void start()}
+      >
         {check.waitingStopped ? "Look again" : "Start run"}
       </button>
     </div>
@@ -163,8 +248,12 @@ function StartInputs({ client, onRun, idea, pipeline, version, rules }: Context 
 
 function IdeaStart({ client, idea, onRun }: Context & { idea: Idea }) {
   const [pipeline, pick] = useState<PipelineId>();
-  const selected = useWatch(() => (pipeline ? client.watch("pipeline.get", { id: pipeline }) : undefined), [client, pipeline]);
-  const saved = selected.is === "ready" && selected.value.id === pipeline ? selected.value : undefined;
+  const selected = useWatch(
+    () => (pipeline ? client.watch("pipeline.get", { id: pipeline }) : undefined),
+    [client, pipeline],
+  );
+  const saved =
+    selected.is === "ready" && selected.value.id === pipeline ? selected.value : undefined;
   const parsed = saved && pipelineText.read(saved.yaml);
   return (
     <>
@@ -173,7 +262,15 @@ function IdeaStart({ client, idea, onRun }: Context & { idea: Idea }) {
       {selected.is === "failed" && <ProblemsList problems={selected.problems} />}
       {parsed && !parsed.ok && <ProblemsList problems={parsed.problems} />}
       {saved && parsed?.ok && (
-        <StartInputs key={`${saved.id}/${saved.version}`} client={client} onRun={onRun} idea={idea} pipeline={saved.id} version={saved.version} rules={parsed.value.inputs ?? {}} />
+        <StartInputs
+          key={`${saved.id}/${saved.version}`}
+          client={client}
+          onRun={onRun}
+          idea={idea}
+          pipeline={saved.id}
+          version={saved.version}
+          rules={parsed.value.inputs ?? {}}
+        />
       )}
     </>
   );
@@ -182,10 +279,18 @@ function IdeaStart({ client, idea, onRun }: Context & { idea: Idea }) {
 function percent(part: number, total: number) {
   return total ? `${Math.round((part * 1000) / total) / 10}%` : "—";
 }
+
 function duration(ms: number | null) {
   return ms === null ? "—" : formatDuration(0, ms);
 }
-function Comparison({ numbers, days }: { numbers: Operations["knowledge.idea_compare"]["out"]; days: number }) {
+
+function Comparison({
+  numbers,
+  days,
+}: {
+  numbers: Operations["knowledge.idea_compare"]["out"];
+  days: number;
+}) {
   const { before, after, enough, comparedMs } = numbers;
   const rows: [string, (value: IdeaNumbers) => string | number][] = [
     ["Runs", ({ runs }) => runs],
@@ -195,8 +300,14 @@ function Comparison({ numbers, days }: { numbers: Operations["knowledge.idea_com
   ];
   return (
     <>
-      {comparedMs < days * 86_400_000 && <p>The full period hasn’t passed since Done. Both sides cover the time elapsed since Done.</p>}
-      {!enough && <p role="status">Too few runs to tell. At least 5 runs are needed on each side.</p>}
+      {comparedMs < days * 86_400_000 && (
+        <p>
+          The full period hasn’t passed since Done. Both sides cover the time elapsed since Done.
+        </p>
+      )}
+      {!enough && (
+        <p role="status">Too few runs to tell. At least 5 runs are needed on each side.</p>
+      )}
       <table className="w-full text-sm text-left">
         <thead>
           <tr>
@@ -221,24 +332,53 @@ function Comparison({ numbers, days }: { numbers: Operations["knowledge.idea_com
   );
 }
 
-type Change = Extract<keyof Operations, "knowledge.idea_done" | "knowledge.idea_link" | "knowledge.idea_answer" | "knowledge.save" | "knowledge.decide">;
+type Change = Extract<
+  keyof Operations,
+  | "knowledge.idea_done"
+  | "knowledge.idea_link"
+  | "knowledge.idea_answer"
+  | "knowledge.save"
+  | "knowledge.decide"
+>;
+
 type WriteIdea = <A extends Change>(action: A, input: Operations[A]["in"]) => Promise<boolean>;
 
-function IdeaImpact({ client, idea, busy, write }: { client: Client; idea: Idea; busy: boolean; write: WriteIdea }) {
+function IdeaImpact({
+  client,
+  idea,
+  busy,
+  write,
+}: {
+  client: Client;
+  idea: Idea;
+  busy: boolean;
+  write: WriteIdea;
+}) {
   const [pipeline, pick] = useState<PipelineId>();
   const impactId = useId();
   const [days, setDays] = useState<7 | 14 | 30>(7);
   const [verdict, setVerdict] = useState<Operations["knowledge.idea_answer"]["in"]["verdict"]>();
   const [sentence, setSentence] = useState("");
   const [saved, setSaved] = useState(false);
-  const stats = useWatch(() => (pipeline ? client.watch("knowledge.idea_compare", { id: idea.id, pipeline, days }) : undefined), [client, idea.id, pipeline, days]);
+  const stats = useWatch(
+    () =>
+      pipeline
+        ? client.watch("knowledge.idea_compare", { id: idea.id, pipeline, days })
+        : undefined,
+    [client, idea.id, pipeline, days],
+  );
   return (
     <section className="space-y-3" aria-label="Did it help?">
       <h3 className="font-semibold">Did it help?</h3>
       <ChoosePipeline client={client} scope={idea.project} pipeline={pipeline} pick={pick} />
       <div>
         <label htmlFor={`${impactId}-days`}>Days on each side</label>
-        <select id={`${impactId}-days`} className="input block w-full" value={days} onChange={(event) => setDays(ideaDays.parse(Number(event.target.value)))}>
+        <select
+          id={`${impactId}-days`}
+          className="input block w-full"
+          value={days}
+          onChange={(event) => setDays(ideaDays.parse(Number(event.target.value)))}
+        >
           <option value={7}>7 days</option>
           <option value={14}>14 days</option>
           <option value={30}>30 days</option>
@@ -301,7 +441,19 @@ function IdeaImpact({ client, idea, busy, write }: { client: Client; idea: Idea;
   );
 }
 
-function RunChanges({ run, idea, onRun, write, busy }: { run: IdeaRun; idea: KnowledgeId; onRun: Context["onRun"]; write: WriteIdea; busy: boolean }) {
+function RunChanges({
+  run,
+  idea,
+  onRun,
+  write,
+  busy,
+}: {
+  run: IdeaRun;
+  idea: KnowledgeId;
+  onRun: Context["onRun"];
+  write: WriteIdea;
+  busy: boolean;
+}) {
   const [draft, setDraft] = useState<{ url: string; published?: string }>();
   const address = useRef<HTMLInputElement>(null);
   const editing = draft !== undefined;
@@ -333,7 +485,12 @@ function RunChanges({ run, idea, onRun, write, busy }: { run: IdeaRun; idea: Kno
             )}
             {merged && " · Merged"}{" "}
             {!editing && (
-              <button type="button" className="btn" aria-label={`Change request link ${showHiddenChars(url)}`} onClick={() => setDraft({ url, published })}>
+              <button
+                type="button"
+                className="btn"
+                aria-label={`Change request link ${showHiddenChars(url)}`}
+                onClick={() => setDraft({ url, published })}
+              >
                 Change link
               </button>
             )}
@@ -351,12 +508,27 @@ function RunChanges({ run, idea, onRun, write, busy }: { run: IdeaRun; idea: Kno
           className="space-y-2"
           onSubmit={async (event) => {
             event.preventDefault();
-            if (await write("knowledge.idea_link", { id: idea, run: run.id, change: draft.url, published: draft.published })) setDraft(undefined);
+            if (
+              await write("knowledge.idea_link", {
+                id: idea,
+                run: run.id,
+                change: draft.url,
+                published: draft.published,
+              })
+            )
+              setDraft(undefined);
           }}
         >
           <label className="block">
             Pull or merge request address
-            <input className="input block w-full" type="url" ref={address} maxLength={1000} value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} />
+            <input
+              className="input block w-full"
+              type="url"
+              ref={address}
+              maxLength={1000}
+              value={draft.url}
+              onChange={(event) => setDraft({ ...draft, url: event.target.value })}
+            />
           </label>
           <button className="btn" type="submit" disabled={busy}>
             Save link
@@ -370,7 +542,19 @@ function RunChanges({ run, idea, onRun, write, busy }: { run: IdeaRun; idea: Kno
   );
 }
 
-function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context & { idea?: Idea; entry: MemoryDetail; show: (id: KnowledgeId) => void; focusHeading: () => void }) {
+function IdeaDetail({
+  client,
+  onRun,
+  idea,
+  entry,
+  show,
+  focusHeading,
+}: Context & {
+  idea?: Idea;
+  entry: MemoryDetail;
+  show: (id: KnowledgeId) => void;
+  focusHeading: () => void;
+}) {
   const [review] = useState(() => openMemoryReview(client));
   const reviewing = useWatched(review);
   const [draft, setDraft] = useState<{ version: number; text: ReturnType<typeof memoryFields> }>();
@@ -415,7 +599,12 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
                 >
                   <label className="block">
                     Reason (optional)
-                    <textarea className="input block w-full" maxLength={4000} value={reviewing.reason} onChange={(event) => review.reason(event.target.value)} />
+                    <textarea
+                      className="input block w-full"
+                      maxLength={4000}
+                      value={reviewing.reason}
+                      onChange={(event) => review.reason(event.target.value)}
+                    />
                   </label>
                   <button className="btn btn-danger" type="submit" disabled={reviewing.busy}>
                     Reject idea
@@ -432,7 +621,11 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
                     void decide("approve");
                   }}
                 >
-                  <MemoryFields text={reviewing.editing.text} onChange={review.type} label="Idea text" />
+                  <MemoryFields
+                    text={reviewing.editing.text}
+                    onChange={review.type}
+                    label="Idea text"
+                  />
                   <button className="btn btn-primary" type="submit" disabled={reviewing.busy}>
                     Approve edited idea
                   </button>{" "}
@@ -442,13 +635,28 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
                 </form>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  <button className="btn btn-primary" type="button" disabled={reviewing.busy} onClick={() => void decide("approve")}>
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    disabled={reviewing.busy}
+                    onClick={() => void decide("approve")}
+                  >
                     Approve
                   </button>
-                  <button className="btn" type="button" disabled={reviewing.busy} onClick={() => review.edit(entry)}>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={reviewing.busy}
+                    onClick={() => review.edit(entry)}
+                  >
                     Edit and approve
                   </button>
-                  <button className="btn" type="button" disabled={reviewing.busy} onClick={() => review.reject([basis])}>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={reviewing.busy}
+                    onClick={() => review.reject([basis])}
+                  >
                     Reject
                   </button>
                 </div>
@@ -456,7 +664,14 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
             </div>
           )}
           {entry.state === "still_true" && (
-            <button type="button" className="btn" disabled={busy} onClick={() => void write("knowledge.decide", { items: [basis], decision: "still_true" })}>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                void write("knowledge.decide", { items: [basis], decision: "still_true" })
+              }
+            >
               Still true
             </button>
           )}
@@ -466,10 +681,23 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
                 className="space-y-2"
                 onSubmit={async (event) => {
                   event.preventDefault();
-                  if (await write("knowledge.save", { id: entry.id, basedOn: draft.version, project: entry.project, kind: entry.kind, entry: draft.text })) setDraft(undefined);
+                  if (
+                    await write("knowledge.save", {
+                      id: entry.id,
+                      basedOn: draft.version,
+                      project: entry.project,
+                      kind: entry.kind,
+                      entry: draft.text,
+                    })
+                  )
+                    setDraft(undefined);
                 }}
               >
-                <MemoryFields text={draft.text} onChange={(text) => setDraft({ ...draft, text })} label="Idea text" />
+                <MemoryFields
+                  text={draft.text}
+                  onChange={(text) => setDraft({ ...draft, text })}
+                  label="Idea text"
+                />
                 <button className="btn btn-primary" type="submit" disabled={busy}>
                   Save edit
                 </button>{" "}
@@ -478,21 +706,37 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
                 </button>
               </form>
             ) : (
-              <button className="btn" type="button" onClick={() => setDraft({ version: entry.version, text: memoryFields(entry) })}>
+              <button
+                className="btn"
+                type="button"
+                onClick={() => setDraft({ version: entry.version, text: memoryFields(entry) })}
+              >
                 Edit
               </button>
             ))}
           {entry.state === "in_use" && done === undefined && (
             <>
               <div className="flex flex-wrap gap-2">
-                <button className="btn btn-primary" type="button" aria-expanded={starting} onClick={() => setStarting(!starting)}>
+                <button
+                  className="btn btn-primary"
+                  type="button"
+                  aria-expanded={starting}
+                  onClick={() => setStarting(!starting)}
+                >
                   Start a pipeline with this
                 </button>
-                <button className="btn" type="button" disabled={busy} onClick={() => void markDone(idea.id, true)}>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void markDone(idea.id, true)}
+                >
                   Mark done
                 </button>
               </div>
-              {idea.runs.some((run) => run.changes.some(({ merged }) => merged)) && <p role="status">The connected request was merged. You can mark this idea done.</p>}
+              {idea.runs.some((run) => run.changes.some(({ merged }) => merged)) && (
+                <p role="status">The connected request was merged. You can mark this idea done.</p>
+              )}
               {starting && <IdeaStart client={client} idea={idea} onRun={onRun} />}
             </>
           )}
@@ -501,7 +745,12 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
               <p>
                 Done on <time dateTime={new Date(done).toISOString()}>{time(done)}</time>
               </p>
-              <button className="btn" type="button" disabled={busy} onClick={() => void markDone(idea.id, false)}>
+              <button
+                className="btn"
+                type="button"
+                disabled={busy}
+                onClick={() => void markDone(idea.id, false)}
+              >
                 Take back Done
               </button>
               <IdeaImpact key={done} client={client} idea={idea} busy={busy} write={write} />
@@ -511,7 +760,14 @@ function IdeaDetail({ client, onRun, idea, entry, show, focusHeading }: Context 
           {idea.runs.length ? (
             <ul className="space-y-3">
               {idea.runs.map((run) => (
-                <RunChanges key={run.id} idea={idea.id} run={run} onRun={onRun} write={write} busy={busy} />
+                <RunChanges
+                  key={run.id}
+                  idea={idea.id}
+                  run={run}
+                  onRun={onRun}
+                  write={write}
+                  busy={busy}
+                />
               ))}
             </ul>
           ) : (
@@ -540,7 +796,10 @@ export function IdeasPage({
   onKnowledge: () => void;
 }) {
   const board = useWatch(() => client.watch("knowledge.ideas", { project }), [client, project]);
-  const detail = useWatch(() => (picked ? client.watch("knowledge.get", { id: picked }) : undefined), [client, picked]);
+  const detail = useWatch(
+    () => (picked ? client.watch("knowledge.get", { id: picked }) : undefined),
+    [client, picked],
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   const cards = useRef(new Map<KnowledgeId, HTMLButtonElement>());
   const entry = detail.is === "ready" && detail.value.id === picked ? detail.value : undefined;
@@ -566,14 +825,20 @@ export function IdeasPage({
       <div className="space-y-4">
         <header>
           <h1 className="text-2xl font-bold">Ideas</h1>
-          <p className="text-sm text-[var(--muted)]">{project ? "Project ideas" : "Global ideas"}</p>
+          <p className="text-sm text-[var(--muted)]">
+            {project ? "Project ideas" : "Global ideas"}
+          </p>
         </header>
         {board.is === "loading" && <p role="status">Loading ideas…</p>}
         {board.is === "failed" && <ProblemsList problems={board.problems} />}
         {board.is === "ready" && (
           <section className="grid gap-3 lg:grid-cols-5" aria-label="Ideas board">
             {Object.entries(columns).map(([column, label]) => (
-              <section className="min-w-0 space-y-2" key={column} aria-labelledby={`ideas-${column}`}>
+              <section
+                className="min-w-0 space-y-2"
+                key={column}
+                aria-labelledby={`ideas-${column}`}
+              >
                 <h2 id={`ideas-${column}`} className="font-semibold">
                   {label}
                 </h2>
@@ -620,7 +885,17 @@ export function IdeasPage({
             </div>
             {!entry && detail.is === "loading" && <p role="status">Loading entry…</p>}
             {detail.is === "failed" && <ProblemsList problems={detail.problems} />}
-            {entry && <IdeaDetail key={entry.id} client={client} onRun={onRun} idea={idea} entry={entry} show={show} focusHeading={() => heading.current?.focus()} />}
+            {entry && (
+              <IdeaDetail
+                key={entry.id}
+                client={client}
+                onRun={onRun}
+                idea={idea}
+                entry={entry}
+                show={show}
+                focusHeading={() => heading.current?.focus()}
+              />
+            )}
           </section>
         )}
       </div>

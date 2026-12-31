@@ -18,7 +18,16 @@ import {
   type TimelineCall,
   type TimelineRow,
 } from "@runvo/screens";
-import { createContext, type ReactNode, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { CodeBlock, CopyButton, Diff, ShowAll } from "./CodeBlock";
 import { SafeMarkdown, Tick } from "./Markdown";
 
@@ -39,7 +48,12 @@ export type TurnView = {
   /** This device's clock is so far behind the server's. */
   ahead: number;
 };
-const Turn = createContext<TurnView>({ over: true, isOpen: () => undefined, toggle() {}, ahead: 0 });
+const Turn = createContext<TurnView>({
+  over: true,
+  isOpen: () => undefined,
+  toggle() {},
+  ahead: 0,
+});
 export const TurnProvider = Turn.Provider;
 
 /** What is open in a turn stays open wherever it moves. */
@@ -61,15 +75,26 @@ const PATHS: Record<CallIcon, string> = {
   plan: "M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M12 6h8M12 13h8M12 19h8",
   agent: "M12 4a4 4 0 100 8 4 4 0 000-8zM5 20c0-4 3-6 7-6s7 2 7 6",
   tool: "M14 6a4 4 0 005 5l-8 8a2 2 0 01-4-4l8-8zM19 11l1-4-3-3-3 2",
-  thinking: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z",
+  thinking:
+    "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z",
   message: "M4 5h16v11H9l-5 4z",
-  question: "M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1.200-1.500 2.500M12 17v.01",
+  question:
+    "M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1.200-1.500 2.500M12 17v.01",
   memory: "M6 3h12v18l-6-4-6 4z",
   error: "M12 3l10 18H2zM12 10v5M12 18v.01",
 };
 export function Icon({ name }: { name: CallIcon }) {
   return (
-    <svg className="call-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      className="call-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d={PATHS[name]} />
     </svg>
   );
@@ -93,12 +118,23 @@ export function Row({ row }: { row: TimelineRow }) {
   const { part, over, mail, appLink, card } = use(Turn);
   switch (row.is) {
     case "text":
-      return <SafeMarkdown text={row.markdown} webLinksOnly={!mail} appLink={appLink} writing={row.writing && !over} />;
+      return (
+        <SafeMarkdown
+          text={row.markdown}
+          webLinksOnly={!mail}
+          appLink={appLink}
+          writing={row.writing && !over}
+        />
+      );
     case "line":
       return <CallRow call={{ activity: row.activity, held: row.held, inside: [] }} />;
     case "calls": {
       const [only] = row.calls;
-      return row.calls.length === 1 && only ? <CallRow call={only} /> : <CallGroup name={row.key} calls={row.calls} />;
+      return row.calls.length === 1 && only ? (
+        <CallRow call={only} />
+      ) : (
+        <CallGroup name={row.key} calls={row.calls} />
+      );
     }
     case "plan":
       return <Plan items={row.items} />;
@@ -127,7 +163,15 @@ function CallGroup({ name, calls }: { name: string; calls: TimelineCall[] }) {
 }
 
 /** The line that stands for all of a group. */
-export function GroupLine({ name, calls, open }: { name: string; calls: TimelineCall[]; open: boolean }) {
+export function GroupLine({
+  name,
+  calls,
+  open,
+}: {
+  name: string;
+  calls: TimelineCall[];
+  open: boolean;
+}) {
   const { toggle, over, ahead } = use(Turn);
   const newest = over ? undefined : calls.findLast(({ activity }) => activity.status === "running");
   const failed = failedIn(calls);
@@ -135,37 +179,88 @@ export function GroupLine({ name, calls, open }: { name: string; calls: Timeline
   const end = Math.max(...calls.map(({ activity }) => activity.end ?? activity.begin));
   const line: CallLine = newest
     ? describeActivity(newest.activity, { held: !!newest.held })
-    : { icon: describeActivity((calls.at(-1) ?? { activity: { id: "", kind: "unknown", status: "done", title: "", begin } }).activity).icon, text: groupLine(calls), state: "done" };
+    : {
+        icon: describeActivity(
+          (
+            calls.at(-1) ?? {
+              activity: { id: "", kind: "unknown", status: "done", title: "", begin },
+            }
+          ).activity,
+        ).icon,
+        text: groupLine(calls),
+        state: "done",
+      };
   return (
     <LineButton
       line={line}
       open={open}
       press={() => toggle(name, !open)}
-      time={newest ? <Elapsed from={newest.activity.begin} ahead={ahead} /> : formatDuration(begin, end)}
+      time={
+        newest ? <Elapsed from={newest.activity.begin} ahead={ahead} /> : formatDuration(begin, end)
+      }
       note={failed ? `${failed} failed` : newest ? `${calls.length} calls` : undefined}
       bad={failed > 0 && !newest}
     />
   );
 }
 
-function LineButton({ line, open, press, time, note, bad }: { line: CallLine; open: boolean; press(): void; time?: ReactNode; note?: string; bad?: boolean }) {
-  const state = line.state === "left" ? "is-left" : line.state === "failed" || bad ? "is-failed" : line.state === "running" ? "is-running" : "";
+function LineButton({
+  line,
+  open,
+  press,
+  time,
+  note,
+  bad,
+}: {
+  line: CallLine;
+  open: boolean;
+  press(): void;
+  time?: ReactNode;
+  note?: string;
+  bad?: boolean;
+}) {
+  const state =
+    line.state === "left"
+      ? "is-left"
+      : line.state === "failed" || bad
+        ? "is-failed"
+        : line.state === "running"
+          ? "is-running"
+          : "";
   return (
-    <button type="button" className={`call-line ${line.icon === "thinking" ? "is-thinking" : ""} ${state}`} aria-expanded={open} title={line.whole} onClick={press}>
+    <button
+      type="button"
+      className={`call-line ${line.icon === "thinking" ? "is-thinking" : ""} ${state}`}
+      aria-expanded={open}
+      title={line.whole}
+      onClick={press}
+    >
       <Icon name={line.icon} />
       <span className="call-words">
         <span className="call-text">{line.text}</span>
         {line.added === undefined ? null : (
           <span className="call-counts">
-            <span className="is-added">+{line.added}</span> <span className="is-removed">−{line.removed}</span>
+            <span className="is-added">+{line.added}</span>{" "}
+            <span className="is-removed">−{line.removed}</span>
           </span>
         )}
-        {line.why ? <span className="call-why">{line.state === "failed" ? `Failed: ${line.why}` : line.why}</span> : null}
+        {line.why ? (
+          <span className="call-why">
+            {line.state === "failed" ? `Failed: ${line.why}` : line.why}
+          </span>
+        ) : null}
         {note ? <span className={bad ? "call-why" : "call-note"}>{note}</span> : null}
       </span>
       {time === undefined ? null : <span className="call-time">{time}</span>}
       <svg className="call-arrow" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        <path
+          d="M4 2l4 4-4 4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     </button>
   );
@@ -177,13 +272,27 @@ export function CallRow({ call }: { call: TimelineCall }) {
   const { activity, held, inside } = call;
   const open = isOpen(activity.id) ?? false;
   const line = describeActivity(activity, { over, held: !!held });
-  const time = activity.end !== undefined ? formatDuration(activity.begin, activity.end) : line.state === "running" ? <Elapsed from={activity.begin} ahead={ahead} /> : undefined;
+  const time =
+    activity.end !== undefined ? (
+      formatDuration(activity.begin, activity.end)
+    ) : line.state === "running" ? (
+      <Elapsed from={activity.begin} ahead={ahead} />
+    ) : undefined;
   return (
     <div className="call">
-      <LineButton line={line} open={open} press={() => toggle(activity.id, !open)} time={line.icon === "thinking" ? undefined : time} />
+      <LineButton
+        line={line}
+        open={open}
+        press={() => toggle(activity.id, !open)}
+        time={line.icon === "thinking" ? undefined : time}
+      />
       {open ? (
         <div className="call-box">
-          {held ? <Held key={activity.status} activity={activity} bytes={held} /> : <Body activity={activity} />}
+          {held ? (
+            <Held key={activity.status} activity={activity} bytes={held} />
+          ) : (
+            <Body activity={activity} />
+          )}
           {inside.length ? (
             <div className="call-inside">
               <TimelineRows rows={inside} />
@@ -211,7 +320,11 @@ function Held({ activity, bytes }: { activity: Activity; bytes: number }) {
         if (here) setGot(result);
       })
       .catch(() => {
-        if (here) setGot({ ok: false, problems: [{ code: "unavailable", text: "The connection was lost." }] });
+        if (here)
+          setGot({
+            ok: false,
+            problems: [{ code: "unavailable", text: "The connection was lost." }],
+          });
       });
     return () => {
       here = false;
@@ -241,7 +354,11 @@ function Body({ activity }: { activity: Activity }) {
   return (
     <>
       <BodyOf body={body} running={activity.status === "running"} />
-      {cut ? <p className="call-quiet">This was cut: only the first 32 KB of {formatBytes(cut)} were kept.</p> : null}
+      {cut ? (
+        <p className="call-quiet">
+          This was cut: only the first 32 KB of {formatBytes(cut)} were kept.
+        </p>
+      ) : null}
     </>
   );
 }
@@ -252,7 +369,11 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
       return (
         <>
           <Command text={body.command} />
-          {body.output ? <Output text={body.output} /> : running ? null : <p className="call-quiet">It printed nothing.</p>}
+          {body.output ? (
+            <Output text={body.output} />
+          ) : running ? null : (
+            <p className="call-quiet">It printed nothing.</p>
+          )}
           {body.exit === undefined ? null : <p className="call-exit">Exit code {body.exit}</p>}
         </>
       );
@@ -260,7 +381,11 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
       return (
         <>
           <Path text={body.path} />
-          {body.text ? <CodeBlock text={body.text} language={body.language} from={body.from} /> : running ? null : <p className="call-quiet">The file is empty.</p>}
+          {body.text ? (
+            <CodeBlock text={body.text} language={body.language} from={body.from} />
+          ) : running ? null : (
+            <p className="call-quiet">The file is empty.</p>
+          )}
         </>
       );
     case "changes":
@@ -271,12 +396,25 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
             <div key={place} className="call-part">
               <Path text={file.path} />
               {file.isNew ? (
-                <CodeBlock text={file.rows.map(({ text }) => showHiddenChars(text)).join("\n")} language={/\.([a-z\d]+)$/i.exec(file.path)?.[1]} name="New file" from={1} />
+                <CodeBlock
+                  text={file.rows.map(({ text }) => showHiddenChars(text)).join("\n")}
+                  language={/\.([a-z\d]+)$/i.exec(file.path)?.[1]}
+                  name="New file"
+                  from={1}
+                />
               ) : (
                 <Diff
-                  diff={{ ...file, rows: file.rows.map((row) => ({ ...row, text: showHiddenChars(row.text) })) }}
+                  diff={{
+                    ...file,
+                    rows: file.rows.map((row) => ({ ...row, text: showHiddenChars(row.text) })),
+                  }}
                   name={file.placed ? "Changes" : "Changes, counted from their first line"}
-                  copy={file.rows.map(({ kind, text }) => `${kind === "add" ? "+" : kind === "remove" ? "-" : " "}${text}`).join("\n")}
+                  copy={file.rows
+                    .map(
+                      ({ kind, text }) =>
+                        `${kind === "add" ? "+" : kind === "remove" ? "-" : " "}${text}`,
+                    )
+                    .join("\n")}
                 />
               )}
             </div>
@@ -303,7 +441,9 @@ function BodyOf({ body, running }: { body: CallBody; running: boolean }) {
               ))}
             </ul>
           ) : null}
-          {body.markdown ? <SafeMarkdown text={body.markdown} webLinksOnly={!use(Turn).mail} /> : null}
+          {body.markdown ? (
+            <SafeMarkdown text={body.markdown} webLinksOnly={!use(Turn).mail} />
+          ) : null}
         </>
       );
     case "plan":
@@ -354,7 +494,12 @@ function Fold({ text, children }: { text: string; children: ReactNode }) {
         {children}
       </div>
       {long ? (
-        <button type="button" className="quiet-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button
+          type="button"
+          className="quiet-button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
           {open ? "Show less" : "Show more"}
         </button>
       ) : null}
@@ -399,7 +544,9 @@ function Output({ text }: { text: string }) {
   const from = open ? 0 : Math.max(0, lines.length - LAST);
   return (
     <div>
-      {lines.length > LAST ? <ShowAll all={lines.length} open={open} toggle={() => setOpen(!open)} /> : null}
+      {lines.length > LAST ? (
+        <ShowAll all={lines.length} open={open} toggle={() => setOpen(!open)} />
+      ) : null}
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: what scrolls needs the keyboard too. */}
       <pre ref={field} className="call-output" tabIndex={0}>
         {lines.slice(from).map((line, place) => (
@@ -416,8 +563,18 @@ function Output({ text }: { text: string }) {
 function AnsiLine({ spans }: { spans: AnsiSpan[] }) {
   return spans.map(({ text, color, bold, dim, underline }, place) =>
     color || bold || dim || underline ? (
-      // biome-ignore lint/suspicious/noArrayIndexKey: a piece has only its place.
-      <span key={place} className={[color && `ansi-${color}`, bold && "font-bold", dim && "ansi-dim", underline && "underline"].filter(Boolean).join(" ")}>
+      <span
+        // biome-ignore lint/suspicious/noArrayIndexKey: a piece has only its place.
+        key={place}
+        className={[
+          color && `ansi-${color}`,
+          bold && "font-bold",
+          dim && "ansi-dim",
+          underline && "underline",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
         {text}
       </span>
     ) : (
@@ -455,7 +612,9 @@ function Finds({ body, running }: { body: Extract<CallBody, { is: "finds" }>; ru
           </li>
         ))}
       </ul>
-      {all > LAST ? <ShowAll all={all} open={open} toggle={() => setOpen(!open)} what="files" /> : null}
+      {all > LAST ? (
+        <ShowAll all={all} open={open} toggle={() => setOpen(!open)} what="files" />
+      ) : null}
     </>
   );
 }
@@ -474,7 +633,13 @@ function Plan({ items }: { items: { text: string; state: "open" | "now" | "done"
   );
 }
 
-function Fields({ body, running }: { body: Extract<CallBody, { is: "fields" }>; running: boolean }) {
+function Fields({
+  body,
+  running,
+}: {
+  body: Extract<CallBody, { is: "fields" }>;
+  running: boolean;
+}) {
   const [json, setJson] = useState(false);
   return (
     <>
@@ -484,11 +649,20 @@ function Fields({ body, running }: { body: Extract<CallBody, { is: "fields" }>; 
         <>
           <FieldTable title="Input" fields={body.input} />
           <FieldTable title="Answer" fields={body.answer} />
-          {!body.input.length && !body.answer.length ? <p className="call-quiet">{running ? "Nothing yet." : "It has no input and no answer."}</p> : null}
+          {!body.input.length && !body.answer.length ? (
+            <p className="call-quiet">
+              {running ? "Nothing yet." : "It has no input and no answer."}
+            </p>
+          ) : null}
         </>
       )}
       {body.input.length || body.answer.length ? (
-        <button type="button" className="quiet-button" aria-pressed={json} onClick={() => setJson(!json)}>
+        <button
+          type="button"
+          className="quiet-button"
+          aria-pressed={json}
+          onClick={() => setJson(!json)}
+        >
           {json ? "Show as fields" : "Show as JSON"}
         </button>
       ) : null}

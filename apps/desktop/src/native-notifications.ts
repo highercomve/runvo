@@ -2,7 +2,8 @@ import { Utils } from "electrobun/main";
 import { fingerprint } from "./notifications";
 
 type Notice = { title: string; body: string; path: string; tag: string };
-const markupBody = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const markupBody = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 export function nativeNotifications(open: (path: unknown) => void) {
   if (process.platform !== "linux") {
@@ -11,7 +12,16 @@ export function nativeNotifications(open: (path: unknown) => void) {
         if (actionIdentifier === "default") open(data);
       });
     }
-    return { show: ({ title, body, path, tag }: Notice) => void Utils.showNotification({ id: fingerprint(path + ":" + tag), title, body, data: path, silent: true }) };
+    return {
+      show: ({ title, body, path, tag }: Notice) =>
+        void Utils.showNotification({
+          id: fingerprint(path + ":" + tag),
+          title,
+          body,
+          data: path,
+          silent: true,
+        }),
+    };
   }
 
   const PATH = process.env.PATH;
@@ -21,7 +31,10 @@ export function nativeNotifications(open: (path: unknown) => void) {
   if (!gdbus) return { blocked: "Install gdbus to turn on desktop notifications." };
   const help = Bun.spawnSync([command, "--help"], { stderr: "ignore" }).stdout.toString();
   // Older notify-send versions buffer the ID until the action or dismissal.
-  const lineBuffer = help.includes("--print-id") && help.includes("--action") ? Bun.which("stdbuf", { PATH }) : undefined;
+  const lineBuffer =
+    help.includes("--print-id") && help.includes("--action")
+      ? Bun.which("stdbuf", { PATH })
+      : undefined;
   const waiting = new Set<Bun.Subprocess>();
   return {
     close() {
@@ -30,18 +43,45 @@ export function nativeNotifications(open: (path: unknown) => void) {
     async show({ title, body, path }: Notice) {
       const failed = new Error("The desktop notification service did not accept the message.");
       const service = "org.freedesktop.Notifications";
-      const query = Bun.spawn([gdbus, "call", "--session", "--dest", service, "--object-path", "/org/freedesktop/Notifications", "--method", service + ".GetCapabilities", "--timeout", "5"], {
-        stdout: "pipe",
-        stderr: "ignore",
-      });
+      const query = Bun.spawn(
+        [
+          gdbus,
+          "call",
+          "--session",
+          "--dest",
+          service,
+          "--object-path",
+          "/org/freedesktop/Notifications",
+          "--method",
+          service + ".GetCapabilities",
+          "--timeout",
+          "5",
+        ],
+        {
+          stdout: "pipe",
+          stderr: "ignore",
+        },
+      );
       waiting.add(query);
-      const [capabilities, code] = await Promise.all([new Response(query.stdout).text(), query.exited]).finally(() => waiting.delete(query));
+      const [capabilities, code] = await Promise.all([
+        new Response(query.stdout).text(),
+        query.exited,
+      ]).finally(() => waiting.delete(query));
       if (code !== 0) throw failed;
-      const actions = lineBuffer && /[[,]\s*'actions'\s*[,\]]/.test(capabilities) ? lineBuffer : undefined;
+      const actions =
+        lineBuffer && /[[,]\s*'actions'\s*[,\]]/.test(capabilities) ? lineBuffer : undefined;
       const text = /[[,]\s*'body-markup'\s*[,\]]/.test(capabilities) ? markupBody(body) : body;
       // notify-send interprets backslash escapes in the body.
-      const args = [command, "--app-name=Runvo", "--hint=boolean:suppress-sound:true", "--", title, text.replaceAll("\\", "\\\\")];
-      if (actions) args.splice(0, 1, actions, "-oL", command, "--print-id", "--action=default=Open Runvo");
+      const args = [
+        command,
+        "--app-name=Runvo",
+        "--hint=boolean:suppress-sound:true",
+        "--",
+        title,
+        text.replaceAll("\\", "\\\\"),
+      ];
+      if (actions)
+        args.splice(0, 1, actions, "-oL", command, "--print-id", "--action=default=Open Runvo");
       const program = Bun.spawn(args, {
         stdout: actions ? "pipe" : "ignore",
         stderr: "ignore",

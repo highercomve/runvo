@@ -29,7 +29,9 @@ export async function prepareFolder(folder: string): Promise<void> {
       if (path === parent) break;
     }
   }
-  const leftovers = (await readdir(full)).filter((name) => /^\.[a-zA-Z0-9_-]+(?:\.position)?\.[0-9a-f-]{36}\.tmp$/.test(name));
+  const leftovers = (await readdir(full)).filter((name) =>
+    /^\.[a-zA-Z0-9_-]+(?:\.position)?\.[0-9a-f-]{36}\.tmp$/.test(name),
+  );
   if (!leftovers.length) return;
   await Promise.all(
     leftovers.map((name) =>
@@ -54,7 +56,11 @@ export async function removeFile(file: string): Promise<void> {
   }
 }
 
-export async function replaceFile<T>(file: string, write: (temporary: string) => Promise<T>, publish = rename): Promise<T> {
+export async function replaceFile<T>(
+  file: string,
+  write: (temporary: string) => Promise<T>,
+  publish = rename,
+): Promise<T> {
   const folder = dirname(file);
   const temporary = join(folder, `.${basename(file)}.${crypto.randomUUID()}.tmp`);
   await (await open(temporary, "wx", 0o600)).close();

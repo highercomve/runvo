@@ -8,20 +8,56 @@ import { showHiddenChars } from "./text";
 export type NamedValue = { name: string; value: string };
 export type Find = { line?: number; text: string };
 export type PlanItem = { text: string; state: "open" | "now" | "done" };
-export type ChangedFile = FileDiff & { path: string; isNew: boolean /** The numbers are the file's own, not only counted from the change's first line. */; placed: boolean };
-/** What is inside a call after a press. All texts are safe to show as they are; only `markdown` still has to be read as such. */
+
+export type ChangedFile = FileDiff & {
+  path: string;
+  isNew: boolean /** The numbers are the file's own, not only counted from the change's first line. */;
+  placed: boolean;
+};
+
+/**
+ * What is inside a call after a press. All texts are safe to show as they are; only `markdown`
+ * still has to be read as such.
+ */
 export type CallBody =
   | { is: "command"; command: string; output: string; exit?: number }
   | { is: "file"; path: string; text: string; from: number; language?: string }
   | { is: "changes"; files: ChangedFile[]; said?: string }
-  | { is: "finds"; what: string; where?: string; files: { path: string; finds: Find[] }[]; text?: string }
-  | { is: "web"; address?: string; query?: string; links: { title: string; href: string; site: string }[]; markdown?: string }
+  | {
+      is: "finds";
+      what: string;
+      where?: string;
+      files: { path: string; finds: Find[] }[];
+      text?: string;
+    }
+  | {
+      is: "web";
+      address?: string;
+      query?: string;
+      links: { title: string; href: string; site: string }[];
+      markdown?: string;
+    }
   | { is: "plan"; items: PlanItem[] }
   | { is: "agent"; task: string; markdown: string }
   | { is: "text"; text: string }
   | { is: "markdown"; markdown: string }
   | { is: "fields"; input: NamedValue[]; answer: NamedValue[]; json(): string };
-export type CallIcon = "command" | "read" | "edit" | "search" | "web" | "plan" | "agent" | "tool" | "thinking" | "message" | "question" | "memory" | "error";
+
+export type CallIcon =
+  | "command"
+  | "read"
+  | "edit"
+  | "search"
+  | "web"
+  | "plan"
+  | "agent"
+  | "tool"
+  | "thinking"
+  | "message"
+  | "question"
+  | "memory"
+  | "error";
+
 /** One call in words. */
 export type CallLine = {
   icon: CallIcon;
@@ -36,14 +72,19 @@ export type CallLine = {
 };
 
 type Values = Record<string, unknown>;
-const valuesOf = (value: unknown): Values => (typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {});
+
+const valuesOf = (value: unknown): Values =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {};
+
 const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
 function pick(values: Values, ...names: string[]): string | undefined {
   for (const name of names) {
     const value = values[name];
     if (typeof value === "string" && value) return value;
   }
 }
+
 const oneLine = (text: string, longest = 90) => {
   const line = showHiddenChars(
     text
@@ -53,6 +94,7 @@ const oneLine = (text: string, longest = 90) => {
   );
   return line.length > longest ? `${line.slice(0, longest - 1)}…` : line;
 };
+
 const json = (value: unknown): string => {
   try {
     return JSON.stringify(value, null, 2) ?? "";
@@ -60,6 +102,7 @@ const json = (value: unknown): string => {
     return "(too deeply nested to show)";
   }
 };
+
 const parsed = (text: string): unknown => {
   if (!/^\s*[[{]/.test(text)) return undefined;
   try {
@@ -70,10 +113,16 @@ const parsed = (text: string): unknown => {
 };
 
 const CUT = /\n\[cut here: (\d+) bytes in all\]$/;
-/** The drivers keep the first 32 KB of a text and say so at its end. Shorter texts with these words only quote them. */
+
+/**
+ * The drivers keep the first 32 KB of a text and say so at its end. Shorter texts with these words
+ * only quote them.
+ */
 export function cutOff(value: unknown): { value: unknown; bytes?: number } {
   const mark = typeof value === "string" && value.length > 8000 ? CUT.exec(value) : null;
-  return typeof value === "string" && mark ? { value: value.slice(0, mark.index), bytes: Number(mark[1]) } : { value };
+  return typeof value === "string" && mark
+    ? { value: value.slice(0, mark.index), bytes: Number(mark[1]) }
+    : { value };
 }
 
 /** What is there of JSON whose end is missing. */
@@ -98,9 +147,15 @@ function begunJson(text: string): unknown {
   const whole = parsed(end + closing);
   if (whole !== undefined) return whole;
   // Only a name or a value that isn't whole may be missing. Anything else was no JSON.
-  return /^,?\s*(?:"(?:[^"\\]|\\.)*"?\s*:?\s*)?[\w.+-]*$/.test(text.slice(safe.at)) ? parsed(text.slice(0, safe.at) + safe.closing) : undefined;
+  return /^,?\s*(?:"(?:[^"\\]|\\.)*"?\s*:?\s*)?[\w.+-]*$/.test(text.slice(safe.at))
+    ? parsed(text.slice(0, safe.at) + safe.closing)
+    : undefined;
 }
-/** The drivers turn a large value into JSON before they cut it: then this is the value again, as far as it was kept. */
+
+/**
+ * The drivers turn a large value into JSON before they cut it: then this is the value again, as far
+ * as it was kept.
+ */
 function reopened(value: unknown): unknown {
   const { value: text, bytes } = cutOff(value);
   return typeof text === "string" && bytes !== undefined ? (begunJson(text) ?? value) : value;
@@ -118,25 +173,39 @@ export function answerText(result: unknown): string {
     return value
       .map((part) => {
         const { type, text } = valuesOf(part);
-        return typeof text === "string" ? text : type === "image" ? "[image]" : typeof part === "string" ? part : json(part);
+        return typeof text === "string"
+          ? text
+          : type === "image"
+            ? "[image]"
+            : typeof part === "string"
+              ? part
+              : json(part);
       })
       .filter((text) => !/^agentId: \S+/.test(text))
       .join("\n");
   }
   const values = valuesOf(value);
   if (Array.isArray(values.content)) return answerText(values.content);
-  const printed = [values.stdout, values.stderr, values.output, values.message].filter((text) => typeof text === "string" && text);
-  return printed.length ? printed.join("\n") : value === undefined || value === null ? "" : json(value);
+  const printed = [values.stdout, values.stderr, values.output, values.message].filter(
+    (text) => typeof text === "string" && text,
+  );
+  return printed.length
+    ? printed.join("\n")
+    : value === undefined || value === null
+      ? ""
+      : json(value);
 }
 
 type Shape = Exclude<CallIcon, "message" | "error" | "question" | "memory" | "thinking">;
 type Tool = { shape: Shape; name: string; server?: string; input: Values };
 
 const inputs = new WeakMap<Activity, unknown>();
+
 function inputOf(activity: Activity): unknown {
   if (!inputs.has(activity)) inputs.set(activity, reopened(activity.input));
   return inputs.get(activity);
 }
+
 function toolOf(activity: Activity): Tool {
   const kind = safeActivityKind(activity.kind);
   const input = valuesOf(inputOf(activity));
@@ -148,14 +217,24 @@ function toolOf(activity: Activity): Tool {
   if (kind === "command") return { shape: "command", name, input };
   if (kind === "file_edit") return { shape: "edit", name, input };
   if (kind === "subagent") return { shape: "agent", name, input };
-  if (kind === "plan" || name === "TaskCreate" || name === "TaskUpdate" || name === "TaskList") return { shape: "plan", name, input };
-  if (kind === "search" && name !== "ToolSearch") return { shape: typeof input.pattern === "string" && input.type !== "findInPage" ? "search" : "web", name, input };
-  if (name === "WebFetch" || (kind === "tool_call" && pick(input, "url", "Url"))) return { shape: "web", name, input };
-  if (kind === "tool_call" && /^(?:Read|read_file|view_file|NotebookRead)$/.test(name)) return { shape: "read", name, input };
+  if (kind === "plan" || name === "TaskCreate" || name === "TaskUpdate" || name === "TaskList")
+    return { shape: "plan", name, input };
+  if (kind === "search" && name !== "ToolSearch")
+    return {
+      shape: typeof input.pattern === "string" && input.type !== "findInPage" ? "search" : "web",
+      name,
+      input,
+    };
+  if (name === "WebFetch" || (kind === "tool_call" && pick(input, "url", "Url")))
+    return { shape: "web", name, input };
+  if (kind === "tool_call" && /^(?:Read|read_file|view_file|NotebookRead)$/.test(name))
+    return { shape: "read", name, input };
   return { shape: "tool", name, input };
 }
 
-const pathOf = (input: Values) => pick(input, "file_path", "notebook_path", "path", "Path", "AbsolutePath");
+const pathOf = (input: Values) =>
+  pick(input, "file_path", "notebook_path", "path", "Path", "AbsolutePath");
+
 /** The start of a long path and its file, without what is between. */
 export function shortPath(path: string, longest = 48): string {
   const shown = showHiddenChars(path);
@@ -170,8 +249,10 @@ export function shortPath(path: string, longest = 48): string {
   }
   return `${start}…/${file}`;
 }
+
 /** Who gets the request: what stands before an @ is only a name. */
-export const siteOf = (address: string): string => showHiddenChars(/^https?:\/\/(?:[^/?#]*@)?([^/?#]+)/i.exec(address)?.[1] ?? "");
+export const siteOf = (address: string): string =>
+  showHiddenChars(/^https?:\/\/(?:[^/?#]*@)?([^/?#]+)/i.exec(address)?.[1] ?? "");
 
 /** "create_issue" and "createIssue" as words. */
 export function inWords(name: string): string {
@@ -186,9 +267,16 @@ export function inWords(name: string): string {
 /** Without the shell that Codex starts for it. */
 function commandOf(activity: Activity, input: Values): string {
   const { value } = cutOff(activity.input);
-  const command = pick(input, "command", "CommandLine") ?? (typeof value === "string" ? value : activity.title);
-  const [, quote, inside, bare] = /^(?:\/usr)?(?:\/bin\/)?(?:ba|z)?sh -l?c (?:(['"])([\s\S]*)\1|([^\s'"\\]+))$/.exec(command) ?? [];
-  return !inside ? (bare ?? command) : quote === "'" ? inside.replaceAll(`'"'"'`, "'").replaceAll("'\\''", "'") : inside.replace(/\\(["\\$`])/g, "$1");
+  const command =
+    pick(input, "command", "CommandLine") ?? (typeof value === "string" ? value : activity.title);
+  const [, quote, inside, bare] =
+    /^(?:\/usr)?(?:\/bin\/)?(?:ba|z)?sh -l?c (?:(['"])([\s\S]*)\1|([^\s'"\\]+))$/.exec(command) ??
+    [];
+  return !inside
+    ? (bare ?? command)
+    : quote === "'"
+      ? inside.replaceAll(`'"'"'`, "'").replaceAll("'\\''", "'")
+      : inside.replace(/\\(["\\$`])/g, "$1");
 }
 function shortCommand(command: string): string {
   const lines = command
@@ -242,12 +330,32 @@ function changesOf(activity: Activity, input: Values): ChangedFile[] {
       const diff = pick(change, "diff") ?? "";
       const type = pick(valuesOf(change.kind), "type") ?? pick(change, "kind");
       const isNew = type === "add";
-      const file = isNew && !diff.includes("@@") ? diffTexts("", diff.replace(/\n$/, "")) : type === "delete" && !diff.includes("@@") ? diffTexts(diff.replace(/\n$/, ""), "") : readDiff(diff);
-      return [{ path: showHiddenChars(path), isNew, placed: file.rows.some(({ old, new: now }) => old !== undefined || now !== undefined), ...file }];
+      const file =
+        isNew && !diff.includes("@@")
+          ? diffTexts("", diff.replace(/\n$/, ""))
+          : type === "delete" && !diff.includes("@@")
+            ? diffTexts(diff.replace(/\n$/, ""), "")
+            : readDiff(diff);
+      return [
+        {
+          path: showHiddenChars(path),
+          isNew,
+          placed: file.rows.some(({ old, new: now }) => old !== undefined || now !== undefined),
+          ...file,
+        },
+      ];
     });
   const path = showHiddenChars(pathOf(input) ?? "");
   const content = pick(input, "content", "new_source", "CodeContent");
-  if (content !== undefined) return [{ path, isNew: !/\bupdated\b/.test(answerText(activity.result).slice(0, 200)), placed: true, ...diffTexts("", content.replace(/\n$/, "")) }];
+  if (content !== undefined)
+    return [
+      {
+        path,
+        isNew: !/\bupdated\b/.test(answerText(activity.result).slice(0, 200)),
+        placed: true,
+        ...diffTexts("", content.replace(/\n$/, "")),
+      },
+    ];
   const shown = answerText(activity.result);
   const edits = Array.isArray(input.edits) ? input.edits.map(valuesOf) : [input];
   const files = edits.flatMap((edit) => {
@@ -265,7 +373,9 @@ function changesOf(activity: Activity, input: Values): ChangedFile[] {
       path,
       isNew: false,
       placed: files.every(({ placed }) => placed),
-      rows: files.flatMap(({ rows }, index) => (index ? [{ kind: "gap" as const, text: "…" }, ...rows] : rows)),
+      rows: files.flatMap(({ rows }, index) =>
+        index ? [{ kind: "gap" as const, text: "…" }, ...rows] : rows,
+      ),
       added: files.reduce((sum, { added }) => sum + added, 0),
       removed: files.reduce((sum, { removed }) => sum + removed, 0),
     },
@@ -278,7 +388,9 @@ function placeOf(answer: string, text: string): number | undefined {
     const [, number, words = ""] = NUMBERED.exec(line) ?? [];
     return number === undefined ? [] : [{ number: Number(number), words }];
   });
-  const at = lines.findIndex((_, index) => wanted.every((line, step) => lines[index + step]?.words === line));
+  const at = lines.findIndex((_, index) =>
+    wanted.every((line, step) => lines[index + step]?.words === line),
+  );
   return text ? lines[at]?.number : undefined;
 }
 
@@ -288,7 +400,15 @@ const IN_ONLY = /^(\d+)[:-](.*)$/;
 function findsOf(text: string, { name, input }: Tool): { path: string; finds: Find[] }[] {
   const only = pathOf(input);
   const mode = name === "Glob" ? "files" : pick(input, "output_mode");
-  const lines = text.split("\n").filter((line) => line.trim() && !/^(?:Found \d+|No (?:files|matches) found|\(Results are truncated|\[Showing results|--$)/.test(line));
+  const lines = text
+    .split("\n")
+    .filter(
+      (line) =>
+        line.trim() &&
+        !/^(?:Found \d+|No (?:files|matches) found|\(Results are truncated|\[Showing results|--$)/.test(
+          line,
+        ),
+    );
   const files = new Map<string, Find[]>();
   const file = (path: string) => {
     const finds = files.get(path) ?? [];
@@ -307,22 +427,50 @@ function findsOf(text: string, { name, input }: Tool): { path: string; finds: Fi
     for (const line of lines) {
       const [, begin, number, words = ""] = IN_FILE.exec(line) ?? [];
       // A line around a find: "src/a.ts-11-const x".
-      const near = begin === undefined ? [...line.matchAll(/-(\d+)-/g)].findLast(({ index }) => named.has(line.slice(0, index))) : undefined;
+      const near =
+        begin === undefined
+          ? [...line.matchAll(/-(\d+)-/g)].findLast(({ index }) => named.has(line.slice(0, index)))
+          : undefined;
       path = begin ?? (near ? line.slice(0, near.index) : path);
-      file(path).push(near ? { line: Number(near[1]), text: line.slice(near.index + near[0].length) } : begin === undefined ? { text: line } : { line: Number(number), text: words });
+      file(path).push(
+        near
+          ? { line: Number(near[1]), text: line.slice(near.index + near[0].length) }
+          : begin === undefined
+            ? { text: line }
+            : { line: Number(number), text: words },
+      );
     }
   } else if (mode === undefined) lines.forEach(file);
-  return [...files].map(([path, finds]) => ({ path: showHiddenChars(path), finds: finds.map((find) => ({ ...find, text: showHiddenChars(find.text) })) }));
+  return [...files].map(([path, finds]) => ({
+    path: showHiddenChars(path),
+    finds: finds.map((find) => ({ ...find, text: showHiddenChars(find.text) })),
+  }));
 }
 
-function linksOf(result: unknown): { links: { title: string; href: string; site: string }[]; rest: string } {
+function linksOf(result: unknown): {
+  links: { title: string; href: string; site: string }[];
+  rest: string;
+} {
   const text = answerText(result);
   const line = /^Links: (\[.*\])$/m.exec(text);
-  const found = line ? listOf(parsed(line[1] ?? "")) : listOf(typeof result === "string" ? parsed(result) : result);
+  const found = line
+    ? listOf(parsed(line[1] ?? ""))
+    : listOf(typeof result === "string" ? parsed(result) : result);
   const links = found.flatMap((one) => {
     const { title, url } = valuesOf(one);
-    const href = typeof url === "string" && showHiddenChars(url) === url && /^https?:/i.test(url) ? safeHref(url) : undefined;
-    return href ? [{ title: oneLine(typeof title === "string" && title ? title : href, 160), href, site: siteOf(href) }] : [];
+    const href =
+      typeof url === "string" && showHiddenChars(url) === url && /^https?:/i.test(url)
+        ? safeHref(url)
+        : undefined;
+    return href
+      ? [
+          {
+            title: oneLine(typeof title === "string" && title ? title : href, 160),
+            href,
+            site: siteOf(href),
+          },
+        ]
+      : [];
   });
   const rest = line ? text.slice(line.index + line[0].length) : links.length ? "" : text;
   return { links, rest: rest.trim() };
@@ -333,11 +481,18 @@ export function planOf(activity: Activity): PlanItem[] | undefined {
   // Any tool can have a field with such a name.
   if (activity.kind !== "plan") return undefined;
   const input = valuesOf(inputOf(activity));
-  const items = Array.isArray(input.todos) ? input.todos : Array.isArray(input.plan) ? input.plan : undefined;
+  const items = Array.isArray(input.todos)
+    ? input.todos
+    : Array.isArray(input.plan)
+      ? input.plan
+      : undefined;
   return items?.map((one) => {
     const item = valuesOf(one);
     const status = pick(item, "status") ?? "";
-    return { text: oneLine(pick(item, "content", "step", "title") ?? "", 400), state: status === "completed" ? "done" : /^in_?progress$/i.test(status) ? "now" : "open" };
+    return {
+      text: oneLine(pick(item, "content", "step", "title") ?? "", 400),
+      state: status === "completed" ? "done" : /^in_?progress$/i.test(status) ? "now" : "open",
+    };
   });
 }
 
@@ -350,13 +505,27 @@ export function fieldsOf(value: unknown): NamedValue[] {
   const add = (name: string, item: unknown, depth: number) => {
     if (rows.length >= MOST_FIELDS || item === undefined || item === null || item === "") return;
     const simple = (one: unknown) => typeof one !== "object" || one === null;
-    if (simple(item)) rows.push({ name, value: showHiddenChars(typeof item === "boolean" ? (item ? "yes" : "no") : String(item)) });
-    else if (Array.isArray(item) && item.every(simple)) rows.push({ name, value: showHiddenChars(item.join(", ")) });
+    if (simple(item))
+      rows.push({
+        name,
+        value: showHiddenChars(typeof item === "boolean" ? (item ? "yes" : "no") : String(item)),
+      });
+    else if (Array.isArray(item) && item.every(simple))
+      rows.push({ name, value: showHiddenChars(item.join(", ")) });
     else if (depth >= 3) rows.push({ name, value: showHiddenChars(json(item)) });
-    else for (const [key, inner] of Object.entries(item)) add([name, Array.isArray(item) ? String(Number(key) + 1) : inWords(key)].filter(Boolean).join(" › "), inner, depth + 1);
+    else
+      for (const [key, inner] of Object.entries(item))
+        add(
+          [name, Array.isArray(item) ? String(Number(key) + 1) : inWords(key)]
+            .filter(Boolean)
+            .join(" › "),
+          inner,
+          depth + 1,
+        );
   };
   add("", start, 0);
-  if (rows.length >= MOST_FIELDS) rows.push({ name: "", value: "There is more. “Show as JSON” has all of it." });
+  if (rows.length >= MOST_FIELDS)
+    rows.push({ name: "", value: "There is more. “Show as JSON” has all of it." });
   return rows;
 }
 
@@ -372,63 +541,141 @@ const VERBS: Record<Shape, [now: string, done: string, failed: string]> = {
 };
 
 function lineOf(activity: Activity, over: boolean, held: boolean): CallLine {
-  const state: CallLine["state"] = activity.status !== "running" ? activity.status : over ? "left" : "running";
+  const state: CallLine["state"] =
+    activity.status !== "running" ? activity.status : over ? "left" : "running";
   const kind = safeActivityKind(activity.kind);
   const failed = (shape?: Shape) => ({
     state,
     ...(state === "failed" && { why: whyFailed(activity, shape) }),
     ...(state === "left" && { why: "still running when the turn ended" }),
   });
-  if (kind === "thinking") return { icon: "thinking", text: oneLine(answerText(activity.result).replace(/[*_`#]+/g, "") || activity.title, 120), state };
-  if (kind === "message") return { icon: "message", text: oneLine(activity.title === "Message" ? answerText(activity.result) : activity.title, 120), state };
-  if (kind === "question") return { icon: "question", text: `${state === "running" ? "Asking" : "Asked"}: ${oneLine(activity.title.replace(/^question: /, ""))}`, ...failed() };
-  if (kind === "permission") return { icon: "question", text: `${state === "running" ? "Waiting for your permission" : "Asked for permission"}: ${oneLine(activity.title)}`, ...failed() };
-  if (kind === "memory") return { icon: "memory", text: `Memory: ${inWords(activity.title).toLowerCase()}`, ...failed() };
-  if (kind === "error") return { icon: "error", text: oneLine(activity.title, 160), state: "failed", ...(activity.result !== undefined && { why: whyFailed(activity) }) };
-  if (kind === "usage" || kind === "unknown") return { icon: "tool", text: oneLine(activity.title) || "Something else", ...failed() };
+  if (kind === "thinking")
+    return {
+      icon: "thinking",
+      text: oneLine(answerText(activity.result).replace(/[*_`#]+/g, "") || activity.title, 120),
+      state,
+    };
+  if (kind === "message")
+    return {
+      icon: "message",
+      text: oneLine(
+        activity.title === "Message" ? answerText(activity.result) : activity.title,
+        120,
+      ),
+      state,
+    };
+  if (kind === "question")
+    return {
+      icon: "question",
+      text: `${state === "running" ? "Asking" : "Asked"}: ${oneLine(activity.title.replace(/^question: /, ""))}`,
+      ...failed(),
+    };
+  if (kind === "permission")
+    return {
+      icon: "question",
+      text: `${state === "running" ? "Waiting for your permission" : "Asked for permission"}: ${oneLine(activity.title)}`,
+      ...failed(),
+    };
+  if (kind === "memory")
+    return {
+      icon: "memory",
+      text: `Memory: ${inWords(activity.title).toLowerCase()}`,
+      ...failed(),
+    };
+  if (kind === "error")
+    return {
+      icon: "error",
+      text: oneLine(activity.title, 160),
+      state: "failed",
+      ...(activity.result !== undefined && { why: whyFailed(activity) }),
+    };
+  if (kind === "usage" || kind === "unknown")
+    return { icon: "tool", text: oneLine(activity.title) || "Something else", ...failed() };
 
   const { shape, name, server, input } = toolOf(activity);
   const [now, done, not] = VERBS[shape];
   const verb = state === "running" ? now : state === "failed" ? not : done;
-  const line = (text: string, more: Partial<CallLine> = {}): CallLine => ({ icon: shape, text, ...more, ...failed(shape) });
+  const line = (text: string, more: Partial<CallLine> = {}): CallLine => ({
+    icon: shape,
+    text,
+    ...more,
+    ...failed(shape),
+  });
   if (shape === "command") {
     const command = commandOf(activity, input);
     const purpose = pick(input, "description");
-    return line(purpose ? oneLine(purpose, 120) : `${state === "failed" ? done : verb} ${shortCommand(command)}`);
+    return line(
+      purpose
+        ? oneLine(purpose, 120)
+        : `${state === "failed" ? done : verb} ${shortCommand(command)}`,
+    );
   }
   if (shape === "read") {
     const path = pathOf(input) ?? activity.title.replace(/^\w+: /, "");
     const part = state === "done" && !held ? numbered(answerText(activity.result)) : undefined;
-    return line(`${verb} ${shortPath(path)}${part ? `, ${part.from === part.to ? `line ${part.from}` : `lines ${part.from}–${part.to}`}` : ""}`, { whole: showHiddenChars(path) });
+    return line(
+      `${verb} ${shortPath(path)}${part ? `, ${part.from === part.to ? `line ${part.from}` : `lines ${part.from}–${part.to}`}` : ""}`,
+      { whole: showHiddenChars(path) },
+    );
   }
   if (shape === "edit") {
     const files = changesOf(activity, input);
     const path = files[0]?.path || pathOf(input) || activity.title.replace(/^\w+: /, "");
     const what = files.length > 1 ? `${files.length} files` : shortPath(path);
     const word = files.length === 1 && files[0]?.isNew && state === "done" ? "Wrote" : verb;
-    const counts = files.length && !held && state !== "failed" ? { added: files.reduce((sum, file) => sum + file.added, 0), removed: files.reduce((sum, file) => sum + file.removed, 0) } : {};
-    return line(`${word} ${what}`, { whole: files.length > 1 ? files.map((file) => file.path).join("\n") : showHiddenChars(path), ...counts });
+    const counts =
+      files.length && !held && state !== "failed"
+        ? {
+            added: files.reduce((sum, file) => sum + file.added, 0),
+            removed: files.reduce((sum, file) => sum + file.removed, 0),
+          }
+        : {};
+    return line(`${word} ${what}`, {
+      whole: files.length > 1 ? files.map((file) => file.path).join("\n") : showHiddenChars(path),
+      ...counts,
+    });
   }
   if (shape === "search") {
     const where = pathOf(input);
-    return line(`${verb} “${oneLine(pick(input, "pattern") ?? "", 60)}”${where ? ` in ${shortPath(where, 36)}` : ""}`, where ? { whole: showHiddenChars(where) } : {});
+    return line(
+      `${verb} “${oneLine(pick(input, "pattern") ?? "", 60)}”${where ? ` in ${shortPath(where, 36)}` : ""}`,
+      where ? { whole: showHiddenChars(where) } : {},
+    );
   }
   if (shape === "web") {
     const address = pick(input, "url", "Url");
-    if (address) return line(`${verb} ${siteOf(address) || oneLine(address)}`, { whole: showHiddenChars(address) });
-    const query = pick(input, "query") ?? (typeof activity.input === "string" ? activity.input : activity.title.replace(/^(?:WebSearch|search_web): /, ""));
-    return line(`${state === "running" ? "Searching" : state === "failed" ? "Couldn't search" : "Searched"} the web for “${oneLine(query, 60)}”`);
+    if (address)
+      return line(`${verb} ${siteOf(address) || oneLine(address)}`, {
+        whole: showHiddenChars(address),
+      });
+    const query =
+      pick(input, "query") ??
+      (typeof activity.input === "string"
+        ? activity.input
+        : activity.title.replace(/^(?:WebSearch|search_web): /, ""));
+    return line(
+      `${state === "running" ? "Searching" : state === "failed" ? "Couldn't search" : "Searched"} the web for “${oneLine(query, 60)}”`,
+    );
   }
   if (shape === "plan") return line(verb);
-  if (shape === "agent") return line(`${verb} ${oneLine(pick(input, "description", "prompt", "Prompt") ?? activity.title.replace(/^\w+: /, ""), 90)}`);
+  if (shape === "agent")
+    return line(
+      `${verb} ${oneLine(pick(input, "description", "prompt", "Prompt") ?? activity.title.replace(/^\w+: /, ""), 90)}`,
+    );
   const tool = inWords(name);
   const about = pick(input, "query", "question", "skill", "title", "name", "description");
-  return line(`${verb} ${server ? `${showHiddenChars(server)}: ` : ""}${tool ? tool.toLowerCase() : oneLine(activity.title)}${about ? ` “${oneLine(about, 50)}”` : ""}`);
+  return line(
+    `${verb} ${server ? `${showHiddenChars(server)}: ` : ""}${tool ? tool.toLowerCase() : oneLine(activity.title)}${about ? ` “${oneLine(about, 50)}”` : ""}`,
+  );
 }
 
 const lines = new WeakMap<Activity, Map<string, CallLine>>();
+
 /** `over`: its turn has ended. `held`: a part of it isn't here yet. */
-export function describeActivity(activity: Activity, { over = false, held = false }: { over?: boolean; held?: boolean } = {}): CallLine {
+export function describeActivity(
+  activity: Activity,
+  { over = false, held = false }: { over?: boolean; held?: boolean } = {},
+): CallLine {
   const known = lines.get(activity) ?? new Map<string, CallLine>();
   lines.set(activity, known);
   const key = `${over}${held}`;
@@ -440,19 +687,31 @@ export function describeActivity(activity: Activity, { over = false, held = fals
 /** What a group counts it as. */
 export function countedAs(activity: Activity): { shape: Shape; what?: string } {
   const { shape, input } = toolOf(activity);
-  return { shape, ...((shape === "read" || shape === "edit") && { what: pathOf(input) ?? activity.title }) };
+  return {
+    shape,
+    ...((shape === "read" || shape === "edit") && { what: pathOf(input) ?? activity.title }),
+  };
 }
 
 export function activityBody(activity: Activity): CallBody {
   const kind = safeActivityKind(activity.kind);
   const answer = answerText(activity.result);
-  if (kind === "message" || kind === "thinking") return { is: "markdown", markdown: answer || answerText(activity.input) || activity.title };
+  if (kind === "message" || kind === "thinking")
+    return { is: "markdown", markdown: answer || answerText(activity.input) || activity.title };
   if (kind === "error" || kind === "permission")
-    return { is: "text", text: showHiddenChars([kind === "permission" ? answerText(activity.input) : activity.title, answer].filter(Boolean).join("\n\n")) };
+    return {
+      is: "text",
+      text: showHiddenChars(
+        [kind === "permission" ? answerText(activity.input) : activity.title, answer]
+          .filter(Boolean)
+          .join("\n\n"),
+      ),
+    };
   const tool = toolOf(activity);
   const { shape, input } = tool;
   const failed = activity.status === "failed";
-  if (shape === "command") return { is: "command", command: commandOf(activity, input), ...printed(activity) };
+  if (shape === "command")
+    return { is: "command", command: commandOf(activity, input), ...printed(activity) };
   const fields = (): CallBody => ({
     is: "fields",
     input: fieldsOf(activity.input),
@@ -464,22 +723,42 @@ export function activityBody(activity: Activity): CallBody {
     case "read": {
       const path = pathOf(input) ?? "";
       const part = numbered(answer);
-      return { is: "file", path: showHiddenChars(path), text: showHiddenChars(part?.text ?? answer), from: part?.from ?? 1, language: languageOf(path) };
+      return {
+        is: "file",
+        path: showHiddenChars(path),
+        text: showHiddenChars(part?.text ?? answer),
+        from: part?.from ?? 1,
+        language: languageOf(path),
+      };
     }
     case "edit": {
       const files = changesOf(activity, input);
-      return files.length ? { is: "changes", files, ...(failed && { said: showHiddenChars(withoutTags(answer)) }) } : fields();
+      return files.length
+        ? { is: "changes", files, ...(failed && { said: showHiddenChars(withoutTags(answer)) }) }
+        : fields();
     }
     case "search": {
       const files = findsOf(answer, tool);
-      return { is: "finds", what: showHiddenChars(pick(input, "pattern") ?? ""), where: showHiddenChars(pathOf(input) ?? ""), files, ...(!files.length && { text: showHiddenChars(answer) }) };
+      return {
+        is: "finds",
+        what: showHiddenChars(pick(input, "pattern") ?? ""),
+        where: showHiddenChars(pathOf(input) ?? ""),
+        files,
+        ...(!files.length && { text: showHiddenChars(answer) }),
+      };
     }
     case "web": {
       const { links, rest } = linksOf(activity.result);
       const address = pick(input, "url", "Url");
       return {
         is: "web",
-        ...(address ? { address: showHiddenChars(address) } : { query: showHiddenChars(pick(input, "query") ?? (typeof activity.input === "string" ? activity.input : "")) }),
+        ...(address
+          ? { address: showHiddenChars(address) }
+          : {
+              query: showHiddenChars(
+                pick(input, "query") ?? (typeof activity.input === "string" ? activity.input : ""),
+              ),
+            }),
         links,
         ...(rest && { markdown: rest }),
       };
@@ -490,11 +769,16 @@ export function activityBody(activity: Activity): CallBody {
       return items ? { is: "plan", items } : words ? { is: "markdown", markdown: words } : fields();
     }
     case "agent":
-      return { is: "agent", task: showHiddenChars(pick(input, "prompt", "Prompt", "description") ?? activity.title), markdown: answer };
+      return {
+        is: "agent",
+        task: showHiddenChars(pick(input, "prompt", "Prompt", "description") ?? activity.title),
+        markdown: answer,
+      };
     default:
       return fields();
   }
 }
+
 /** What a tool gave, without what the servers wrap it in. */
 function answerOf(given: unknown): unknown {
   const result = reopened(given);
@@ -505,14 +789,21 @@ function answerOf(given: unknown): unknown {
 }
 
 /** By its ending, for the colours. */
-export const languageOf = (path: string): string | undefined => /\.([a-z\d]{1,12})$/i.exec(path)?.[1]?.toLowerCase();
+export const languageOf = (path: string): string | undefined =>
+  /\.([a-z\d]{1,12})$/i.exec(path)?.[1]?.toLowerCase();
 
 export type ShellSpan = { text: string; is?: "program" | "option" | "text" };
-/** The parts of a command, for its colours. It only looks at quotes and spaces and never runs or completes anything. */
+
+/**
+ * The parts of a command, for its colours. It only looks at quotes and spaces and never runs or
+ * completes anything.
+ */
 export function shellSpans(command: string): ShellSpan[] {
   const spans: ShellSpan[] = [];
   let first = true;
-  for (const [text] of command.matchAll(/"(?:[^"\\]|\\[\s\S])*"?|'[^']*'?|\s+|[|&;()]+|[^\s|&;()"']+/g)) {
+  for (const [text] of command.matchAll(
+    /"(?:[^"\\]|\\[\s\S])*"?|'[^']*'?|\s+|[|&;()]+|[^\s|&;()"']+/g,
+  )) {
     const quoted = text.startsWith('"') || text.startsWith("'");
     const glue = /^[\s|&;()]/.test(text);
     if (glue) {

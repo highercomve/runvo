@@ -1,5 +1,15 @@
 import { type Activity, type AttemptId, type ExecutionId, suggestsKnowledge } from "@runvo/core";
-import type { Mask, Ports, ReadTx, Row, ShimAnswer, ShimCommand, ShimEvent, ShimLine, Tx } from "@runvo/ports";
+import type {
+  Mask,
+  Ports,
+  ReadTx,
+  Row,
+  ShimAnswer,
+  ShimCommand,
+  ShimEvent,
+  ShimLine,
+  Tx,
+} from "@runvo/ports";
 import { knownSecretIn, maskFor } from "../connections";
 import { memoryRequests, saveSuggestion } from "../knowledge";
 import { knowledgeCall, knowledgeHistoryCall, recordGivenKnowledge } from "../knowledge/tools";
@@ -7,23 +17,39 @@ import { apply, mark } from "../runs/change";
 import { askUsage, signedOut } from "./logins";
 
 const TRY_AGAIN = 1000;
-/** Activities decide nothing, so this many, or as many characters, or what came in this time is saved together. */
+/**
+ * Activities decide nothing, so this many, or as many characters, or what came in this time is
+ * saved together.
+ */
 const BATCH = 200;
 const BATCH_SIZE = 1_000_000;
 const BATCH_TIME = 250;
 const MAX_ITEMS = 10_000;
 const MAX_BYTES = 50_000_000;
-const CALLS: Activity["kind"][] = ["tool_call", "mcp_call", "command", "file_edit", "search", "subagent"];
+
+const CALLS: Activity["kind"][] = [
+  "tool_call",
+  "mcp_call",
+  "command",
+  "file_edit",
+  "search",
+  "subagent",
+];
+
 export const isCall = ({ kind }: Activity): boolean => CALLS.includes(kind);
 export const NO_MORE_KEY = "no more";
 const NO_MORE = "There is more, but only this much of an agent's activity is kept.";
 
-export const activityId = (attempt: AttemptId, position: number): string => `${attempt}/${String(position).padStart(8, "0")}`;
+export const activityId = (attempt: AttemptId, position: number): string =>
+  `${attempt}/${String(position).padStart(8, "0")}`;
 
 function hideAll(mask: Mask, value: unknown): unknown {
   if (typeof value === "string") return mask.text(value);
   if (Array.isArray(value)) return value.map((item) => hideAll(mask, item));
-  if (typeof value === "object" && value !== null) return Object.fromEntries(Object.entries(value).map(([key, item]) => [mask.text(key), hideAll(mask, item)]));
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [mask.text(key), hideAll(mask, item)]),
+    );
   return value;
 }
 
@@ -36,17 +62,30 @@ function hide(mask: Mask, event: ShimEvent): ShimEvent {
         ...event,
         ...(event.reason !== undefined && { reason: mask.text(event.reason) }),
         ...(event.text !== undefined && { text: mask.text(event.text) }),
-        calls: { total: event.calls.total, open: list(event.calls.open), failed: list(event.calls.failed) },
+        calls: {
+          total: event.calls.total,
+          open: list(event.calls.open),
+          failed: list(event.calls.failed),
+        },
       };
     case "activity": {
       const { title, input, result } = event.activity;
       return {
         ...event,
-        activity: { ...event.activity, title: mask.text(title), ...(input !== undefined && { input: hideAll(mask, input) }), ...(result !== undefined && { result: hideAll(mask, result) }) },
+        activity: {
+          ...event.activity,
+          title: mask.text(title),
+          ...(input !== undefined && { input: hideAll(mask, input) }),
+          ...(result !== undefined && { result: hideAll(mask, result) }),
+        },
       };
     }
     case "asks":
-      return { ...event, text: mask.text(event.text), ...(event.choices && { choices: list(event.choices) }) };
+      return {
+        ...event,
+        text: mask.text(event.text),
+        ...(event.choices && { choices: list(event.choices) }),
+      };
     case "finished":
       return { ...event, output: mask.text(event.output) };
     default:
@@ -54,15 +93,30 @@ function hide(mask: Mask, event: ShimEvent): ShimEvent {
   }
 }
 
-/** Keeps one row for each activity of an attempt. What is said again replaces what was said before. */
-function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, activity: Activity, notice = false): Row<"executions">["activity"] {
+/**
+ * Keeps one row for each activity of an attempt. What is said again replaces what was said before.
+ */
+function keep(
+  tx: Tx,
+  now: number,
+  row: Row<"executions">,
+  attempt: AttemptId,
+  activity: Activity,
+  notice = false,
+): Row<"executions">["activity"] {
   const count = row.activity ?? { items: 0, bytes: 0, calls: 0 };
   const table = tx.table("activities");
   const before = table.find({ attempt, key: activity.id }, { limit: 1 })[0];
   const size = JSON.stringify(activity).length;
   const grows = size - (before ? JSON.stringify(before.activity).length : 0);
   const full = count.items > MAX_ITEMS || count.bytes + grows > MAX_BYTES;
-  const tell = (id: string) => tx.events.add({ at: now, about: { run: row.run, execution: row.id }, is: "activity", data: { attempt, row: id } });
+  const tell = (id: string) =>
+    tx.events.add({
+      at: now,
+      about: { run: row.run, execution: row.id },
+      is: "activity",
+      data: { attempt, row: id },
+    });
   const add = (key: string, what: Activity) => {
     const id = activityId(attempt, count.items);
     table.add({ id, attempt, key, activity: what });
@@ -80,11 +134,21 @@ function keep(tx: Tx, now: number, row: Row<"executions">, attempt: AttemptId, a
   }
   if (full || count.items >= MAX_ITEMS) {
     if (table.find({ attempt, key: NO_MORE_KEY }, { limit: 1 }).length) return count;
-    add(NO_MORE_KEY, { id: NO_MORE_KEY, kind: "unknown", status: "done", title: NO_MORE, begin: activity.begin });
+    add(NO_MORE_KEY, {
+      id: NO_MORE_KEY,
+      kind: "unknown",
+      status: "done",
+      title: NO_MORE,
+      begin: activity.begin,
+    });
     return { ...count, items: count.items + 1 };
   }
   add(activity.id, activity);
-  return { items: count.items + 1, bytes: count.bytes + size, calls: count.calls + (isCall(activity) ? 1 : 0) };
+  return {
+    items: count.items + 1,
+    bytes: count.bytes + size,
+    calls: count.calls + (isCall(activity) ? 1 : 0),
+  };
 }
 
 /** The live line to each shim, and what it wrote down while nobody listened. */
@@ -94,11 +158,16 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
   let over = false;
   const rowOf = (id: ExecutionId) => store.read((tx) => tx.table("executions").get(id));
 
-  /** Saves activities and suggestions with the next engine event. Whoever comes second changes nothing. */
+  /**
+   * Saves activities and suggestions with the next engine event. Whoever comes second changes
+   * nothing.
+   */
   function save(id: ExecutionId, events: ShimEvent[], mask: Mask) {
     if (over) throw new Error("the program ends");
     const hidden = events.map((event) => hide(mask, event));
-    const known = hidden.some(({ is }) => is === "remember") ? store.read((tx) => knownSecretIn(tx, vault)) : undefined;
+    const known = hidden.some(({ is }) => is === "remember")
+      ? store.read((tx) => knownSecretIn(tx, vault))
+      : undefined;
     store.change((tx) => {
       const row = tx.table("executions").get(id);
       const run = row && tx.table("runs").get(row.run);
@@ -117,7 +186,9 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
           ? fresh.some(
               (event) =>
                 (event.is === "turn_ended" && event.how === "normal") ||
-                (event.is === "activity" && (isCall(event.activity) || ["message", "thinking", "usage", "memory"].includes(event.activity.kind))),
+                (event.is === "activity" &&
+                  (isCall(event.activity) ||
+                    ["message", "thinking", "usage", "memory"].includes(event.activity.kind))),
             )
           : ready;
       if (heard) {
@@ -125,18 +196,32 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
       }
       let { activity } = row;
       for (const event of fresh) {
-        if (event.is === "activity") activity = keep(tx, clock.now(), { ...row, activity }, attempt.id, event.activity);
+        if (event.is === "activity")
+          activity = keep(tx, clock.now(), { ...row, activity }, attempt.id, event.activity);
         if (event.is !== "remember") continue;
         const calls = tx.table("knowledge_calls");
         const keyOfCall = `${attempt.id}/${event.delivery}`;
         if (calls.get(keyOfCall)) continue;
-        const problem = saveSuggestion(tx, clock, row, run, attempt, event, (text) => mask.text(text) !== text || known?.(text) === true);
+        const problem = saveSuggestion(
+          tx,
+          clock,
+          row,
+          run,
+          attempt,
+          event,
+          (text) => mask.text(text) !== text || known?.(text) === true,
+        );
         if (!problem) {
-          calls.add({ id: keyOfCall, project_id: run.project, result: "Handed over. It is used only if the owner approves it" });
+          calls.add({
+            id: keyOfCall,
+            project_id: run.project,
+            result: "Handed over. It is used only if the owner approves it",
+          });
           continue;
         }
         const key = `remember refusal/${problem}`;
-        const previous = tx.table("activities").find({ attempt: attempt.id, key }, { limit: 1 })[0]?.activity.result;
+        const previous = tx.table("activities").find({ attempt: attempt.id, key }, { limit: 1 })[0]
+          ?.activity.result;
         activity = keep(
           tx,
           clock.now(),
@@ -153,26 +238,55 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
           true,
         );
       }
-      mark(tx, id, { spool: last.number, ...(ready && { observedRunning: true }), ...(activity && { activity }) });
+      mark(tx, id, {
+        spool: last.number,
+        ...(ready && { observedRunning: true }),
+        ...(activity && { activity }),
+      });
       const tell = (event: ShimEvent, quiet: boolean) => {
         if (event.is === "remember") return;
-        const input = event.is === "asks" ? { ...event, memories: memoryRequests(tx, attempt) } : event;
-        return apply(tx, clock, row.run, { is: "agent", attempt: attempt.id, launchVersion, quotaLogin: row.login?.id, event: { is: "spool", event: input } }, quiet);
+        const input =
+          event.is === "asks" ? { ...event, memories: memoryRequests(tx, attempt) } : event;
+        return apply(
+          tx,
+          clock,
+          row.run,
+          {
+            is: "agent",
+            attempt: attempt.id,
+            launchVersion,
+            quotaLogin: row.login?.id,
+            event: { is: "spool", event: input },
+          },
+          quiet,
+        );
       };
       const doing = fresh.findLast((event) => event.is === "activity");
-      const result = fresh.findLast((event) => event.is === "activity" && event.savedCall !== undefined);
+      const result = fresh.findLast(
+        (event) => event.is === "activity" && event.savedCall !== undefined,
+      );
       const work = fresh.findLast((event) => event.is === "activity" && isCall(event.activity));
-      for (const event of [...new Set([result, work, doing, last])].sort((a, b) => (a?.number ?? 0) - (b?.number ?? 0))) {
-        if (event) tell(event, event !== last || (event === doing && activity?.calls === row.activity?.calls));
+      for (const event of [...new Set([result, work, doing, last])].sort(
+        (a, b) => (a?.number ?? 0) - (b?.number ?? 0),
+      )) {
+        if (event)
+          tell(
+            event,
+            event !== last || (event === doing && activity?.calls === row.activity?.calls),
+          );
       }
       if (last.is === "turn_ended" && row.login) {
         if (last.how === "sign_in") signedOut(tx, clock, agents, row.login);
-        if (last.how === "quota" && agents) askUsage(tx, clock, row.login.id, "limit", row.login.folder);
+        if (last.how === "quota" && agents)
+          askUsage(tx, clock, row.login.id, "limit", row.login.folder);
       }
     });
   }
 
-  /** Saves what comes after the last saved event: what decides something at once, activities together. A gap means that this source can't be right. */
+  /**
+   * Saves what comes after the last saved event: what decides something at once, activities
+   * together. A gap means that this source can't be right.
+   */
   async function take(id: ExecutionId, events: AsyncIterable<ShimEvent>) {
     const row = rowOf(id);
     if (!row) return;
@@ -237,9 +351,12 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
             if (request.tool === "ask_history")
               return store.read((tx) => {
                 const current = context(tx);
-                return current ? knowledgeHistoryCall(tx, request, current.row, current.run, current.attempt) : unavailable;
+                return current
+                  ? knowledgeHistoryCall(tx, request, current.row, current.run, current.attempt)
+                  : unavailable;
               });
-            const writesText = suggestsKnowledge(request.tool) || request.tool === "knowledge_feedback";
+            const writesText =
+              suggestsKnowledge(request.tool) || request.tool === "knowledge_feedback";
             const known = writesText
               ? store.read((tx) => {
                   const current = context(tx);
@@ -251,7 +368,17 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
               : () => false;
             return store.change((tx) => {
               const current = context(tx);
-              return current ? knowledgeCall(tx, clock, request, current.row, current.run, current.attempt, known) : unavailable;
+              return current
+                ? knowledgeCall(
+                    tx,
+                    clock,
+                    request,
+                    current.row,
+                    current.run,
+                    current.attempt,
+                    known,
+                  )
+                : unavailable;
             });
           } catch {
             return { sent: false, text: "Not available now, go on without it" };
@@ -285,7 +412,10 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
     async drain(id: ExecutionId): Promise<void> {
       await take(id, backend.read_spool(id, rowOf(id)?.spool ?? 0));
     },
-    /** Undefined if there is no line, or it ended before an answer came: the same command may be sent again. */
+    /**
+     * Undefined if there is no line, or it ended before an answer came: the same command may be
+     * sent again.
+     */
     async send(id: ExecutionId, command: ShimCommand): Promise<ShimAnswer | undefined> {
       const found = lines.get(id);
       return found && Promise.race([found.line.send(command).catch(() => undefined), found.ended]);

@@ -18,7 +18,10 @@ type Story = {
   expectCheckoutLaunches: number;
 };
 
-async function runKilledStory(story: Story, kills: (life: number) => number): Promise<{ points: number; lives: number }> {
+async function runKilledStory(
+  story: Story,
+  kills: (life: number) => number,
+): Promise<{ points: number; lives: number }> {
   const sourceExecs = new Set<ExecutionId>();
   const checkoutExecs = new Set<ExecutionId>();
   let checkoutFailsLeft = story.failCheckouts ?? 0;
@@ -34,14 +37,26 @@ async function runKilledStory(story: Story, kills: (life: number) => number): Pr
       if (spec.kind === "checkout") checkoutExecs.add(spec.execution);
       const answer = await runner.launch(spec);
       if (answer.admitted && !answer.facts && spec.kind === "source_check") {
-        (runner as ReturnType<typeof makeWorld>["runner"]).say(spec.execution, JSON.stringify({ commit: COMMIT, onBranch: story.onBranch }));
-        (runner as ReturnType<typeof makeWorld>["runner"]).end(spec.execution, { success: true, output: "" });
+        (runner as ReturnType<typeof makeWorld>["runner"]).say(
+          spec.execution,
+          JSON.stringify({ commit: COMMIT, onBranch: story.onBranch }),
+        );
+        (runner as ReturnType<typeof makeWorld>["runner"]).end(spec.execution, {
+          success: true,
+          output: "",
+        });
       } else if (answer.admitted && !answer.facts && spec.kind === "checkout") {
         if (checkoutFailsLeft > 0) {
           checkoutFailsLeft--;
-          (runner as ReturnType<typeof makeWorld>["runner"]).end(spec.execution, { success: false, output: "flake" });
+          (runner as ReturnType<typeof makeWorld>["runner"]).end(spec.execution, {
+            success: false,
+            output: "flake",
+          });
         } else {
-          (runner as ReturnType<typeof makeWorld>["runner"]).end(spec.execution, { success: true, output: "" });
+          (runner as ReturnType<typeof makeWorld>["runner"]).end(spec.execution, {
+            success: true,
+            output: "",
+          });
         }
       }
       return answer;
@@ -87,13 +102,22 @@ async function runKilledStory(story: Story, kills: (life: number) => number): Pr
     const req = world.store.read((tx) => tx.table("start_requests").get(startId ?? ""));
     if (!req || req.state === "checking") return false;
     if (story.expectState === "refused") return req.state === "refused" && world.idle();
-    return req.state === "started" && runId !== undefined && world.facts(runId).state === "succeeded" && world.idle();
+    return (
+      req.state === "started" &&
+      runId !== undefined &&
+      world.facts(runId).state === "succeeded" &&
+      world.idle()
+    );
   };
 
   const ended = await world.pass(1500, done, owner);
   if (!ended) {
-    const req = startId ? world.store.read((tx) => tx.table("start_requests").get(startId ?? "")) : undefined;
-    throw new Error(`hangs: start=${JSON.stringify(req)} jobs=${JSON.stringify(world.store.everything().jobs)}`);
+    const req = startId
+      ? world.store.read((tx) => tx.table("start_requests").get(startId ?? ""))
+      : undefined;
+    throw new Error(
+      `hangs: start=${JSON.stringify(req)} jobs=${JSON.stringify(world.store.everything().jobs)}`,
+    );
   }
 
   const req = world.store.read((tx) => tx.table("start_requests").get(startId ?? ""));
@@ -105,7 +129,9 @@ async function runKilledStory(story: Story, kills: (life: number) => number): Pr
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ commit: COMMIT, repo: REPO, checkoutFile: req?.checkoutFile });
     expect(world.launched("one")).toHaveLength(1);
-    const scriptExec = [...world.runner.executions.values()].find((entry) => entry.spec.kind === "script");
+    const scriptExec = [...world.runner.executions.values()].find(
+      (entry) => entry.spec.kind === "script",
+    );
     expect(scriptExec?.spec.files.from).toBe(req?.checkoutFile ?? "empty");
   } else {
     expect(runs).toHaveLength(0);

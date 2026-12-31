@@ -16,7 +16,8 @@ afterAll(async () => {
   await rm(folder, { recursive: true });
 });
 
-for (const name of Object.keys(cases)) test(`in Bun: ${name}`, () => run(name, server.url, platform()));
+for (const name of Object.keys(cases))
+  test(`in Bun: ${name}`, () => run(name, server.url, platform()));
 
 test("the key is kept in a file only its user can read, and goes with the live line", async () => {
   await platform().keep.set("key", "good");
@@ -37,7 +38,10 @@ test("the key is kept in a file only its user can read, and goes with the live l
   for await (const _ of platform().stream(`${url}/api/live`, undefined));
   (await bunPlatform({ server: url, keepIn }).socket("/api/terminals/t1")).close();
   // The same host and port, but not the same scheme, is another origin.
-  for await (const _ of bunPlatform({ server: url.replace("http", "https"), keepIn }).stream(`${url}/api/live`, undefined));
+  for await (const _ of bunPlatform({ server: url.replace("http", "https"), keepIn }).stream(
+    `${url}/api/live`,
+    undefined,
+  ));
   other.stop(true);
   expect(seen).toEqual(["Bearer good", null, "Bearer good", null]);
 });
@@ -71,7 +75,10 @@ test("a normal close is the end, a lost line is an error", async () => {
   const other = Bun.serve({
     port: 0,
     fetch: (request, server) => (server.upgrade(request) ? undefined : new Response("")),
-    websocket: { open: () => {}, message: (socket, text) => (text === "end" ? socket.close(1000) : socket.terminate()) },
+    websocket: {
+      open: () => {},
+      message: (socket, text) => (text === "end" ? socket.close(1000) : socket.terminate()),
+    },
   });
   const ends = async (how: string) => {
     const line = await opened(new WebSocket(`ws://localhost:${other.port}`));

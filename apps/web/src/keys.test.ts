@@ -21,11 +21,25 @@ const mime = (path: string) => {
 };
 
 function startMockServer() {
-  let keys: { id: string; name: string; may: "read" | "read_and_run" | "use_everything"; projects: string[] | "all"; propose?: boolean; lastUsed?: number }[] = [
-    { id: "k-existing", name: "Build box", may: "read_and_run", projects: [p1], lastUsed: Date.now() - 60_000 },
+  let keys: {
+    id: string;
+    name: string;
+    may: "read" | "read_and_run" | "use_everything";
+    projects: string[] | "all";
+    propose?: boolean;
+    lastUsed?: number;
+  }[] = [
+    {
+      id: "k-existing",
+      name: "Build box",
+      may: "read_and_run",
+      projects: [p1],
+      lastUsed: Date.now() - 60_000,
+    },
   ];
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 400) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const server = Bun.serve({
     port: 0,
@@ -38,12 +52,21 @@ function startMockServer() {
             controller.enqueue(new TextEncoder().encode(": open\n\n"));
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "app", csrf: "csrf" });
+        if (action === "system.status")
+          return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "app",
+            csrf: "csrf",
+          });
         if (action === "project.list") {
           return ok([
             { id: p1, name: "Alpha", paused: false, running: 0, asks: 0 },
@@ -52,8 +75,21 @@ function startMockServer() {
         }
         if (action === "person.keys") return ok(keys);
         if (action === "person.make_key") {
-          const body = (await req.json()) as { input: { name: string; may: "read" | "read_and_run" | "use_everything"; projects: string[] | "all"; propose?: boolean } };
-          const view = { id: `k-${Date.now()}`, name: body.input.name, may: body.input.may, projects: body.input.projects, propose: body.input.propose };
+          const body = (await req.json()) as {
+            input: {
+              name: string;
+              may: "read" | "read_and_run" | "use_everything";
+              projects: string[] | "all";
+              propose?: boolean;
+            };
+          };
+          const view = {
+            id: `k-${Date.now()}`,
+            name: body.input.name,
+            may: body.input.may,
+            projects: body.input.projects,
+            propose: body.input.propose,
+          };
           keys = [view, ...keys];
           return ok({ key: "runvo_test_only_key_value_123456", view });
         }
@@ -64,10 +100,16 @@ function startMockServer() {
         }
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath) } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (await file.exists())
+        return new Response(file, { headers: { "content-type": mime(filePath) } });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
     },
   });
   return server;
@@ -81,7 +123,10 @@ for (const viewport of [
     const server = startMockServer();
     const browser = await chromium.launch();
     try {
-      const ctx = await browser.newContext({ viewport: { width: viewport.width, height: viewport.height }, colorScheme: "light" });
+      const ctx = await browser.newContext({
+        viewport: { width: viewport.width, height: viewport.height },
+        colorScheme: "light",
+      });
       const page = await ctx.newPage();
       await page.goto(`http://127.0.0.1:${server.port}/`);
 
@@ -97,17 +142,22 @@ for (const viewport of [
       await page.getByLabel("Propose pipelines").check();
       await page.getByRole("button", { name: "Make key" }).click();
       await page.getByText("Copy this key now. It is shown only once.").waitFor();
-      expect(await page.getByLabel("Generated API key").inputValue()).toBe("runvo_test_only_key_value_123456");
+      expect(await page.getByLabel("Generated API key").inputValue()).toBe(
+        "runvo_test_only_key_value_123456",
+      );
 
       await page.getByRole("button", { name: "Done" }).click();
       await page.getByText("Can propose pipelines").waitFor();
       expect(await page.getByLabel("Generated API key").count()).toBe(0);
 
-      if (viewport.width < 640) await page.goto(`http://127.0.0.1:${server.port}/keys?revoke=k-existing`);
+      if (viewport.width < 640)
+        await page.goto(`http://127.0.0.1:${server.port}/keys?revoke=k-existing`);
       else await page.getByRole("button", { name: "Revoke Build box" }).click();
       await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor();
       await page.getByRole("button", { name: "Yes, revoke key" }).click();
-      await page.getByRole("alertdialog", { name: "Confirm revoke key" }).waitFor({ state: "detached" });
+      await page
+        .getByRole("alertdialog", { name: "Confirm revoke key" })
+        .waitFor({ state: "detached" });
       await page.getByText("Build box", { exact: true }).waitFor({ state: "detached" });
     } finally {
       await browser.close();
@@ -124,7 +174,9 @@ test("Use everything is explicit and can be limited to a project's pipelines", a
     await page.goto(`http://127.0.0.1:${server.port}/keys`);
     const may = page.getByLabel("May");
     expect(await may.inputValue()).toBe("read");
-    const draft = encodeURIComponent(JSON.stringify({ name: "Project agent", may: "use_everything", projects: [p1] }));
+    const draft = encodeURIComponent(
+      JSON.stringify({ name: "Project agent", may: "use_everything", projects: [p1] }),
+    );
     await page.goto(`http://127.0.0.1:${server.port}/keys?draft=${draft}`);
     expect(await page.getByLabel("Name").inputValue()).toBe("Project agent");
     expect(await may.inputValue()).toBe("use_everything");

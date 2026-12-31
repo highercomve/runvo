@@ -16,24 +16,44 @@ export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault
   const fields = new Map(Object.entries(input));
   const id = fields.get("id");
   const name = fields.get("name");
-  const project = byId(tx, "projects", fields.get("project") ?? (action.startsWith("project.") ? id : undefined));
-  const pipeline = byId(tx, "pipelines", fields.get("pipeline") ?? (action.startsWith("pipeline.") ? id : undefined));
+  const project = byId(
+    tx,
+    "projects",
+    fields.get("project") ?? (action.startsWith("project.") ? id : undefined),
+  );
+  const pipeline = byId(
+    tx,
+    "pipelines",
+    fields.get("pipeline") ?? (action.startsWith("pipeline.") ? id : undefined),
+  );
   const setting = (key: string) => tx.table("settings").get(key)?.value;
   let label = pipeline?.name ?? project?.name;
   let observed: unknown = [project?.id, project?.removedAt];
   const namespace = action.split(".")[0];
   switch (namespace) {
     case "inbox": {
-      const entries = action === "inbox.ignore" ? inputs[action].parse(input).ids.map((id) => ({ id })) : action === "inbox.move_back" ? inputs[action].parse(input).entries : [];
+      const entries =
+        action === "inbox.ignore"
+          ? inputs[action].parse(input).ids.map((id) => ({ id }))
+          : action === "inbox.move_back"
+            ? inputs[action].parse(input).entries
+            : [];
       const owner = ownerOf(tx);
       const names: string[] = [];
       observed = entries.map((entry) => {
         const { id } = entry;
         const ask = tx.table("asks").get(id);
         const run = ask?.run && tx.table("runs").get(ask.run);
-        const eligible = ask && run && ("token" in entry ? ask.ignored?.token === entry.token && unclearAttempt(run, ask) : canIgnore(ask, run));
+        const eligible =
+          ask &&
+          run &&
+          ("token" in entry
+            ? ask.ignored?.token === entry.token && unclearAttempt(run, ask)
+            : canIgnore(ask, run));
         if (eligible && owner && run && ask.step && ask.mayAnswer.includes(owner.id)) {
-          names.push(`• ${runNameFor({ actor: { user: owner.id }, entry: "app" }, tx, run, vault)} · ${ask.step} (/runs/${run.id})`);
+          names.push(
+            `• ${runNameFor({ actor: { user: owner.id }, entry: "app" }, tx, run, vault)} · ${ask.step} (/runs/${run.id})`,
+          );
         }
         return ask && [ask.id, ask.state, ask.ignored?.token, run && [run.state, run.facts.basis]];
       });
@@ -62,11 +82,16 @@ export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault
       ];
       break;
     case "pipeline":
-      observed = pipeline && [pipeline.version, pipeline.removedAt, savedInputsOf(tx, pipeline.id).find((entry) => entry.name === name)];
+      observed = pipeline && [
+        pipeline.version,
+        pipeline.removedAt,
+        savedInputsOf(tx, pipeline.id).find((entry) => entry.name === name),
+      ];
       break;
     case "agent": {
       const login = byId(tx, "logins", fields.get("login"));
-      const targets = action === "agent.update_pipelines" ? inputs[action].parse(input).pipelines : undefined;
+      const targets =
+        action === "agent.update_pipelines" ? inputs[action].parse(input).pipelines : undefined;
       label = login?.agent ?? (typeof name === "string" ? name : undefined);
       observed = [
         login && [login.folder, login.account, login.expired],
@@ -87,7 +112,10 @@ export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault
     case "trigger": {
       const trigger = byId(tx, "triggers", id);
       const triggerName = trigger?.settings.name;
-      label = typeof triggerName === "string" ? triggerName : (label ?? byId(tx, "pipelines", trigger?.pipeline)?.name);
+      label =
+        typeof triggerName === "string"
+          ? triggerName
+          : (label ?? byId(tx, "pipelines", trigger?.pipeline)?.name);
       observed = [
         pipeline && [pipeline.version, pipeline.removedAt],
         trigger && [
@@ -97,7 +125,10 @@ export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault
           trigger.settings,
           trigger.removedAt,
           trigger.httpProof?.version,
-          action === "trigger.ack_gap" && [trigger.recovery?.since, trigger.recovery?.gapAcknowledgedTo],
+          action === "trigger.ack_gap" && [
+            trigger.recovery?.since,
+            trigger.recovery?.gapAcknowledgedTo,
+          ],
         ],
       ];
       break;
@@ -105,7 +136,13 @@ export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault
     case "connection": {
       const connection = byId(tx, "connections", id);
       label = connection?.name;
-      observed = connection && [connection.version, connection.name, connection.address, connection.on, connection.removedAt];
+      observed = connection && [
+        connection.version,
+        connection.name,
+        connection.address,
+        connection.on,
+        connection.removedAt,
+      ];
       break;
     }
     case "tool": {
@@ -123,19 +160,40 @@ export function basisOf(tx: ReadTx, action: Action, input: object, vault?: Vault
         project?.removedAt,
         ids.map((key) => byId(tx, "knowledge_items", key)),
         byId(tx, "idea_runs", fields.get("run")),
-        action.startsWith("knowledge.learning_") && project && tx.table("learners").get(project.id)?.settings,
+        action.startsWith("knowledge.learning_") &&
+          project &&
+          tx.table("learners").get(project.id)?.settings,
       ];
       break;
     }
     case "system": {
       const scope = fields.get("project");
-      observed = [project?.removedAt, setting(action === "system.pause" ? (scope ? `pause:${scope}` : "pause") : action.startsWith("system.backup") ? "backup_settings" : "app")];
+      observed = [
+        project?.removedAt,
+        setting(
+          action === "system.pause"
+            ? scope
+              ? `pause:${scope}`
+              : "pause"
+            : action.startsWith("system.backup")
+              ? "backup_settings"
+              : "app",
+        ),
+      ];
       break;
     }
     case "chat": {
       const chat = byId(tx, "conversations", id);
       label = chat?.title;
-      observed = action === "chat.configure" ? setting("main_agent") : chat && [chat.title, chat.deleted, action === "chat.choose" && chat.choice, action === "chat.stop_turn" && chat.box?.message];
+      observed =
+        action === "chat.configure"
+          ? setting("main_agent")
+          : chat && [
+              chat.title,
+              chat.deleted,
+              action === "chat.choose" && chat.choice,
+              action === "chat.stop_turn" && chat.box?.message,
+            ];
       break;
     }
   }

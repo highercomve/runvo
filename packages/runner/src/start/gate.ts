@@ -10,7 +10,10 @@ export function makeGate({ journal }: { journal: RunnerJournal }): Gate {
   };
   return {
     through,
-    /** Before any request. Whatever wasn't started before the crash never starts; `makeRunner` then goes on with the rest. */
+    /**
+     * Before any request. Whatever wasn't started before the crash never starts; `makeRunner` then
+     * goes on with the rest.
+     */
     atBoot: () =>
       through(async () => {
         for (const row of journal.open()) {
@@ -18,9 +21,12 @@ export function makeGate({ journal }: { journal: RunnerJournal }): Gate {
             const stopped = fenced(row, "The runner restarted during sign-in.");
             journal.write({
               ...stopped,
-              ...(stopped.state === "fenced_never" ? { discardLogin: true } : { signInRestartedAt: row.signInRestartedAt ?? Date.now() }),
+              ...(stopped.state === "fenced_never"
+                ? { discardLogin: true }
+                : { signInRestartedAt: row.signInRestartedAt ?? Date.now() }),
             });
-          } else if (row.state === "unknown" || row.state === "created") journal.write(fenced(row, "The runner was restarted before it could start."));
+          } else if (row.state === "unknown" || row.state === "created")
+            journal.write(fenced(row, "The runner was restarted before it could start."));
         }
       }),
   };

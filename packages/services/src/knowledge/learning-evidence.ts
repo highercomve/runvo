@@ -1,4 +1,11 @@
-import { type AttemptId, id, type KnowledgeId, type ProjectId, type RunId, utf8Length } from "@runvo/core";
+import {
+  type AttemptId,
+  id,
+  type KnowledgeId,
+  type ProjectId,
+  type RunId,
+  utf8Length,
+} from "@runvo/core";
 import type { Ports, ReadTx, Row } from "@runvo/ports";
 import { explainerMask, maskRunText, UNREADABLE } from "../connections";
 import { unfinished } from "../projects";
@@ -9,7 +16,14 @@ import { type Item, textOf, versionOf } from ".";
 const LIMIT = 60_000;
 type Run = Row<"runs">;
 type FinishedRun = Run & { end: number };
-const finished = (run: Run | undefined, now: number): run is FinishedRun => !!run && run.trust === "trusted" && !unfinished(run.state) && run.end !== undefined && run.end <= now;
+
+const finished = (run: Run | undefined, now: number): run is FinishedRun =>
+  !!run &&
+  run.trust === "trusted" &&
+  !unfinished(run.state) &&
+  run.end !== undefined &&
+  run.end <= now;
+
 type Evidence = {
   at: number;
   runs: RunId[];
@@ -31,7 +45,8 @@ export function trustedSources(tx: ReadTx, item: Item, now: number, seen = new S
     if (!sources) return;
     for (const run of sources) runs.add(run);
   }
-  for (const version of tx.table("knowledge_versions").find({ item_id: item.id })) if (version.run_id) runs.add(version.run_id);
+  for (const version of tx.table("knowledge_versions").find({ item_id: item.id }))
+    if (version.run_id) runs.add(version.run_id);
   for (const source of tx.table("knowledge_sources").find({ item_id: item.id, kind: "run" })) {
     const ref = id<"run">().safeParse(source.ref);
     if (!ref.success) return;
@@ -60,10 +75,19 @@ function repairs(run: FinishedRun, successes: Map<string, FinishedRun[]>, since:
   const steps = new Map(compiled.steps.map((entry) => [entry.step.id, entry]));
   const rows: Evidence[] = [];
   for (const [index, failed] of attempts.entries()) {
-    if (failed.state !== "failed" || failed.approval || (run.end <= since && !successes.has(failed.step))) continue;
+    if (
+      failed.state !== "failed" ||
+      failed.approval ||
+      (run.end <= since && !successes.has(failed.step))
+    )
+      continue;
     const later = attempts.slice(index + 1);
     const original = steps.get(failed.step)?.recheck?.original ?? failed.step;
-    const recheck = later.find((attempt) => attempt.state === "succeeded" && (attempt.step === failed.step || steps.get(attempt.step)?.recheck?.original === original));
+    const recheck = later.find(
+      (attempt) =>
+        attempt.state === "succeeded" &&
+        (attempt.step === failed.step || steps.get(attempt.step)?.recheck?.original === original),
+    );
     const repaired = recheck ? run : firstRepair(run, successes.get(failed.step));
     if (!repaired || repaired.end <= since) continue;
     const check = recheck && steps.get(recheck.step)?.recheck;
@@ -71,7 +95,9 @@ function repairs(run: FinishedRun, successes: Map<string, FinishedRun[]>, since:
       check &&
       later.slice(0, later.indexOf(recheck)).findLast((attempt) => {
         const repair = steps.get(attempt.step)?.repair;
-        return attempt.state === "succeeded" && repair?.of === check.of && repair.round === check.round;
+        return (
+          attempt.state === "succeeded" && repair?.of === check.of && repair.round === check.round
+        );
       });
     rows.push({
       at: repaired.end,
@@ -90,17 +116,27 @@ function repairs(run: FinishedRun, successes: Map<string, FinishedRun[]>, since:
 }
 
 function ownerAnswer(tx: ReadTx, run: Run, ask: Row<"asks">) {
-  const messages = run.facts.attempts.find(({ id }) => id === ask.attempt)?.agent?.messages.filter(({ kind }) => kind === "answer") ?? [];
+  const messages =
+    run.facts.attempts
+      .find(({ id }) => id === ask.attempt)
+      ?.agent?.messages.filter(({ kind }) => kind === "answer") ?? [];
   const linked = messages.findLast(({ ask: answered }) => answered === ask.id);
   if (linked) return linked.text;
   const matches = messages.filter((message) => !message.ask && message.about === ask.text);
   if (matches.length !== 1) return;
-  const questions = tx.table("asks").find({ run: run.id, attempt: ask.attempt, state: "answered", kind: "question", text: ask.text });
+  const questions = tx.table("asks").find({
+    run: run.id,
+    attempt: ask.attempt,
+    state: "answered",
+    kind: "question",
+    text: ask.text,
+  });
   if (questions.length === 1) return matches[0]?.text;
 }
 
 function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
-  const finishedHere = (run: Run | undefined): run is FinishedRun => finished(run, now) && run.project === project;
+  const finishedHere = (run: Run | undefined): run is FinishedRun =>
+    finished(run, now) && run.project === project;
   const recent = tx.learningRuns(project, since, now);
   const runs = recent.filter(finishedHere);
   const byId = new Map(runs.map((run) => [run.id, run]));
@@ -124,8 +160,10 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
     group.push(run);
     pipelines.set(run.pipeline, group);
     rows.push({ at: run.end, runs: [run.id], record: { type: "finished run", state: run.state } });
-    for (const row of tx.table("executions").find({ run: run.id })) if (row.explanation?.acceptedAt !== undefined) explanations.set(row.id, row);
-    for (const ask of tx.table("asks").find({ run: run.id, state: "answered" })) asks.set(ask.id, ask);
+    for (const row of tx.table("executions").find({ run: run.id }))
+      if (row.explanation?.acceptedAt !== undefined) explanations.set(row.id, row);
+    for (const ask of tx.table("asks").find({ run: run.id, state: "answered" }))
+      asks.set(ask.id, ask);
     const related = new Set([
       ...tx
         .table("knowledge_versions")
@@ -137,15 +175,24 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
         .map(({ item_id }) => item_id),
     ]);
     for (const item of related) {
-      for (const decision of tx.table("knowledge_decisions").find({ item_id: item })) decisions.set(decision.id, decision);
+      for (const decision of tx.table("knowledge_decisions").find({ item_id: item }))
+        decisions.set(decision.id, decision);
     }
   }
   for (const [pipeline, group] of pipelines) {
     const succeeded = new Set(
-      group.flatMap((run) => [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt.state]))].filter(([, state]) => state === "succeeded").map(([step]) => step)),
+      group.flatMap((run) =>
+        [...new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt.state]))]
+          .filter(([, state]) => state === "succeeded")
+          .map(([step]) => step),
+      ),
     );
-    const older = succeeded.size ? tx.learningRuns(project, -Infinity, since, pipeline).filter(finishedHere) : [];
-    const history = [...group, ...older].sort((a, b) => a.end - b.end || a.begin - b.begin || a.id.localeCompare(b.id));
+    const older = succeeded.size
+      ? tx.learningRuns(project, -Infinity, since, pipeline).filter(finishedHere)
+      : [];
+    const history = [...group, ...older].sort(
+      (a, b) => a.end - b.end || a.begin - b.begin || a.id.localeCompare(b.id),
+    );
     const successes = new Map<string, typeof runs>();
     for (const run of history) {
       const latest = new Map(run.facts.attempts.map((attempt) => [attempt.step, attempt.state]));
@@ -162,11 +209,23 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
     const run = getRun(row.run);
     const explanation = row.explanation;
     const accepted = explanation?.acceptedAt;
-    if (!run || accepted === undefined || accepted > now || explanation?.result?.state !== "done") continue;
+    if (!run || accepted === undefined || accepted > now || explanation?.result?.state !== "done")
+      continue;
     const at = Math.max(accepted, run.end);
     if (at <= since) continue;
     const { cause, lines, sure, suggestion } = explanation.result.answer;
-    rows.push({ at, runs: [run.id], record: { type: "accepted explanation", step: row.step, cause, lines, sure, suggestion: suggestion?.text } });
+    rows.push({
+      at,
+      runs: [run.id],
+      record: {
+        type: "accepted explanation",
+        step: row.step,
+        cause,
+        lines,
+        sure,
+        suggestion: suggestion?.text,
+      },
+    });
   }
   for (const ask of asks.values()) {
     const run = getRun(ask.run);
@@ -174,16 +233,30 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
     const at = Math.max(ask.at ?? 0, run.end);
     if (at <= since || at > now) continue;
     if (ask.kind === "approval" && ask.answer === "rejected") {
-      rows.push({ at, runs: [run.id], record: { type: "rejected approval", text: ask.text, reason: ask.comment } });
+      rows.push({
+        at,
+        runs: [run.id],
+        record: { type: "rejected approval", text: ask.text, reason: ask.comment },
+      });
     }
     if (ask.kind === "question") {
       const answer = ownerAnswer(tx, run, ask);
-      if (answer !== undefined) rows.push({ at, runs: [run.id], record: { type: "question and answer", question: ask.text, answer } });
+      if (answer !== undefined)
+        rows.push({
+          at,
+          runs: [run.id],
+          record: { type: "question and answer", question: ask.text, answer },
+        });
     }
   }
   for (const decision of decisions.values()) {
     if (!("user" in decision.actor) || decision.actor.user !== owner) continue;
-    if (decision.decision !== "reject" && decision.decision !== "edit" && !(decision.decision === "approve" && decision.version > 1)) continue;
+    if (
+      decision.decision !== "reject" &&
+      decision.decision !== "edit" &&
+      !(decision.decision === "approve" && decision.version > 1)
+    )
+      continue;
     const item = items.get(decision.item_id);
     if (item?.project_id !== project) continue;
     const sourceRuns = trustedSources(tx, item, now);
@@ -202,7 +275,8 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
         before: textOf(version),
         decision: decision.decision,
         reason: decision.reason,
-        correction: decision.version > 1 ? textOf(versionOf(tx, item.id, decision.version)) : undefined,
+        correction:
+          decision.version > 1 ? textOf(versionOf(tx, item.id, decision.version)) : undefined,
       },
     });
   }
@@ -221,12 +295,21 @@ function snapshot(tx: ReadTx, project: ProjectId, since: number, now: number) {
           runs: [],
           maskRuns: sources,
           lesson: { id: item.id, version: item.version },
-          record: { type: "lesson in use", global: scope === null, kind: item.kind, ...textOf(versionOf(tx, item.id, item.version)) },
+          record: {
+            type: "lesson in use",
+            global: scope === null,
+            kind: item.kind,
+            ...textOf(versionOf(tx, item.id, item.version)),
+          },
         });
       }
     }
   }
-  return { rows, unsafe, untrusted: recent.filter((run) => run.trust !== "trusted" && !unfinished(run.state)).length };
+  return {
+    rows,
+    unsafe,
+    untrusted: recent.filter((run) => run.trust !== "trusted" && !unfinished(run.state)).length,
+  };
 }
 
 function masked(data: unknown, hide: (text: string) => string): unknown {
@@ -237,13 +320,24 @@ function masked(data: unknown, hide: (text: string) => string): unknown {
     return safe;
   }
   if (Array.isArray(data)) return data.map((value) => masked(value, hide));
-  if (data && typeof data === "object") return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, masked(value, hide)]));
+  if (data && typeof data === "object")
+    return Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [key, masked(value, hide)]),
+    );
   return data;
 }
 
-export async function learningEvidence({ store, vault, logs, clock }: Pick<Ports, "store" | "vault" | "logs" | "clock">, project: ProjectId, since: number, wanted: () => boolean) {
+export async function learningEvidence(
+  { store, vault, logs, clock }: Pick<Ports, "store" | "vault" | "logs" | "clock">,
+  project: ProjectId,
+  since: number,
+  wanted: () => boolean,
+) {
   const through = clock.now();
-  const { rows, hide, untrusted, unsafe } = store.read((tx) => ({ ...snapshot(tx, project, since, through), hide: explainerMask(tx, vault) }));
+  const { rows, hide, untrusted, unsafe } = store.read((tx) => ({
+    ...snapshot(tx, project, since, through),
+    hide: explainerMask(tx, vault),
+  }));
   const parts: { order: number; line: string }[] = [];
   const runs = new Set<RunId>();
   const lessons: NonNullable<Row<"learning_sessions">["input"]>["lessons"] = [];
@@ -255,7 +349,11 @@ export async function learningEvidence({ store, vault, logs, clock }: Pick<Ports
   const ordered = rows.map((evidence, order) => ({ evidence, order }));
   const firstRun = ordered.find(({ evidence }) => evidence.runs.length > 0);
   // Keep some new evidence and give the lesson catalog first claim on the remaining space.
-  const priority = [...(firstRun ? [firstRun] : []), ...ordered.filter(({ evidence }) => evidence.lesson), ...ordered.filter((row) => !row.evidence.lesson && row !== firstRun)];
+  const priority = [
+    ...(firstRun ? [firstRun] : []),
+    ...ordered.filter(({ evidence }) => evidence.lesson),
+    ...ordered.filter((row) => !row.evidence.lesson && row !== firstRun),
+  ];
   for (const { evidence, order } of priority) {
     if (!wanted()) return;
     if (bytes >= LIMIT - 400) {
@@ -287,7 +385,11 @@ export async function learningEvidence({ store, vault, logs, clock }: Pick<Ports
           source: executionOf(tx, failedAttempt),
           activity: tx.table("activities").find({ attempt: failedAttempt }),
         }));
-      const end = log && (await tail(logs, log.source, log.activity, localMask, 6000, 80, "container").catch(unreadableTail));
+      const end =
+        log &&
+        (await tail(logs, log.source, log.activity, localMask, 6000, 80, "container").catch(
+          unreadableTail,
+        ));
       const lines = end?.lines
         .toReversed()
         .sort((a, b) => b.at - a.at)
@@ -296,7 +398,13 @@ export async function learningEvidence({ store, vault, logs, clock }: Pick<Ports
           hidden++;
           return [];
         });
-      const line = JSON.stringify({ at: evidence.at, runs: ids, lesson: lesson?.id, evidence: safe, ...(end && { logNewestFirst: lines, note: masked(end.note, localMask) }) });
+      const line = JSON.stringify({
+        at: evidence.at,
+        runs: ids,
+        lesson: lesson?.id,
+        evidence: safe,
+        ...(end && { logNewestFirst: lines, note: masked(end.note, localMask) }),
+      });
       const length = utf8Length(line) + 1;
       if (bytes + length > LIMIT - 400) {
         leftOut++;
@@ -311,7 +419,12 @@ export async function learningEvidence({ store, vault, logs, clock }: Pick<Ports
     }
   }
   const summary = `Omitted: ${untrusted} untrusted runs, ${hidden} records or log lines that could not be included safely, and ${leftOut} records over the size limit.`;
-  return { text: [...parts.sort((a, b) => a.order - b.order).map(({ line }) => line), summary].join("\n"), runs: [...runs], lessons, through };
+  return {
+    text: [...parts.sort((a, b) => a.order - b.order).map(({ line }) => line), summary].join("\n"),
+    runs: [...runs],
+    lessons,
+    through,
+  };
 }
 
 export function evidenceStillSafe(text: string, hide: (text: string) => string) {

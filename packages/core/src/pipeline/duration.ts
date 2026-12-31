@@ -3,7 +3,10 @@ import { ok, type Problem, type Result } from "../types";
 const DURATION_UNITS: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000 };
 const MAX_DURATION_MS = 365 * 86_400_000;
 
-/** Parses durations like "30s", "5m", "2h", "7d", "1h30m" into milliseconds. Refuses zero, unsafe numbers, or > 365 days. */
+/**
+ * Parses durations like "30s", "5m", "2h", "7d", "1h30m" into milliseconds. Refuses zero, unsafe
+ * numbers, or > 365 days.
+ */
 export function parseDuration(text: string): number | undefined {
   if (!text) return undefined;
   const match = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text);
@@ -47,7 +50,10 @@ export const MAX_ENV_VALUE_BYTES = 100 * 1024;
 export const MAX_ENV_TOTAL_BYTES = 1024 * 1024;
 export const MAX_RUN_BYTES = 100 * 1024;
 
-/** Checks filled environment variables: at most 100 KB per value and 1 MB together (name and value counted). */
+/**
+ * Checks filled environment variables: at most 100 KB per value and 1 MB together (name and value
+ * counted).
+ */
 export function envFits(env: Record<string, string>): Result<null> {
   const problems: Problem[] = [];
   let totalBytes = 0;
@@ -56,11 +62,19 @@ export function envFits(env: Record<string, string>): Result<null> {
     const keyBytes = utf8Length(key);
     totalBytes += keyBytes + 1 + valueBytes;
     if (valueBytes > MAX_ENV_VALUE_BYTES) {
-      problems.push({ code: "invalid", text: `Environment variable "${key}" is larger than 100 KB`, at: { field: `env.${key}` } });
+      problems.push({
+        code: "invalid",
+        text: `Environment variable "${key}" is larger than 100 KB`,
+        at: { field: `env.${key}` },
+      });
     }
   }
   if (totalBytes > MAX_ENV_TOTAL_BYTES) {
-    problems.push({ code: "invalid", text: "Environment variables together are larger than 1 MB", at: { field: "env" } });
+    problems.push({
+      code: "invalid",
+      text: "Environment variables together are larger than 1 MB",
+      at: { field: "env" },
+    });
   }
   return problems.length > 0 ? { ok: false, problems } : ok(null);
 }

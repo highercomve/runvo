@@ -1,8 +1,24 @@
 import type * as api from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type * as c from "@runvo/core";
-import { type Drawing, scheduleAt, showHiddenChars, summarizeGroup, type TimerApi, words } from "@runvo/screens";
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  type Drawing,
+  scheduleAt,
+  showHiddenChars,
+  summarizeGroup,
+  type TimerApi,
+  words,
+} from "@runvo/screens";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useWatch } from "./useScreen";
 
 export const browserTimers: TimerApi = {
@@ -45,10 +61,17 @@ export function formatPauseTime(ms: c.Time): string {
   return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 
-export function formatPauseText(paused?: PauseBannerInfo, stopping?: StoppingInfo, label = "Paused"): string | undefined {
+export function formatPauseText(
+  paused?: PauseBannerInfo,
+  stopping?: StoppingInfo,
+  label = "Paused",
+): string | undefined {
   if (!paused && !stopping) return undefined;
   const unclear = stopping?.unclear ?? 0;
-  const unclearText = unclear > 0 ? `${unclear} ${unclear === 1 ? "step is" : "steps are"} unclear, see the run` : undefined;
+  const unclearText =
+    unclear > 0
+      ? `${unclear} ${unclear === 1 ? "step is" : "steps are"} unclear, see the run`
+      : undefined;
   let head = stopping ? (stopping.done ? "Stopped" : `Stopping… ${stopping.left} left`) : label;
   if (unclearText) head = `${head} (${unclearText})`;
   const details: string[] = [];
@@ -58,13 +81,23 @@ export function formatPauseText(paused?: PauseBannerInfo, stopping?: StoppingInf
   return paused?.note ? `${base}: ${showHiddenChars(paused.note)}` : base;
 }
 
-/** Shared banner shown on a project's pages (project, pipeline, run) while that project itself is paused. */
-export function ProjectPauseBanner({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
+/**
+ * Shared banner shown on a project's pages (project, pipeline, run) while that project itself is
+ * paused.
+ */
+export function ProjectPauseBanner({
+  client,
+  projectId,
+}: {
+  client: Client;
+  projectId: c.ProjectId;
+}) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [resuming, setResuming] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const projects = useWatch(() => client.watch("project.list", {}), [client, refreshKey]);
-  const project = projects.is === "ready" ? projects.value.find((entry) => entry.id === projectId) : undefined;
+  const project =
+    projects.is === "ready" ? projects.value.find((entry) => entry.id === projectId) : undefined;
   const rawPause = project?.pause;
   const until = rawPause?.until;
   const expired = until !== undefined && Date.now() >= until;
@@ -75,7 +108,9 @@ export function ProjectPauseBanner({ client, projectId }: { client: Client; proj
     return scheduleAt(until, () => setRefreshKey((k) => k + 1), browserTimers);
   }, [until, expired]);
 
-  const text = projectPause ? `${formatPauseText(projectPause, undefined, "This project is paused")}. Its schedules wait.` : undefined;
+  const text = projectPause
+    ? `${formatPauseText(projectPause, undefined, "This project is paused")}. Its schedules wait.`
+    : undefined;
   if (!text) return null;
 
   const onGoOn = async () => {
@@ -91,10 +126,23 @@ export function ProjectPauseBanner({ client, projectId }: { client: Client; proj
   };
 
   return (
-    <div role="status" className="rounded-lg border px-4 py-3 text-sm font-medium space-y-1.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+    <div
+      role="status"
+      className="rounded-lg border px-4 py-3 text-sm font-medium space-y-1.5"
+      style={{
+        backgroundColor: "var(--asks-soft)",
+        borderColor: "var(--asks)",
+        color: "var(--asks-ink)",
+      }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="min-w-0 break-words">{text}</span>
-        <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" disabled={resuming} onClick={() => void onGoOn()}>
+        <button
+          type="button"
+          className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0"
+          disabled={resuming}
+          onClick={() => void onGoOn()}
+        >
           Go on
         </button>
       </div>
@@ -107,7 +155,10 @@ export function ProjectPauseBanner({ client, projectId }: { client: Client; proj
   );
 }
 
-export const toneStyles: Record<"quiet" | "busy" | "good" | "bad" | "asks", { bg: string; color: string; border: string }> = {
+export const toneStyles: Record<
+  "quiet" | "busy" | "good" | "bad" | "asks",
+  { bg: string; color: string; border: string }
+> = {
   quiet: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
   busy: { bg: "var(--busy-soft)", color: "var(--busy)", border: "var(--busy)" },
   good: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },
@@ -134,26 +185,53 @@ export function StateBadge({ state }: { state: api.StepView["state"] | c.RunStat
 
 /** Whether what the page shows is still news. */
 export function LiveSign({ state }: { state: "connecting" | "connected" | "offline" }) {
-  const color = state === "connected" ? "var(--good)" : state === "offline" ? "var(--bad)" : "var(--asks-ink)";
+  const color =
+    state === "connected" ? "var(--good)" : state === "offline" ? "var(--bad)" : "var(--asks-ink)";
   return (
-    <span data-connection={state} className="inline-flex items-center gap-1.5 text-sm font-medium" style={{ color }}>
-      <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
+    <span
+      data-connection={state}
+      className="inline-flex items-center gap-1.5 text-sm font-medium"
+      style={{ color }}
+    >
+      <span
+        aria-hidden="true"
+        className="inline-block w-2 h-2 rounded-full"
+        style={{ backgroundColor: color }}
+      />
       {state === "connected" ? "Live" : state === "offline" ? "Offline" : "Connecting"}
     </span>
   );
 }
 
-export function ProblemsList({ problems, title = "Problems" }: { problems: c.Problem[]; title?: string }) {
+export function ProblemsList({
+  problems,
+  title = "Problems",
+}: {
+  problems: c.Problem[];
+  title?: string;
+}) {
   if (problems.length === 0) return null;
   return (
-    <div role="alert" className="rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}>
+    <div
+      role="alert"
+      className="rounded-lg border p-3 text-sm"
+      style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}
+    >
       <div className="font-semibold mb-1">{title}</div>
       <ul className="list-disc pl-5 space-y-1">
         {problems.map((p) => (
-          <li key={`${p.code}-${p.at?.line ?? ""}-${p.at?.step ?? ""}-${p.at?.field ?? ""}-${p.text}`}>
-            {p.at?.line !== undefined ? <span className="font-mono mr-1">line {p.at.line}:</span> : null}
-            {p.at?.step ? <span className="font-semibold mr-1">{showHiddenChars(p.at.step)}</span> : null}
-            {p.at?.field ? <span className="font-mono mr-1">{showHiddenChars(p.at.field)}:</span> : null}
+          <li
+            key={`${p.code}-${p.at?.line ?? ""}-${p.at?.step ?? ""}-${p.at?.field ?? ""}-${p.text}`}
+          >
+            {p.at?.line !== undefined ? (
+              <span className="font-mono mr-1">line {p.at.line}:</span>
+            ) : null}
+            {p.at?.step ? (
+              <span className="font-semibold mr-1">{showHiddenChars(p.at.step)}</span>
+            ) : null}
+            {p.at?.field ? (
+              <span className="font-mono mr-1">{showHiddenChars(p.at.field)}:</span>
+            ) : null}
             {showHiddenChars(p.text)}
           </li>
         ))}
@@ -166,12 +244,20 @@ export function BrandLogo({ height = 26 }: { height?: number }) {
   return (
     <span className="inline-flex items-center">
       <img src="/logo.svg" alt="Runvo" height={height} className="logo-light" style={{ height }} />
-      <img src="/logo-dark.svg" alt="Runvo" height={height} className="logo-dark" style={{ height }} />
+      <img
+        src="/logo-dark.svg"
+        alt="Runvo"
+        height={height}
+        className="logo-dark"
+        style={{ height }}
+      />
     </span>
   );
 }
 
-/** True once something has lasted two seconds: a page that is only just connecting isn't offline. */
+/**
+ * True once something has lasted two seconds: a page that is only just connecting isn't offline.
+ */
 function useLasting(now: boolean): boolean {
   const [lasting, setLasting] = useState(false);
   useEffect(() => {
@@ -185,7 +271,8 @@ function useLasting(now: boolean): boolean {
 /** The name of a project; "Project" until it is known. */
 export function ProjectName({ client, id }: { client: Client; id: c.ProjectId }) {
   const projects = useWatch(() => client.watch("project.list", {}), [client]);
-  const project = projects.is === "ready" ? projects.value.find((entry) => entry.id === id) : undefined;
+  const project =
+    projects.is === "ready" ? projects.value.find((entry) => entry.id === id) : undefined;
   return <>{project ? showHiddenChars(project.name) : "Project"}</>;
 }
 
@@ -200,7 +287,10 @@ export function preparedDraft(): unknown {
 }
 
 export function useTriggerTarget(items?: readonly { id: c.TriggerId }[]) {
-  const target = typeof window === "undefined" ? undefined : items?.find(({ id }) => window.location.hash === `#trigger-${id}`)?.id;
+  const target =
+    typeof window === "undefined"
+      ? undefined
+      : items?.find(({ id }) => window.location.hash === `#trigger-${id}`)?.id;
   useEffect(() => {
     if (!target) return;
     const item = document.getElementById(`trigger-${target}`);
@@ -211,7 +301,10 @@ export function useTriggerTarget(items?: readonly { id: c.TriggerId }[]) {
 
 export const SetupReturnContext = createContext<c.ProjectId | undefined>(undefined);
 
-/** `wide`: for pages with columns or a drawing. A page of text or forms stays narrow, so that its lines can be read. */
+/**
+ * `wide`: for pages with columns or a drawing. A page of text or forms stays narrow, so that its
+ * lines can be read.
+ */
 export function PageShell({
   onHome,
   right,
@@ -249,14 +342,25 @@ export function PageShell({
   }, [menuOpen]);
   return (
     <div className={chat ? "chat-shell flex flex-col" : "min-h-screen flex flex-col"}>
-      <header className="sticky top-0 z-10 border-b" style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}>
+      <header
+        className="sticky top-0 z-10 border-b"
+        style={{ backgroundColor: "var(--surface)", borderColor: "var(--line)" }}
+      >
         <div className="px-3 sm:px-4 lg:px-6 h-14 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <button type="button" onClick={onHome} className="flex items-center gap-2 rounded-md px-1 py-1 cursor-pointer hover:opacity-85 shrink-0 min-h-[44px]" aria-label="Runvo home">
+            <button
+              type="button"
+              onClick={onHome}
+              className="flex items-center gap-2 rounded-md px-1 py-1 cursor-pointer hover:opacity-85 shrink-0 min-h-[44px]"
+              aria-label="Runvo home"
+            >
               <BrandLogo height={24} />
             </button>
             {breadcrumbs ? (
-              <div className="text-sm truncate hidden sm:flex items-center gap-1.5" style={{ color: "var(--muted)" }}>
+              <div
+                className="text-sm truncate hidden sm:flex items-center gap-1.5"
+                style={{ color: "var(--muted)" }}
+              >
                 <span>/</span>
                 <button type="button" onClick={onHome} className="cursor-pointer hover:underline">
                   Overview
@@ -267,10 +371,17 @@ export function PageShell({
           </div>
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {pause.onOpenInbox ? (
-              <button type="button" className="btn text-sm min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3" onClick={pause.onOpenInbox}>
+              <button
+                type="button"
+                className="btn text-sm min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3"
+                onClick={pause.onOpenInbox}
+              >
                 <span>Inbox</span>
                 {(pause.openAsks ?? 0) > 0 ? (
-                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold" style={{ backgroundColor: "var(--asks)", color: "var(--on-asks)" }}>
+                  <span
+                    className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-xs font-bold"
+                    style={{ backgroundColor: "var(--asks)", color: "var(--on-asks)" }}
+                  >
                     {pause.openAsks}
                   </span>
                 ) : null}
@@ -278,12 +389,20 @@ export function PageShell({
             ) : null}
             <div className="hidden sm:flex items-center gap-2">
               {pause.onOpenChat ? (
-                <button type="button" className="btn text-sm min-h-[36px]" onClick={pause.onOpenChat}>
+                <button
+                  type="button"
+                  className="btn text-sm min-h-[36px]"
+                  onClick={pause.onOpenChat}
+                >
                   Chat{pause.openChatCards ? ` (${pause.openChatCards})` : ""}
                 </button>
               ) : null}
               {pause.onOpenAgents ? (
-                <button type="button" className="btn text-sm min-h-[36px] inline-flex items-center" onClick={pause.onOpenAgents}>
+                <button
+                  type="button"
+                  className="btn text-sm min-h-[36px] inline-flex items-center"
+                  onClick={pause.onOpenAgents}
+                >
                   Agents
                 </button>
               ) : null}
@@ -331,7 +450,11 @@ export function PageShell({
               </button>
             ) : null}
             {pause.onOpenAgents ? (
-              <button type="button" className="btn text-sm min-h-[44px]" onClick={() => pause.onOpenAgents?.()}>
+              <button
+                type="button"
+                className="btn text-sm min-h-[44px]"
+                onClick={() => pause.onOpenAgents?.()}
+              >
                 Agents
               </button>
             ) : null}
@@ -339,16 +462,38 @@ export function PageShell({
           </nav>
         ) : null}
         {showOffline ? (
-          <div role="status" className="border-t px-4 py-1.5 text-xs font-semibold text-center" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <div
+            role="status"
+            className="border-t px-4 py-1.5 text-xs font-semibold text-center"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             Offline. This may be out of date.
           </div>
         ) : null}
         {pause.standby ? (
-          <div role="status" className="border-t px-4 py-2 text-sm font-medium" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <div
+            role="status"
+            className="border-t px-4 py-2 text-sm font-medium"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             <div className="lg:px-2 flex flex-wrap items-center justify-between gap-2">
-              <span className="min-w-0 break-words">This is a restored copy. Nothing runs until you go live.</span>
+              <span className="min-w-0 break-words">
+                This is a restored copy. Nothing runs until you go live.
+              </span>
               {pause.onOpenGoLive ? (
-                <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" onClick={pause.onOpenGoLive}>
+                <button
+                  type="button"
+                  className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0"
+                  onClick={pause.onOpenGoLive}
+                >
                   Go live
                 </button>
               ) : null}
@@ -356,7 +501,15 @@ export function PageShell({
           </div>
         ) : null}
         {pause.locked ? (
-          <div role="alert" className="border-t px-4 py-2 text-sm font-medium text-center" style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}>
+          <div
+            role="alert"
+            className="border-t px-4 py-2 text-sm font-medium text-center"
+            style={{
+              backgroundColor: "var(--bad-soft)",
+              borderColor: "var(--bad)",
+              color: "var(--bad)",
+            }}
+          >
             Locked: {showHiddenChars(pause.locked)}
           </div>
         ) : null}
@@ -365,26 +518,50 @@ export function PageShell({
             key={problem}
             role="alert"
             className="border-t px-4 py-2 text-sm font-medium text-center"
-            style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
           >
             {showHiddenChars(problem)}
           </div>
         ))}
         {pauseText ? (
-          <div role="status" className="border-t px-4 py-2 text-sm font-medium space-y-1.5" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}>
+          <div
+            role="status"
+            className="border-t px-4 py-2 text-sm font-medium space-y-1.5"
+            style={{
+              backgroundColor: "var(--asks-soft)",
+              borderColor: "var(--asks)",
+              color: "var(--asks-ink)",
+            }}
+          >
             <div className="lg:px-2 flex items-center justify-between gap-2">
               <span className="min-w-0 break-words">{pauseText}</span>
               {pause.onResume ? (
-                <button type="button" className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0" onClick={pause.onResume}>
+                <button
+                  type="button"
+                  className="btn text-xs py-1 px-2.5 min-h-[44px] sm:min-h-[32px] shrink-0"
+                  onClick={pause.onResume}
+                >
                   Go on
                 </button>
               ) : null}
             </div>
             {pause.pauseError ? (
-              <div role="alert" className="lg:px-2 flex items-center justify-between gap-2 text-xs font-semibold" style={{ color: "var(--bad)" }}>
+              <div
+                role="alert"
+                className="lg:px-2 flex items-center justify-between gap-2 text-xs font-semibold"
+                style={{ color: "var(--bad)" }}
+              >
                 <span className="min-w-0 break-words">{showHiddenChars(pause.pauseError)}</span>
                 {pause.onDismissPauseError ? (
-                  <button type="button" className="underline shrink-0 cursor-pointer" onClick={pause.onDismissPauseError}>
+                  <button
+                    type="button"
+                    className="underline shrink-0 cursor-pointer"
+                    onClick={pause.onDismissPauseError}
+                  >
                     Dismiss
                   </button>
                 ) : null}
@@ -393,9 +570,17 @@ export function PageShell({
           </div>
         ) : null}
       </header>
-      <main className={chat ? "chat-main" : `flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`}>
+      <main
+        className={
+          chat ? "chat-main" : `flex-1 w-full px-4 lg:px-6 py-6 ${wide ? "" : "max-w-5xl mx-auto"}`
+        }
+      >
         {breadcrumbs ? (
-          <button type="button" onClick={onHome} className="sm:hidden -mt-4 mb-1 text-sm underline min-h-11 cursor-pointer">
+          <button
+            type="button"
+            onClick={onHome}
+            className="sm:hidden -mt-4 mb-1 text-sm underline min-h-11 cursor-pointer"
+          >
             ‹ Overview
           </button>
         ) : null}
@@ -410,14 +595,19 @@ export function PageShell({
   );
 }
 
-const barrierStyles: Record<"waiting" | "passed" | "blocked" | "skipped", { bg: string; color: string; border: string }> = {
+const barrierStyles: Record<
+  "waiting" | "passed" | "blocked" | "skipped",
+  { bg: string; color: string; border: string }
+> = {
   waiting: { bg: "var(--quiet-soft)", color: "var(--quiet)", border: "var(--line)" },
   passed: { bg: "var(--good-soft)", color: "var(--good)", border: "var(--good)" },
   blocked: { bg: "var(--bad-soft)", color: "var(--bad)", border: "var(--bad)" },
   skipped: { bg: "var(--quiet-soft)", color: "var(--muted)", border: "var(--line)" },
 };
 
-export const AskPill = ({ children }: { children: ReactNode }) => <Badge tone="asks">{children}</Badge>;
+export const AskPill = ({ children }: { children: ReactNode }) => (
+  <Badge tone="asks">{children}</Badge>
+);
 
 /** Allows long underscore-separated identifiers to wrap cleanly on underscore boundaries. */
 export function breakableName(text: string): ReactNode {
@@ -532,14 +722,24 @@ export function CheckingBanner({
             color: offline ? "var(--asks-ink)" : "var(--busy)",
           }}
         >
-          <span>{offline ? "Checking the code… Offline, still trying." : reason ? `Checking the code… ${showHiddenChars(reason)}` : "Checking the code…"}</span>
+          <span>
+            {offline
+              ? "Checking the code… Offline, still trying."
+              : reason
+                ? `Checking the code… ${showHiddenChars(reason)}`
+                : "Checking the code…"}
+          </span>
           <button type="button" className="btn text-xs py-1 px-2.5" onClick={onStop}>
             Stop waiting
           </button>
         </div>
       ) : null}
       {waitingStopped ? (
-        <div role="status" className="rounded-lg border px-3 py-2 text-sm" style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)" }}>
+        <div
+          role="status"
+          className="rounded-lg border px-3 py-2 text-sm"
+          style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)" }}
+        >
           Runvo keeps checking. The run may still start.
         </div>
       ) : null}
@@ -547,7 +747,11 @@ export function CheckingBanner({
         <div
           role="alert"
           className="rounded-lg border px-3 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2"
-          style={{ backgroundColor: "var(--bad-soft)", borderColor: "var(--bad)", color: "var(--bad)" }}
+          style={{
+            backgroundColor: "var(--bad-soft)",
+            borderColor: "var(--bad)",
+            color: "var(--bad)",
+          }}
         >
           <span className="font-medium break-words min-w-0">{showHiddenChars(error)}</span>
           <div className="flex flex-wrap gap-2 shrink-0">
@@ -582,7 +786,11 @@ function StepCard({
   const inner = (
     <>
       <div className="min-w-0 w-full">
-        <div className={`font-semibold text-sm leading-snug ${compact ? "break-words" : "truncate"}`}>{compact ? breakableName(showHiddenChars(step.title)) : showHiddenChars(step.title)}</div>
+        <div
+          className={`font-semibold text-sm leading-snug ${compact ? "break-words" : "truncate"}`}
+        >
+          {compact ? breakableName(showHiddenChars(step.title)) : showHiddenChars(step.title)}
+        </div>
         <div className="text-xs" style={{ color: "var(--muted)" }}>
           {step.type}
         </div>
@@ -595,12 +803,22 @@ function StepCard({
     </>
   );
 
-  const layoutClass = compact ? "card p-2.5 text-left flex flex-col items-start gap-2 w-full min-w-0" : "card p-3 text-left flex items-center justify-between gap-2 w-full min-w-0";
-  const selectedStyle = selected ? { borderColor: "var(--brand)", boxShadow: "0 0 0 2px var(--brand-soft)" } : undefined;
+  const layoutClass = compact
+    ? "card p-2.5 text-left flex flex-col items-start gap-2 w-full min-w-0"
+    : "card p-3 text-left flex items-center justify-between gap-2 w-full min-w-0";
+  const selectedStyle = selected
+    ? { borderColor: "var(--brand)", boxShadow: "0 0 0 2px var(--brand-soft)" }
+    : undefined;
 
   if (interactive && onPick) {
     return (
-      <button type="button" aria-pressed={selected} onClick={() => onPick(step.name)} className={`${layoutClass} cursor-pointer`} style={selectedStyle}>
+      <button
+        type="button"
+        aria-pressed={selected}
+        onClick={() => onPick(step.name)}
+        className={`${layoutClass} cursor-pointer`}
+        style={selectedStyle}
+      >
         {inner}
       </button>
     );
@@ -613,7 +831,17 @@ function StepCard({
 }
 
 /** Shared read-only pipeline drawing used on both the pipeline YAML page and the live run page. */
-export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing; run?: api.RunView; picked?: c.StepName; onPick?: (name: c.StepName) => void }) {
+export function DrawingView({
+  drawing,
+  run,
+  picked,
+  onPick,
+}: {
+  drawing: Drawing;
+  run?: api.RunView;
+  picked?: c.StepName;
+  onPick?: (name: c.StepName) => void;
+}) {
   const interactive = Boolean(onPick);
   const stepMap = new Map<c.StepName, api.StepView>();
   if (run) {
@@ -645,10 +873,15 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
                 row.group ? run.groups?.[row.group] : undefined,
               )
             : undefined;
-        const groupCols = row.steps.length >= 3 ? "grid-cols-2 md:grid-cols-2 xl:grid-cols-2" : "grid-cols-2";
+        const groupCols =
+          row.steps.length >= 3 ? "grid-cols-2 md:grid-cols-2 xl:grid-cols-2" : "grid-cols-2";
 
         return (
-          <div key={row.group ?? row.steps[0]?.name ?? `row-${rowIndex}`} className={row.repairOf ? "ml-3 border-l pl-2" : undefined} style={row.repairOf ? { borderColor: "var(--line)" } : undefined}>
+          <div
+            key={row.group ?? row.steps[0]?.name ?? `row-${rowIndex}`}
+            className={row.repairOf ? "ml-3 border-l pl-2" : undefined}
+            style={row.repairOf ? { borderColor: "var(--line)" } : undefined}
+          >
             {rowIndex > 0 ? (
               <div className="flex justify-center py-1" aria-hidden="true">
                 <div className="w-px h-3" style={{ backgroundColor: "var(--line)" }} />
@@ -656,17 +889,37 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
             ) : null}
 
             {isGroup ? (
-              <div className="rounded-xl border p-2.5 space-y-2" style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}>
+              <div
+                className="rounded-xl border p-2.5 space-y-2"
+                style={{ borderColor: "var(--line)", backgroundColor: "var(--surface-alt)" }}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span className="text-xs font-bold tracking-wide break-words" style={{ color: "var(--muted)" }}>
+                    <span
+                      className="text-xs font-bold tracking-wide break-words"
+                      style={{ color: "var(--muted)" }}
+                    >
                       {row.title ?? showHiddenChars(row.group ?? "parallel")}
                     </span>
-                    <span className="text-[11px] px-1.5 py-0.5 rounded border" style={{ borderColor: "var(--line)", color: "var(--muted)", backgroundColor: "var(--surface)" }}>
+                    <span
+                      className="text-[11px] px-1.5 py-0.5 rounded border"
+                      style={{
+                        borderColor: "var(--line)",
+                        color: "var(--muted)",
+                        backgroundColor: "var(--surface)",
+                      }}
+                    >
                       parallel · {row.steps.length}
                     </span>
                     {summary?.failFast ? (
-                      <span className="text-[11px] px-1.5 py-0.5 rounded border" style={{ borderColor: "var(--asks)", color: "var(--asks-ink)", backgroundColor: "var(--asks-soft)" }}>
+                      <span
+                        className="text-[11px] px-1.5 py-0.5 rounded border"
+                        style={{
+                          borderColor: "var(--asks)",
+                          color: "var(--asks-ink)",
+                          backgroundColor: "var(--asks-soft)",
+                        }}
+                      >
                         fail fast
                       </span>
                     ) : null}
@@ -696,11 +949,21 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
                   className="rounded-lg border border-dashed px-2.5 py-1.5 text-xs flex flex-wrap items-center gap-1.5"
                   style={
                     summary
-                      ? { backgroundColor: barrierStyles[summary.barrier].bg, color: barrierStyles[summary.barrier].color, borderColor: barrierStyles[summary.barrier].border }
-                      : { backgroundColor: "var(--surface)", color: "var(--muted)", borderColor: "var(--line)" }
+                      ? {
+                          backgroundColor: barrierStyles[summary.barrier].bg,
+                          color: barrierStyles[summary.barrier].color,
+                          borderColor: barrierStyles[summary.barrier].border,
+                        }
+                      : {
+                          backgroundColor: "var(--surface)",
+                          color: "var(--muted)",
+                          borderColor: "var(--line)",
+                        }
                   }
                 >
-                  <span>{summary ? summary.barrierText : "Next step waits for all steps above"}</span>
+                  <span>
+                    {summary ? summary.barrierText : "Next step waits for all steps above"}
+                  </span>
                 </div>
               </div>
             ) : (
@@ -730,7 +993,11 @@ export function DrawingView({ drawing, run, picked, onPick }: { drawing: Drawing
             {row.steps.map(({ name }) => {
               const why = stepMap.get(name)?.fix?.why;
               return why ? (
-                <p key={name} className="px-2 pt-1 text-xs break-words" style={{ color: "var(--muted)" }}>
+                <p
+                  key={name}
+                  className="px-2 pt-1 text-xs break-words"
+                  style={{ color: "var(--muted)" }}
+                >
                   {showHiddenChars(why)}
                 </p>
               ) : null;
@@ -774,7 +1041,11 @@ export function ConfirmBox({
         if (event.key === "Escape" && !disabled) onCancel();
       }}
       className="rounded-lg border p-4 space-y-3"
-      style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)", color: "var(--asks-ink)" }}
+      style={{
+        backgroundColor: "var(--asks-soft)",
+        borderColor: "var(--asks)",
+        color: "var(--asks-ink)",
+      }}
     >
       <p id={descId} className="text-sm font-semibold break-words">
         {showHiddenChars(text)}
@@ -782,15 +1053,30 @@ export function ConfirmBox({
       <div className="flex flex-wrap gap-2">
         {sendAgainChoice ? (
           <>
-            <button type="button" className="btn btn-primary min-h-[44px]" disabled={disabled} onClick={() => onConfirm(true)}>
+            <button
+              type="button"
+              className="btn btn-primary min-h-[44px]"
+              disabled={disabled}
+              onClick={() => onConfirm(true)}
+            >
               Send my answer again
             </button>
-            <button type="button" className="btn min-h-[44px]" disabled={disabled} onClick={() => onConfirm(false)}>
+            <button
+              type="button"
+              className="btn min-h-[44px]"
+              disabled={disabled}
+              onClick={() => onConfirm(false)}
+            >
               Go on without it
             </button>
           </>
         ) : (
-          <button type="button" className="btn btn-primary max-w-full break-words min-h-[44px]" disabled={disabled} onClick={() => onConfirm()}>
+          <button
+            type="button"
+            className="btn btn-primary max-w-full break-words min-h-[44px]"
+            disabled={disabled}
+            onClick={() => onConfirm()}
+          >
             <span className="min-w-0 break-words">Confirm: {breakableName(label)}</span>
           </button>
         )}

@@ -39,7 +39,8 @@ async function readHiddenKey(): Promise<string> {
 }
 
 /** Waits until the reader has taken the text, so that the end of the program cuts nothing off. */
-const writeTo = (out: NodeJS.WriteStream) => (text: string) => new Promise<void>((done) => out.write(text, () => done()));
+const writeTo = (out: NodeJS.WriteStream) => (text: string) =>
+  new Promise<void>((done) => out.write(text, () => done()));
 // The reader has left, for example `| head`.
 process.stdout.on("error", () => process.exit(1));
 

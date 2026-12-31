@@ -1,4 +1,5 @@
-const SAFE_LINK = /^(?:https?:\/\/[^\s<>"{}|\\^`[\]]+|mailto:[^\s<>"{}|\\^`[\]@]+@[^\s<>"{}|\\^`[\]]+)$/i;
+const SAFE_LINK =
+  /^(?:https?:\/\/[^\s<>"{}|\\^`[\]]+|mailto:[^\s<>"{}|\\^`[\]@]+@[^\s<>"{}|\\^`[\]]+)$/i;
 
 /** Returns the URL only when it uses a safe scheme (http, https, mailto); otherwise undefined. */
 export function safeHref(raw: string): string | undefined {

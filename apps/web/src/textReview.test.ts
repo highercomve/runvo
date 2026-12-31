@@ -9,12 +9,18 @@ test.each([false, true])(
     const pipeline = "01900000-0000-7000-8000-000000000002";
     const trigger = "01900000-0000-7000-8000-000000000003";
     const id = `github:${trigger}:${"a".repeat(64)}`;
-    const item = { id, pipeline: "Build", event: "Comment created · PR #7", ...(outside && { outside: true }) };
+    const item = {
+      id,
+      pipeline: "Build",
+      event: "Comment created · PR #7",
+      ...(outside && { outside: true }),
+    };
     const outsideRun = "01900000-0000-7000-8000-0000000000ee";
     const startLabel = outside ? "Run it" : "I wrote this. Start it";
     const original = "https://github.com/team/repo/pull/7#issuecomment-12";
     const text = `<b>Plain text</b> ${"x".repeat(900)}\u202E\u001B[31m end`;
-    const yaml = "version: 1\nname: Build\nsteps:\n  - { id: build, type: script, image: alpine:3, run: echo build }";
+    const yaml =
+      "version: 1\nname: Build\nsteps:\n  - { id: build, type: script, image: alpine:3, run: echo build }";
     let loads = 0;
     let taps = 0;
     let discarded = 0;
@@ -29,7 +35,12 @@ test.each([false, true])(
     const finishCheck = () => {
       checking = false;
       const number = ++eventNumber;
-      for (const controller of live) controller.enqueue(encoder.encode(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "triggers" })}\n\n`));
+      for (const controller of live)
+        controller.enqueue(
+          encoder.encode(
+            `id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "triggers" })}\n\n`,
+          ),
+        );
     };
     const server = Bun.serve({
       port: 0,
@@ -38,7 +49,13 @@ test.each([false, true])(
         const ok = (value: unknown) => Response.json({ ok: true, value });
         switch (url.pathname) {
           case "/api/system.status":
-            return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [] });
+            return ok({
+              version: "0.1.0",
+              api: 1,
+              needsSetUp: false,
+              signedIn: true,
+              problems: [],
+            });
           case "/api/person.me":
             return ok({ id: project, name: "Owner", entry: "app", csrf: "test" });
           case "/api/project.list":
@@ -58,16 +75,36 @@ test.each([false, true])(
               outsideReason: "This pull request is from a fork.",
               version: 1,
               compiled: {
-                pipeline: { version: 1, name: "Build", steps: [{ id: "build", type: "script", image: "alpine:3", run: "echo build" }] },
-                steps: [{ step: { id: "build", type: "script", image: "alpine:3", run: "echo build" }, after: [] }],
+                pipeline: {
+                  version: 1,
+                  name: "Build",
+                  steps: [{ id: "build", type: "script", image: "alpine:3", run: "echo build" }],
+                },
+                steps: [
+                  {
+                    step: { id: "build", type: "script", image: "alpine:3", run: "echo build" },
+                    after: [],
+                  },
+                ],
               },
               inputs: {},
-              steps: [{ name: "build", state: "succeeded", continuedAnyway: false, executions: [] }],
+              steps: [
+                { name: "build", state: "succeeded", continuedAnyway: false, executions: [] },
+              ],
               buttons: [],
               basis: "1",
             });
           case "/api/pipeline.get":
-            return ok({ id: pipeline, project, name: "Build", on: true, version: 1, yaml, images: [], savedInputs: [] });
+            return ok({
+              id: pipeline,
+              project,
+              name: "Build",
+              on: true,
+              version: 1,
+              yaml,
+              images: [],
+              savedInputs: [],
+            });
           case "/api/trigger.list": {
             const input = JSON.parse(url.searchParams.get("input") ?? "{}");
             return ok({
@@ -80,22 +117,51 @@ test.each([false, true])(
                         kind: "github",
                         on: true,
                         connected: true,
-                        settings: { name: "GitHub", repository: "team/repo", connection: "github", filter: {}, paths: {} },
-                        calls: [{ id, at: Date.UTC(2026, 11, 28), event: item.event, state: "held", textReview: true }],
+                        settings: {
+                          name: "GitHub",
+                          repository: "team/repo",
+                          connection: "github",
+                          filter: {},
+                          paths: {},
+                        },
+                        calls: [
+                          {
+                            id,
+                            at: Date.UTC(2026, 11, 28),
+                            event: item.event,
+                            state: "held",
+                            textReview: true,
+                          },
+                        ],
                       },
                     ]
                   : [],
             });
           }
           case "/api/inbox.list":
-            return ok({ items: [], ...(outside && { outsideOverflow: 2 }), textReviews: answered ? [] : [{ ...item, ...(checking ? (showChecking ? { checking: true } : {}) : { checkRound: 1 }) }] });
+            return ok({
+              items: [],
+              ...(outside && { outsideOverflow: 2 }),
+              textReviews: answered
+                ? []
+                : [
+                    {
+                      ...item,
+                      ...(checking ? (showChecking ? { checking: true } : {}) : { checkRound: 1 }),
+                    },
+                  ],
+            });
           case "/api/trigger.text_review":
             loads++;
             if (taps === 1) await refresh.promise;
             return ok({
               ...item,
               pipelineVersion: 1,
-              ...(outside && { fork: true, inputs: { TITLE: text }, hosts: { build: ["example.org"], check: [] } }),
+              ...(outside && {
+                fork: true,
+                inputs: { TITLE: text },
+                hosts: { build: ["example.org"], check: [] },
+              }),
               original,
               repository: "https://github.com/team/repo",
               ...(loads === 1
@@ -103,8 +169,17 @@ test.each([false, true])(
                 : loads === 2
                   ? { reason: "Runvo could not reach GitHub. Try again.", texts: [] }
                   : {
-                      ...(blocked ? { blocked: 'Step "deploy" uses secrets.' } : { basis: taps === 0 ? "first" : "second" }),
-                      texts: [{ name: "comment", value: taps === 0 ? text : "Changed comment", author: "alice (#1)", editor: "bob (#2)" }],
+                      ...(blocked
+                        ? { blocked: 'Step "deploy" uses secrets.' }
+                        : { basis: taps === 0 ? "first" : "second" }),
+                      texts: [
+                        {
+                          name: "comment",
+                          value: taps === 0 ? text : "Changed comment",
+                          author: "alice (#1)",
+                          editor: "bob (#2)",
+                        },
+                      ],
                     }),
             });
           case "/api/trigger.decide_text": {
@@ -116,9 +191,21 @@ test.each([false, true])(
             }
             taps++;
             if (taps === 1 && data.input.basis === "first") {
-              return Response.json({ ok: false, problems: [{ code: "changed_meanwhile", text: "The event changed. Read it again." }] }, { status: 409 });
+              return Response.json(
+                {
+                  ok: false,
+                  problems: [
+                    { code: "changed_meanwhile", text: "The event changed. Read it again." },
+                  ],
+                },
+                { status: 409 },
+              );
             }
-            if (data.input.basis !== "second") return Response.json({ ok: false, problems: [{ code: "invalid", text: "Wrong version." }] }, { status: 400 });
+            if (data.input.basis !== "second")
+              return Response.json(
+                { ok: false, problems: [{ code: "invalid", text: "Wrong version." }] },
+                { status: 400 },
+              );
             answered = true;
             return ok(null);
           }
@@ -140,7 +227,15 @@ test.each([false, true])(
           }
           default:
             if (url.pathname.startsWith("/api/")) return ok({ items: [] });
-            return new Response(Bun.file(join(import.meta.dir, "../dist", url.pathname.startsWith("/assets/") ? url.pathname : "index.html")));
+            return new Response(
+              Bun.file(
+                join(
+                  import.meta.dir,
+                  "../dist",
+                  url.pathname.startsWith("/assets/") ? url.pathname : "index.html",
+                ),
+              ),
+            );
         }
       },
     });
@@ -156,7 +251,9 @@ test.each([false, true])(
         showChecking = width === 1400;
         refresh = Promise.withResolvers<void>();
         const page = await browser.newPage({ viewport: { width, height: 900 } });
-        await page.goto(`http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`);
+        await page.goto(
+          `http://127.0.0.1:${server.port}/projects/${project}/pipelines/${pipeline}`,
+        );
         await page.getByRole("button", { name: "Inbox 1" }).waitFor();
         const link = page.getByRole("link", { name: "Answer in the Inbox" });
         await link.waitFor();
@@ -174,10 +271,16 @@ test.each([false, true])(
           await card.getByText("example.org").waitFor();
           await card.getByText("TITLE", { exact: true }).waitFor();
         } else await card.getByText("I wrote this, or have read it. Start it?").waitFor();
-        expect(await card.locator("pre").textContent()).toBe(text.replace("\u202E", "[U+202E]").replace("\u001B", "[U+001B]"));
+        expect(await card.locator("pre").textContent()).toBe(
+          text.replace("\u202E", "[U+202E]").replace("\u001B", "[U+001B]"),
+        );
         expect(await card.locator("pre b").count()).toBe(0);
-        expect(await card.getByRole("link", { name: "Open original" }).getAttribute("href")).toBe(original);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect(await card.getByRole("link", { name: "Open original" }).getAttribute("href")).toBe(
+          original,
+        );
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
         const start = card.getByRole("button", { name: startLabel });
         await start.press("Enter");
         await card.getByText("Loading event…").waitFor();
@@ -200,7 +303,9 @@ test.each([false, true])(
         await card.getByRole("button", { name: "Discard" }).press("Enter");
         await page.getByRole("status").getByText("Event discarded.").waitFor();
         expect([taps, discarded, await card.count()]).toEqual([2, 1, 0]);
-        expect(await page.getByText("2 more outside events are held.").count()).toBe(outside ? 1 : 0);
+        expect(await page.getByText("2 more outside events are held.").count()).toBe(
+          outside ? 1 : 0,
+        );
         if (outside) {
           await page.goto(`http://127.0.0.1:${server.port}/runs/${outsideRun}`);
 

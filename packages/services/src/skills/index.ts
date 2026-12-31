@@ -9,7 +9,13 @@ export const SHARED_SKILLS_USED = "shared_skills_used";
 
 export function activeSharedExecutions(tx: ReadTx) {
   return unfinishedRuns(tx).flatMap((run) => {
-    const unfinished = new Set<string>(run.facts.attempts.filter(({ state }) => ["pending", "starting", "running", "waiting_input", "collecting"].includes(state)).map(({ id }) => id));
+    const unfinished = new Set<string>(
+      run.facts.attempts
+        .filter(({ state }) =>
+          ["pending", "starting", "running", "waiting_input", "collecting"].includes(state),
+        )
+        .map(({ id }) => id),
+    );
     return tx
       .table("executions")
       .find({ run: run.id })
@@ -17,12 +23,15 @@ export function activeSharedExecutions(tx: ReadTx) {
   });
 }
 
-const activeSkillSnapshots = (tx: ReadTx): SkillSnapshot[] => activeSharedExecutions(tx).flatMap(({ skills }) => (skills?.entries.length ? [skills] : []));
+const activeSkillSnapshots = (tx: ReadTx): SkillSnapshot[] =>
+  activeSharedExecutions(tx).flatMap(({ skills }) => (skills?.entries.length ? [skills] : []));
 
 function retire(tx: Tx, id: string) {
   if (tx.table("skills").find({ revision: id }, { limit: 1 }).length) return;
   const revisions = tx.table("skill_revisions");
-  if (!activeSkillSnapshots(tx).some(({ entries }) => entries.some(({ revision }) => revision === id))) {
+  if (
+    !activeSkillSnapshots(tx).some(({ entries }) => entries.some(({ revision }) => revision === id))
+  ) {
     revisions.remove(id);
     return;
   }
@@ -46,7 +55,10 @@ export function skillSnapshot(tx: ReadTx): SkillSnapshot {
   return { hash: hash(entries), entries };
 }
 
-export function launchSkills(tx: ReadTx, snapshot: SkillSnapshot | undefined): Parameters<Backend["launch"]>[0]["skills"] {
+export function launchSkills(
+  tx: ReadTx,
+  snapshot: SkillSnapshot | undefined,
+): Parameters<Backend["launch"]>[0]["skills"] {
   if (!snapshot?.entries.length) return undefined;
   return {
     hash: snapshot.hash,
@@ -61,7 +73,16 @@ export function launchSkills(tx: ReadTx, snapshot: SkillSnapshot | undefined): P
 export const makeSkills: Make<Handles<"skill">> = ({ store, clock }) => {
   const missing = () => refuse("not_found", "There is no such skill.");
   const changed = (tx: Tx, who: Caller, action: Action, about: string) => {
-    tx.table("audit").add({ id: clock.newId(), at: clock.now(), by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action, about, allowed: true });
+    tx.table("audit").add({
+      id: clock.newId(),
+      at: clock.now(),
+      by: who.actor,
+      entry: who.entry,
+      ...(who.key && { key: who.key.name }),
+      action,
+      about,
+      allowed: true,
+    });
     tx.events.add({ at: clock.now(), about: {}, is: "changed", data: { what: "skills" } });
   };
   return {
@@ -96,16 +117,25 @@ export const makeSkills: Make<Handles<"skill">> = ({ store, clock }) => {
         if (before && before.revision !== revision)
           return refuse(
             "changed_meanwhile",
-            who.key?.may === "use_everything" ? `This skill is now at revision ${before.revision}. Read it again before saving.` : "This skill changed. Open it again before saving.",
+            who.key?.may === "use_everything"
+              ? `This skill is now at revision ${before.revision}. Read it again before saving.`
+              : "This skill changed. Open it again before saving.",
           );
         const named = skills.find({ name: content.name })[0];
         if (named && named.id !== id) return refuse("invalid", "A skill already has that name.");
-        if (!before && skills.find({}, { limit: MAX_SKILLS }).length >= MAX_SKILLS) return refuse("invalid", "You can have at most 50 skills.");
+        if (!before && skills.find({}, { limit: MAX_SKILLS }).length >= MAX_SKILLS)
+          return refuse("invalid", "You can have at most 50 skills.");
         const revisions = tx.table("skill_revisions");
         const existing = revisions.get(version);
         if (!existing) revisions.add({ id: version, ...content });
         else if (existing.retired) revisions.replace(existing, { id: version, ...content });
-        const after = { id: before?.id ?? clock.newId(), name: content.name, description: content.description, on: before?.on ?? true, revision: version };
+        const after = {
+          id: before?.id ?? clock.newId(),
+          name: content.name,
+          description: content.description,
+          on: before?.on ?? true,
+          revision: version,
+        };
         if (before) skills.replace(before, after);
         else skills.add(after);
         if (before && before.revision !== version) retire(tx, before.revision);

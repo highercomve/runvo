@@ -4,12 +4,28 @@ import type { PipelineId, Problem, ProjectId, Result } from "@runvo/core";
 import { box } from "./box";
 
 type Target = { project: ProjectId; pipeline: PipelineId };
-export const openWebCalls = (client: Client, target: Target) => openTriggerList(client, target, "http");
-type State = { items: TriggerView[]; loaded: boolean; more: boolean; saving: boolean; problems: Problem[] };
 
-export function openTriggerList(client: Client, target: Target, kind: "http" | "github" | "gitlab" | "run") {
+export const openWebCalls = (client: Client, target: Target) =>
+  openTriggerList(client, target, "http");
+
+type State = {
+  items: TriggerView[];
+  loaded: boolean;
+  more: boolean;
+  saving: boolean;
+  problems: Problem[];
+};
+
+export function openTriggerList(
+  client: Client,
+  target: Target,
+  kind: "http" | "github" | "gitlab" | "run",
+) {
   const state = box<State>({ items: [], loaded: false, more: false, saving: false, problems: [] });
-  const pages = new Map<string | undefined, { now(): Loaded<Operations["trigger.list"]["out"]>; close(): void }>();
+  const pages = new Map<
+    string | undefined,
+    { now(): Loaded<Operations["trigger.list"]["out"]>; close(): void }
+  >();
   let pageCount = 1;
   let problems: Problem[] = [];
 
@@ -41,7 +57,8 @@ export function openTriggerList(client: Client, target: Target, kind: "http" | "
       if (result.is === "failed") pageProblems = result.problems;
       if (result.is !== "ready") break;
       loaded = true;
-      for (const item of result.value.items) if (item.kind === kind && item.pipeline === target.pipeline) items.set(item.id, item);
+      for (const item of result.value.items)
+        if (item.kind === kind && item.pipeline === target.pipeline) items.set(item.id, item);
       next = result.value.next;
       if (!next) break;
     }
@@ -50,7 +67,13 @@ export function openTriggerList(client: Client, target: Target, kind: "http" | "
       page.close();
       pages.delete(cursor);
     }
-    state.set({ ...state.now(), items: [...items.values()], loaded, more: !!next, problems: [...pageProblems, ...problems] });
+    state.set({
+      ...state.now(),
+      items: [...items.values()],
+      loaded,
+      more: !!next,
+      problems: [...pageProblems, ...problems],
+    });
   }
 
   async function write<T>(call: () => Promise<Result<T>>) {
@@ -69,15 +92,27 @@ export function openTriggerList(client: Client, target: Target, kind: "http" | "
       pageCount++;
       refresh();
     },
-    save: (input: Operations["trigger.save"]["in"]) => write(() => client.call("trigger.save", input)),
+    save: (input: Operations["trigger.save"]["in"]) =>
+      write(() => client.call("trigger.save", input)),
     async check(id: TriggerView["id"]) {
       const result = await write(() => client.call("trigger.check", { id }));
-      if (result.ok) state.set({ ...state.now(), items: state.now().items.map((item) => (item.id === id ? { ...item, recovery: result.value.recovery } : item)) });
+      if (result.ok)
+        state.set({
+          ...state.now(),
+          items: state
+            .now()
+            .items.map((item) =>
+              item.id === id ? { ...item, recovery: result.value.recovery } : item,
+            ),
+        });
     },
-    acknowledgeGap: (id: TriggerView["id"], gap: { from: number; to: number }) => write(() => client.call("trigger.ack_gap", { id, ...gap })),
-    switch: (id: TriggerView["id"], on: boolean) => write(() => client.call("trigger.switch", { id, on })),
+    acknowledgeGap: (id: TriggerView["id"], gap: { from: number; to: number }) =>
+      write(() => client.call("trigger.ack_gap", { id, ...gap })),
+    switch: (id: TriggerView["id"], on: boolean) =>
+      write(() => client.call("trigger.switch", { id, on })),
     remove: (id: TriggerView["id"]) => write(() => client.call("trigger.delete", { id })),
-    release: (id: string, start: boolean) => write(() => client.call("start.release", { ids: [id], start })),
+    release: (id: string, start: boolean) =>
+      write(() => client.call("start.release", { ids: [id], start })),
     close() {
       for (const page of pages.values()) page.close();
     },

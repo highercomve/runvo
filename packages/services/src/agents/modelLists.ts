@@ -5,11 +5,20 @@ import { unfinishedRuns } from "../runs/change";
 import { changed } from "../system";
 import { checkModelChoices } from "./steps";
 
-type Lists = Pick<Agents, "agent.model_lists" | "agent.save_model_list" | "agent.delete_model_list">;
+type Lists = Pick<
+  Agents,
+  "agent.model_lists" | "agent.save_model_list" | "agent.delete_model_list"
+>;
 
 export function modelListOf(tx: ReadTx, name: string): ModelList | undefined {
   const row = tx.table("model_lists").get(name);
-  if (row && !row.deleted) return { name: row.id, levels: row.levels, version: row.version, ...(row.onLimit && { onLimit: row.onLimit }) };
+  if (row && !row.deleted)
+    return {
+      name: row.id,
+      levels: row.levels,
+      version: row.version,
+      ...(row.onLimit && { onLimit: row.onLimit }),
+    };
 }
 
 /** Copies named lists into the executable steps. The YAML keeps the names. */
@@ -19,7 +28,11 @@ export function copyModelLists(tx: ReadTx, compiled: Compiled, agents: AgentCata
   for (const entry of compiled.steps) {
     const { step, repair } = entry;
     if (step.type !== "agent") continue;
-    if (step.other_maker_than && !step.pick_from) return refuse("invalid", "Use other_maker_than with a model list.", { step: step.id, field: "other_maker_than" });
+    if (step.other_maker_than && !step.pick_from)
+      return refuse("invalid", "Use other_maker_than with a model list.", {
+        step: step.id,
+        field: "other_maker_than",
+      });
     const field = repair ? "fix.pick_from" : "pick_from";
     if (Array.isArray(step.pick_from)) {
       const allowed = checkModelChoices(step.pick_from, agents, repair?.of ?? step.id, field, tx);
@@ -27,17 +40,30 @@ export function copyModelLists(tx: ReadTx, compiled: Compiled, agents: AgentCata
     }
     if (typeof step.pick_from !== "string") continue;
     const found = copies.get(step.pick_from) ?? modelListOf(tx, step.pick_from);
-    if (!found) return refuse("invalid", `There is no model list named "${step.pick_from}".`, { step: repair?.of ?? step.id, field });
+    if (!found)
+      return refuse("invalid", `There is no model list named "${step.pick_from}".`, {
+        step: repair?.of ?? step.id,
+        field,
+      });
     const allowed = checkModelChoices(found.levels, agents, repair?.of ?? step.id, field);
     if (!allowed.ok) return allowed;
     copies.set(found.name, found);
-    const complete = { ...step, pick_from: found.levels, ...(found.onLimit && { on_limit: found.onLimit }) };
+    const complete = {
+      ...step,
+      pick_from: found.levels,
+      ...(found.onLimit && { on_limit: found.onLimit }),
+    };
     entry.step = complete;
     resolved.set(step.id, complete);
   }
   const resolve = (step: Compiled["steps"][number]["step"]) => resolved.get(step.id) ?? step;
   if (resolved.size)
-    compiled.pipeline = { ...compiled.pipeline, steps: compiled.pipeline.steps.map((item) => ("parallel" in item ? { ...item, parallel: item.parallel.map(resolve) } : resolve(item))) };
+    compiled.pipeline = {
+      ...compiled.pipeline,
+      steps: compiled.pipeline.steps.map((item) =>
+        "parallel" in item ? { ...item, parallel: item.parallel.map(resolve) } : resolve(item),
+      ),
+    };
   return ok([...copies.values()]);
 }
 
@@ -78,23 +104,32 @@ export const makeModelLists: Make<Lists> = ({ store, clock, agents }) => {
           tx
             .table("model_lists")
             .find()
-            .flatMap(({ id, deleted, levels, version, onLimit }) => (deleted ? [] : [{ name: id, levels, version, ...(onLimit && { onLimit }) }])),
+            .flatMap(({ id, deleted, levels, version, onLimit }) =>
+              deleted ? [] : [{ name: id, levels, version, ...(onLimit && { onLimit }) }],
+            ),
         ),
       );
     },
     async "agent.save_model_list"(who, { name, levels, basedOn, onLimit }) {
       const parsed = modelLevels.safeParse(levels);
-      if (!parsed.success) return refuse("invalid", parsed.error.issues[0]?.message ?? "Check the model choices.");
+      if (!parsed.success)
+        return refuse("invalid", parsed.error.issues[0]?.message ?? "Check the model choices.");
       const allowed = checkModelChoices(parsed.data, agents, name, "levels");
       if (!allowed.ok) return allowed;
       return store.change((tx) => {
         const table = tx.table("model_lists");
         const before = table.get(name);
-        if (basedOn === undefined && before && !before.deleted) return refuse("invalid", `A model list named "${name}" already exists. Choose another name.`);
+        if (basedOn === undefined && before && !before.deleted)
+          return refuse(
+            "invalid",
+            `A model list named "${name}" already exists. Choose another name.`,
+          );
         if ((before?.deleted ? undefined : before?.version) !== basedOn)
           return refuse(
             "changed_meanwhile",
-            who.key?.may === "use_everything" ? `This model list is now version ${before?.version ?? 0}. Read it again before saving.` : "This model list changed meanwhile. Open it again.",
+            who.key?.may === "use_everything"
+              ? `This model list is now version ${before?.version ?? 0}. Read it again before saving.`
+              : "This model list changed meanwhile. Open it again.",
           );
         const version = (before?.version ?? 0) + 1;
         const row = { id: name, levels: parsed.data, version, ...(onLimit && { onLimit }) };
@@ -119,7 +154,8 @@ export const makeModelLists: Make<Lists> = ({ store, clock, agents }) => {
         const table = tx.table("model_lists");
         const before = table.get(name);
         if (!before || before.deleted) return refuse("not_found", "There is no such model list.");
-        if (used(tx, name)) return refuse("invalid", "A pipeline or saved agent still uses this model list.");
+        if (used(tx, name))
+          return refuse("invalid", "A pipeline or saved agent still uses this model list.");
         table.replace(before, { ...before, deleted: true });
         tx.table("audit").add({
           id: clock.newId(),

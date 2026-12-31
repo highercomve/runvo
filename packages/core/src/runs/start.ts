@@ -11,7 +11,9 @@ import { beginRestart, endRestart, pastFence, publicationBusy } from "./restart"
 import { current, entryOf, ready, restartRoots, willBeReplaced } from "./steps";
 
 function waitingToLaunch(facts: RunFacts, steps: Attempt[], now: number) {
-  if (facts.wantStop || facts.restart || facts.restarting || savingRepairFiles(facts)) return undefined;
+  if (facts.wantStop || facts.restart || facts.restarting || savingRepairFiles(facts))
+    return undefined;
+  // biome-ignore format: tests/models look for this exact text
   const readySteps = steps.filter((attempt) => attempt.state === "pending" && !attempt.held && ready(facts, steps, attempt));
   const launchable = readySteps.filter((attempt) => attempt.modelPickAt === undefined);
   return launchable.find((attempt) => (attempt.nextTryAt ?? now) <= now) ?? launchable[0];
@@ -23,7 +25,8 @@ export function queueModelPick(attempt: Attempt, at: number, jobs: RunJob[]) {
 }
 
 export function expireModelWait(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) {
-  if (attempt.state !== "waiting_input" || (attempt.modelPickDeadline ?? Infinity) > given.now) return false;
+  if (attempt.state !== "waiting_input" || (attempt.modelPickDeadline ?? Infinity) > given.now)
+    return false;
   delete attempt.modelPickAt;
   delete attempt.modelPickDeadline;
   finish(facts, attempt, "failed", "The usage limit wait expired.", given, jobs);
@@ -33,11 +36,25 @@ export function expireModelWait(facts: RunFacts, attempt: Attempt, given: Given,
 export function modelLoginReady(facts: RunFacts, id: Attempt["id"], given: Given, jobs: RunJob[]) {
   const steps = current(facts);
   const attempt = steps.find((one) => one.id === id);
-  if (facts.wantStop || !attempt || attempt.held || attempt.state !== "waiting_input" || !attempt.modelPick || attempt.modelPick.choice || attempt.modelPick.quota) return;
+  if (
+    facts.wantStop ||
+    !attempt ||
+    attempt.held ||
+    attempt.state !== "waiting_input" ||
+    !attempt.modelPick ||
+    attempt.modelPick.choice ||
+    attempt.modelPick.quota
+  )
+    return;
   if (ready(facts, steps, attempt)) queueModelPick(attempt, given.now, jobs);
 }
 
-export function modelPicked(facts: RunFacts, event: Extract<RunEvent, { is: "model_picked" }>, given: Given, jobs: RunJob[]) {
+export function modelPicked(
+  facts: RunFacts,
+  event: Extract<RunEvent, { is: "model_picked" }>,
+  given: Given,
+  jobs: RunJob[],
+) {
   if (facts.wantStop || facts.restart || facts.restarting || savingRepairFiles(facts)) return;
   const steps = current(facts);
   const attempt = steps.find(({ id }) => id === event.attempt);
@@ -55,11 +72,18 @@ export function modelPicked(facts: RunFacts, event: Extract<RunEvent, { is: "mod
   }
   attempt.state = "waiting_input";
   const reset = event.pick.retryAt;
-  attempt.reason = event.pick.quota ? (reset === undefined ? "Waiting for usage to reset." : "Waiting for the next usage reset.") : "No model choice is available. Check the choices and try again.";
+  attempt.reason = event.pick.quota
+    ? reset === undefined
+      ? "Waiting for usage to reset."
+      : "Waiting for the next usage reset."
+    : "No model choice is available. Check the choices and try again.";
   if (event.pick.quota) {
     const step = entryOf(facts, attempt.step)?.step;
     if (attempt.modelPickDeadline === undefined) {
-      attempt.modelPickDeadline = given.now + (parseDuration((step?.type === "agent" ? step.interaction?.timeout : undefined) ?? "7d") ?? 7 * 86_400_000);
+      attempt.modelPickDeadline =
+        given.now +
+        (parseDuration((step?.type === "agent" ? step.interaction?.timeout : undefined) ?? "7d") ??
+          7 * 86_400_000);
       jobs.push({ do: "look_again", at: attempt.modelPickDeadline });
     }
     const next = Math.max(given.now + 1, reset ?? given.now + quotaDelay(0));
@@ -75,7 +99,12 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
     return;
   }
   if (entry?.group && !attempt.when && !decideGroupWhen(facts, attempt, entry.group, jobs)) return;
-  if (step.when && !attempt.when && !decideStepWhen(facts, attempt, step.when, entry.group, given, jobs)) return;
+  if (
+    step.when &&
+    !attempt.when &&
+    !decideStepWhen(facts, attempt, step.when, entry.group, given, jobs)
+  )
+    return;
   if (step.type === "approval") {
     openApproval(facts, attempt, step, given, jobs);
     return;
@@ -83,14 +112,28 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
   if (step.type === "agent" && !attempt.agent) {
     const prompt = pipelineText.fill(step.prompt ?? "", knownValues(facts));
     if (!prompt.ok || !prompt.value.trim()) {
-      finish(facts, attempt, "failed", prompt.ok ? "The agent prompt is empty." : (prompt.problems[0]?.text ?? "Could not fill in the agent prompt."), given, jobs);
+      finish(
+        facts,
+        attempt,
+        "failed",
+        prompt.ok
+          ? "The agent prompt is empty."
+          : (prompt.problems[0]?.text ?? "Could not fill in the agent prompt."),
+        given,
+        jobs,
+      );
       return;
     }
     if (step.pick_from && !attempt.modelPick?.choice) {
       queueModelPick(attempt, given.now, jobs);
       return;
     }
-    attempt.agent = agentRules.begin(step.output_schema ? `${prompt.value}\n\n${agentText("output", [JSON.stringify(step.output_schema)])}` : prompt.value, given);
+    attempt.agent = agentRules.begin(
+      step.output_schema
+        ? `${prompt.value}\n\n${agentText("output", [JSON.stringify(step.output_schema)])}`
+        : prompt.value,
+      given,
+    );
   }
   attempt.state = "starting";
   if (attempt.mayHaveRun) attempt.ranBefore = true;
@@ -104,19 +147,26 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
 
 export function tick(facts: RunFacts, given: Given, jobs: RunJob[]) {
   const steps = current(facts);
-  if (!facts.wantStop) for (const step of steps) if (!step.held && !willBeReplaced(facts, step)) expireModelWait(facts, step, given, jobs);
+  if (!facts.wantStop)
+    for (const step of steps)
+      if (!step.held && !willBeReplaced(facts, step)) expireModelWait(facts, step, given, jobs);
   if (beginRestart(facts, given, jobs)) return;
   if (endRestart(facts, steps, given.now, jobs)) return;
   const attempt = waitingToLaunch(facts, steps, given.now);
   if (!attempt) return;
-  if (attempt.nextTryAt !== undefined && attempt.nextTryAt > given.now) jobs.push({ do: "look_again", at: attempt.nextTryAt });
+  if (attempt.nextTryAt !== undefined && attempt.nextTryAt > given.now)
+    jobs.push({ do: "look_again", at: attempt.nextTryAt });
   else start(facts, attempt, given, jobs);
 }
 
 export function schedule(facts: RunFacts, given: Given, jobs: RunJob[]) {
   const steps = current(facts);
   const pending = waitingToLaunch(facts, steps, given.now);
-  if ((facts.restart && !publicationBusy(facts, restartRoots(facts.restart))) || pastFence(facts, steps) || (pending && (pending.nextTryAt ?? given.now) <= given.now)) {
+  if (
+    (facts.restart && !publicationBusy(facts, restartRoots(facts.restart))) ||
+    pastFence(facts, steps) ||
+    (pending && (pending.nextTryAt ?? given.now) <= given.now)
+  ) {
     jobs.push({ do: "look_again", at: given.now });
   }
 }

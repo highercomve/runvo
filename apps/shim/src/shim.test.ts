@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { maskCredentials } from "./credentials";
@@ -10,14 +18,27 @@ cleanUp();
 test("row 68: an explainer refuses model-directed commands and reads outside the checkout", async () => {
   const at = lab({ explainer: true });
   const credential = ["opaque", "fixture", "value"].join("-");
-  writeFileSync(join(at.folder, "home", ".credentials.json"), JSON.stringify({ accessToken: credential }));
+  writeFileSync(
+    join(at.folder, "home", ".credentials.json"),
+    JSON.stringify({ accessToken: credential }),
+  );
   at.start();
   const server = await line(at.folder);
-  const request = JSON.stringify({ name: "Read", input: { file_path: join(at.folder, "home", ".credentials.json") } });
-  expect(await server.ask({ do: "message", text: `run touch '${at.file("started")}'\nuse ${request}\nsay-login-fixture` })).toEqual(done);
+  const request = JSON.stringify({
+    name: "Read",
+    input: { file_path: join(at.folder, "home", ".credentials.json") },
+  });
+  expect(
+    await server.ask({
+      do: "message",
+      text: `run touch '${at.file("started")}'\nuse ${request}\nsay-login-fixture`,
+    }),
+  ).toEqual(done);
   await until("the explainer ends its turn", () => at.count("turn_ended") === 1);
   expect(at.last("turn_ended")).toMatchObject({ text: "Cause: ***" });
-  const refusals = at.events().filter((event) => event.is === "activity" && event.activity.status === "failed");
+  const refusals = at
+    .events()
+    .filter((event) => event.is === "activity" && event.activity.status === "failed");
   expect(refusals).toHaveLength(2);
   expect(() => statSync(at.file("started"))).toThrow();
   expect(readFileSync(at.spool, "utf8").includes(credential)).toBe(false);
@@ -49,7 +70,11 @@ test("without the token nobody gets an answer, and a second line hears only what
   const server = await line(at.folder);
   await server.ask({ do: "message", text: "say Hello" });
   await until("the turn ends", () => at.count("turn_ended") === 1);
-  for (const hello of [{ token: "b".repeat(64), after: 0 }, { token: "", after: 0 }, { after: 0 }]) {
+  for (const hello of [
+    { token: "b".repeat(64), after: 0 },
+    { token: "", after: 0 },
+    { after: 0 },
+  ]) {
     const stranger = await line(at.folder, 0, hello);
     await until("the stranger is sent away", stranger.isClosed);
     expect(stranger.heard).toEqual([]);
@@ -57,7 +82,10 @@ test("without the token nobody gets an answer, and a second line hears only what
   const second = await line(at.folder, 2);
   await until("the rest comes", () => second.heard.length === at.events().length - 2);
   expect(second.heard).toEqual(at.events().slice(2));
-  await until("a sign of life", () => Date.now() - Number(readFileSync(join(at.folder, "shim", "alive"), "utf8")) < 1000);
+  await until(
+    "a sign of life",
+    () => Date.now() - Number(readFileSync(join(at.folder, "shim", "alive"), "utf8")) < 1000,
+  );
 });
 
 test("a repeated command gets the same answer and is carried out once, also after a restart", async () => {
@@ -66,11 +94,15 @@ test("a repeated command gets the same answer and is carried out once, also afte
   const server = await line(at.folder);
   const prompt = { do: "message", text: "run echo x >> times\nuntil go" } as const;
   expect(await server.ask(prompt, "same")).toEqual(done);
-  expect(await server.ask({ do: "message", text: "say Too early" }, "early")).toEqual(no("turn_active"));
+  expect(await server.ask({ do: "message", text: "say Too early" }, "early")).toEqual(
+    no("turn_active"),
+  );
   writeFileSync(at.file("go"), "");
   await until("the turn ends", () => at.count("turn_ended") === 1);
   expect(await server.ask(prompt, "same")).toEqual(done);
-  expect(await server.ask({ do: "message", text: "say Too early" }, "early")).toEqual(no("turn_active"));
+  expect(await server.ask({ do: "message", text: "say Too early" }, "early")).toEqual(
+    no("turn_active"),
+  );
   shim.kill("SIGKILL");
   await shim.exited;
   const number = at.events().length;
@@ -78,18 +110,28 @@ test("a repeated command gets the same answer and is carried out once, also afte
   await until("it is ready again", () => at.count("ready") === 2);
   const again = await line(at.folder, number);
   expect(await again.ask(prompt, "same")).toEqual(done);
-  expect(await again.ask({ do: "message", text: "say Too early" }, "early")).toEqual(no("turn_active"));
+  expect(await again.ask({ do: "message", text: "say Too early" }, "early")).toEqual(
+    no("turn_active"),
+  );
   expect(await again.ask({ do: "message", text: "say On we go" })).toEqual(done);
   await until("the next turn ends", () => at.count("turn_ended") === 2);
   // The same conversation, and the numbers go on.
-  expect(new Set(at.events().flatMap((one) => (one.is === "ready" ? [one.session] : []))).size).toBe(1);
+  expect(
+    new Set(at.events().flatMap((one) => (one.is === "ready" ? [one.session] : []))).size,
+  ).toBe(1);
   expect(at.events().map((one) => one.number)).toEqual(at.events().map((_, i) => i + 1));
   expect(at.last("turn_ended")?.turn).toBe(2);
   expect(readFileSync(at.file("times"), "utf8")).toBe("x\n");
 
   restarted.kill("SIGKILL");
   await restarted.exited;
-  const transcript = join(at.folder, "home", "projects", "-w", `${at.last("ready")?.session}.jsonl`);
+  const transcript = join(
+    at.folder,
+    "home",
+    "projects",
+    "-w",
+    `${at.last("ready")?.session}.jsonl`,
+  );
   const lines = readFileSync(transcript, "utf8").trimEnd().split("\n");
   writeFileSync(transcript, `${lines.slice(0, -1).join("\n")}\n`);
   expect(await at.start().exited).toBe(1);
@@ -104,7 +146,16 @@ test("a picture that can't be read is refused before the turn begins", async () 
   mkdirSync(at.file("attachments/m"), { recursive: true });
   symlinkSync("loop.png", at.file("attachments/m/loop.png"));
   for (const name of ["a.png", "loop.png"])
-    expect(await server.ask({ do: "message", text: "say Seen", pictures: [{ path: `attachments/m/${name}`, type: "image/png" }] }, name)).toEqual(no("no_picture"));
+    expect(
+      await server.ask(
+        {
+          do: "message",
+          text: "say Seen",
+          pictures: [{ path: `attachments/m/${name}`, type: "image/png" }],
+        },
+        name,
+      ),
+    ).toEqual(no("no_picture"));
   expect(at.count("turn_began")).toBe(0);
   expect(at.given("Seen")).toBe(0);
   expect(await server.ask({ do: "message", text: "say Seen" }, "again")).toEqual(done);
@@ -120,7 +171,9 @@ test("killed just before the turn is noted: the agent got nothing, and the repea
   expect(at.given("Only once")).toBe(0);
   at.start();
   await until("it is ready again", () => at.count("ready") === 2);
-  expect(await (await line(at.folder)).ask({ do: "message", text: "say Only once" }, "prompt")).toEqual(done);
+  expect(
+    await (await line(at.folder)).ask({ do: "message", text: "say Only once" }, "prompt"),
+  ).toEqual(done);
   await until("the turn ends", () => at.count("turn_ended") === 1);
   expect(at.given("Only once")).toBe(1);
 });
@@ -160,7 +213,9 @@ test("a finish that comes as the agent begins by itself, or names an older turn,
   const server = await line(at.folder);
   await server.ask({ do: "message", text: "later 150 until go;say Something more\nsay First" });
   await until("it begins by itself", () => at.count("turn_began") === 2);
-  expect(at.last("turn_began")).toEqual(expect.not.objectContaining({ message: expect.anything() }));
+  expect(at.last("turn_began")).toEqual(
+    expect.not.objectContaining({ message: expect.anything() }),
+  );
   expect(await server.ask({ do: "finish", turn: 1 })).toEqual(no("turn_active"));
   expect(await server.ask({ do: "checkpoint", turn: 1 })).toEqual(no("turn_active"));
   writeFileSync(at.file("go"), "");
@@ -188,7 +243,10 @@ test("what a turn leaves running is ended with it; the tool server stays", async
   const at = lab();
   at.start();
   const server = await line(at.folder);
-  await server.ask({ do: "message", text: 'leave while :; do echo x >> ticks; sleep 0.02; done\nask {"question":"There?"}\nsleep 300\nsay Done' });
+  await server.ask({
+    do: "message",
+    text: 'leave while :; do echo x >> ticks; sleep 0.02; done\nask {"question":"There?"}\nsleep 300\nsay Done',
+  });
   await until("the turn ends", () => at.count("turn_ended") === 1);
   const size = statSync(at.file("ticks")).size;
   expect(size).toBeGreaterThan(0);
@@ -274,7 +332,14 @@ test("when the spool can't be written, the shim ends instead of going on in sile
 });
 
 test("the step's variables reach the agent and nothing before it, and ours win", async () => {
-  const step = { MY_SECRET: 'it\'s\nof the "step" $HOME', LD_PRELOAD: "/nowhere.so", BUN_OPTIONS: "--smol", HOME: "/elsewhere", PATH: "/elsewhere", CLAUDE_CODE_DISABLE_CRON: "0" };
+  const step = {
+    MY_SECRET: 'it\'s\nof the "step" $HOME',
+    LD_PRELOAD: "/nowhere.so",
+    BUN_OPTIONS: "--smol",
+    HOME: "/elsewhere",
+    PATH: "/elsewhere",
+    CLAUDE_CODE_DISABLE_CRON: "0",
+  };
   const at = lab({ env: step });
   const shim = at.start();
   await (await line(at.folder)).ask({ do: "message", text: "run env -0 > all" });
@@ -284,9 +349,17 @@ test("the step's variables reach the agent and nothing before it, and ours win",
       .split("\0")
       .map((one) => [one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]),
   );
-  expect(all).toMatchObject({ ...step, HOME: "/home/agent", PATH: process.env.PATH, CLAUDE_CODE_DISABLE_CRON: "1" });
+  expect(all).toMatchObject({
+    ...step,
+    HOME: "/home/agent",
+    PATH: process.env.PATH,
+    CLAUDE_CODE_DISABLE_CRON: "1",
+  });
   expect(JSON.stringify(all)).not.toContain(token);
-  for (const seen of [readFileSync(`/proc/${shim.pid}/environ`, "utf8"), readFileSync(join(at.folder, "changer"), "utf8")]) {
+  for (const seen of [
+    readFileSync(`/proc/${shim.pid}/environ`, "utf8"),
+    readFileSync(join(at.folder, "changer"), "utf8"),
+  ]) {
     expect(seen).toContain("PATH=");
     expect(seen).not.toMatch(/MY_SECRET|of the "step"|nowhere|BUN_OPTIONS/);
   }
@@ -294,14 +367,20 @@ test("the step's variables reach the agent and nothing before it, and ours win",
 
 test("the runner's tool path reaches the agent after its privileges are dropped", async () => {
   const toolPath = `${process.env.PATH}:/opt/runvo/tools/probe`;
-  const at = lab({ toolPath, env: { PATH: "/elsewhere", PROBE_CONFIG_DIR: "/opt/runvo/tool-logins/probe" } });
+  const at = lab({
+    toolPath,
+    env: { PATH: "/elsewhere", PROBE_CONFIG_DIR: "/opt/runvo/tool-logins/probe" },
+  });
   const shim = at.start();
   await (await line(at.folder)).ask({ do: "message", text: "run env -0 > all" });
   await until("the turn ends", () => at.count("turn_ended") === 1);
   const child = readFileSync(at.file("all"), "utf8").split("\0");
   expect(child).toContain(`PATH=${toolPath}`);
   expect(child).toContain("PROBE_CONFIG_DIR=/opt/runvo/tool-logins/probe");
-  for (const before of [readFileSync(`/proc/${shim.pid}/environ`, "utf8"), readFileSync(join(at.folder, "changer"), "utf8")]) {
+  for (const before of [
+    readFileSync(`/proc/${shim.pid}/environ`, "utf8"),
+    readFileSync(join(at.folder, "changer"), "utf8"),
+  ]) {
     expect(before).not.toContain("/opt/runvo/tools/probe");
     expect(before).not.toContain("PROBE_CONFIG_DIR=");
   }
@@ -312,7 +391,9 @@ test("a conversation that is missing: no turn is claimed, the reason is shown, a
   const shim = at.start();
   expect(await shim.exited).toBe(1);
   expect(at.events()).toEqual([]);
-  expect(await new Response(shim.stderr).text()).toBe("The saved conversation is missing, incomplete, or unreadable.\n");
+  expect(await new Response(shim.stderr).text()).toBe(
+    "The saved conversation is missing, incomplete, or unreadable.\n",
+  );
 });
 
 test("a cut conversation exits before ready and before giving a queued message to the CLI", async () => {
@@ -328,7 +409,10 @@ test("a cut conversation exits before ready and before giving a queued message t
   const at = lab({ session, sessionCheck: { turns: [{ message: "prompt", ended: true }] } });
   const projects = join(at.folder, "home", "projects", "-w");
   mkdirSync(projects, { recursive: true });
-  const transcript = readFileSync(join(previous.folder, "home", "projects", "-w", `${session}.jsonl`), "utf8");
+  const transcript = readFileSync(
+    join(previous.folder, "home", "projects", "-w", `${session}.jsonl`),
+    "utf8",
+  );
   writeFileSync(join(projects, `${session}.jsonl`), transcript.slice(0, -10));
 
   const shim = at.start({ LAB_HOLD_READER: "1" });
@@ -338,7 +422,9 @@ test("a cut conversation exits before ready and before giving a queued message t
   expect(await shim.exited).toBe(1);
   expect(at.events()).toEqual([]);
   expect(at.given("Must not arrive")).toBe(0);
-  expect(await new Response(shim.stderr).text()).toBe("The saved conversation is missing, incomplete, or unreadable.\n");
+  expect(await new Response(shim.stderr).text()).toBe(
+    "The saved conversation is missing, incomplete, or unreadable.\n",
+  );
 });
 
 test("a session from before verification uses the conversation load failure path", async () => {
@@ -354,7 +440,10 @@ test("a session from before verification uses the conversation load failure path
   const at = lab({ session });
   const projects = join(at.folder, "home", "projects", "-w");
   mkdirSync(projects, { recursive: true });
-  writeFileSync(join(projects, `${session}.jsonl`), readFileSync(join(old.folder, "home", "projects", "-w", `${session}.jsonl`)));
+  writeFileSync(
+    join(projects, `${session}.jsonl`),
+    readFileSync(join(old.folder, "home", "projects", "-w", `${session}.jsonl`)),
+  );
   expect(await at.start().exited).toBe(1);
   expect(at.events()).toEqual([]);
 });
@@ -365,7 +454,9 @@ test("a stalled startup file reader is killed at the verification deadline", asy
   const shim = at.start({ LAB_HOLD_READER: "1" });
   (await line(at.folder)).send({ do: "message", text: "say Must not arrive" });
 
-  expect(await Promise.race([shim.exited, Bun.sleep(60_000).then(() => "deadline missed")])).toBe(1);
+  expect(await Promise.race([shim.exited, Bun.sleep(60_000).then(() => "deadline missed")])).toBe(
+    1,
+  );
   expect(performance.now() - start).toBeGreaterThan(28_000);
   expect(at.events()).toEqual([]);
   expect(at.given("Must not arrive")).toBe(0);
@@ -373,8 +464,20 @@ test("a stalled startup file reader is killed at the verification deadline", asy
 });
 
 test("legacy remember spools while the server is away and does not block finish", async () => {
-  const startTool = (at: ReturnType<typeof lab>, suggest: boolean, socket = `runvo-lab-${at.folder}`) => {
-    const child = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), socket, ...(suggest ? ["--remember"] : [])], { stdin: "pipe", stdout: "pipe" });
+  const startTool = (
+    at: ReturnType<typeof lab>,
+    suggest: boolean,
+    socket = `runvo-lab-${at.folder}`,
+  ) => {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(import.meta.dir, "ask.ts"),
+        socket,
+        ...(suggest ? ["--remember"] : []),
+      ],
+      { stdin: "pipe", stdout: "pipe" },
+    );
     const lines = child.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
     return {
       async call(id: number, method: string, params?: object) {
@@ -408,7 +511,14 @@ test("legacy remember spools while the server is away and does not block finish"
   await before.ask({ do: "message", text: "until carry-on\nsay Done" });
   await until("the turn starts", () => at.count("turn_began") === 1);
   before.close();
-  const input = { name: "remember", arguments: { title: "Cache", applies_when: "When checking changes.", body: "Run the cache first." } };
+  const input = {
+    name: "remember",
+    arguments: {
+      title: "Cache",
+      applies_when: "When checking changes.",
+      body: "Run the cache first.",
+    },
+  };
   const proxyName = `runvo-lost-tool-reply-${process.pid}`;
   const proxy = createServer((socket) => {
     const shim = connect(`\0runvo-lab-${at.folder}`);
@@ -430,9 +540,17 @@ test("legacy remember spools while the server is away and does not block finish"
   const tool = startTool(at, true);
   try {
     const listed = await tool.call(1, "tools/list");
-    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual(["ask_human", "remember"]);
+    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual([
+      "ask_human",
+      "remember",
+    ]);
     for (let i = 0; i < 2; i++) {
-      expect(await tool.call(2, "tools/call", input)).toMatchObject({ result: { content: [{ text: "Handed over. It is used only if the owner approves it" }], isError: false } });
+      expect(await tool.call(2, "tools/call", input)).toMatchObject({
+        result: {
+          content: [{ text: "Handed over. It is used only if the owner approves it" }],
+          isError: false,
+        },
+      });
     }
     expect(at.count("remember")).toBe(1);
     expect(at.count("asks")).toBe(0);
@@ -441,7 +559,9 @@ test("legacy remember spools while the server is away and does not block finish"
     const back = await line(at.folder);
     expect(await back.ask({ do: "finish", turn: 1 }, "finish-after-reconnect")).toEqual(done);
     expect(await shim.exited).toBe(0);
-    expect(back.heard.filter(({ is }) => is === "remember")).toEqual(at.events().filter(({ is }) => is === "remember"));
+    expect(back.heard.filter(({ is }) => is === "remember")).toEqual(
+      at.events().filter(({ is }) => is === "remember"),
+    );
   } finally {
     await tool.close();
   }
@@ -453,7 +573,15 @@ test("read mode offers reading and feedback, and times out when knowledge is una
   const server = await line(at.folder);
   expect(await server.ask({ do: "message", text: "until carry-on" })).toEqual(done);
   await until("the turn starts", () => at.count("turn_began") === 1);
-  const helper = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${at.folder}`, "--knowledge=read"], { stdin: "pipe", stdout: "pipe" });
+  const helper = Bun.spawn(
+    [
+      process.execPath,
+      join(import.meta.dir, "ask.ts"),
+      `runvo-lab-${at.folder}`,
+      "--knowledge=read",
+    ],
+    { stdin: "pipe", stdout: "pipe" },
+  );
   const lines = helper.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
   let pending = "";
   function send(id: number, method: string, params?: object) {
@@ -474,13 +602,23 @@ test("read mode offers reading and feedback, and times out when knowledge is una
   try {
     send(1, "tools/list");
     const listed = await reply();
-    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual(["ask_human", "search_knowledge", "read_knowledge", "ask_history", "knowledge_feedback"]);
+    expect(listed.result.tools.map(({ name }: { name: string }) => name)).toEqual([
+      "ask_human",
+      "search_knowledge",
+      "read_knowledge",
+      "ask_history",
+      "knowledge_feedback",
+    ]);
     const start = performance.now();
     send(2, "tools/call", { name: "search_knowledge", arguments: { words: "build" } });
     send(3, "tools/call", { name: "ask_history", arguments: {} });
     const received = [await reply(), await reply()];
     expect(received.map(({ id }) => id).sort()).toEqual([2, 3]);
-    for (const { result } of received) expect(result).toEqual({ content: [{ type: "text", text: "Not available now, go on without it" }], isError: true });
+    for (const { result } of received)
+      expect(result).toEqual({
+        content: [{ type: "text", text: "Not available now, go on without it" }],
+        isError: true,
+      });
     expect(performance.now() - start).toBeLessThan(15_000);
   } finally {
     helper.stdin.end();
@@ -508,13 +646,35 @@ test("the main agent's container stays while something goes on in the background
   const shim = at.start({ LAB_IDLE: "1000" });
   const server = await line(at.folder);
   const raw = (event: object) => `raw ${JSON.stringify(event)}`;
-  const use = raw({ type: "assistant", message: { content: [{ type: "tool_use", id: "bg", name: "Bash", input: { command: "serve", run_in_background: true } }] } });
-  const result = raw({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bg", content: "Running in background" }] } });
+  const use = raw({
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id: "bg",
+          name: "Bash",
+          input: { command: "serve", run_in_background: true },
+        },
+      ],
+    },
+  });
+  const result = raw({
+    type: "user",
+    message: {
+      content: [{ type: "tool_result", tool_use_id: "bg", content: "Running in background" }],
+    },
+  });
   await server.ask({ do: "message", text: `${use}\n${result}\nsay It runs.` });
   await until("the turn ends", () => at.count("turn_ended") === 1);
   await Bun.sleep(2700);
   expect(at.count("checkpointed") + at.count("checkpoint_failed")).toBe(0);
-  expect(await server.ask({ do: "message", text: `${raw({ type: "system", subtype: "task_notification", tool_use_id: "bg", status: "completed", summary: "Over" })}\nsay Done` })).toEqual(done);
+  expect(
+    await server.ask({
+      do: "message",
+      text: `${raw({ type: "system", subtype: "task_notification", tool_use_id: "bg", status: "completed", summary: "Over" })}\nsay Done`,
+    }),
+  ).toEqual(done);
   await shim.exited;
   expect(at.count("turn_ended")).toBe(2);
 });
@@ -537,15 +697,29 @@ test("a turn of the main agent ends when its time is over, and nothing of it run
 test("the beginning of a credential isn't written down while the main agent's answer is still growing", async () => {
   const at = lab({ main: true });
   const credential = ["opaque", "fixture", "value"].join("-");
-  writeFileSync(join(at.folder, "home", ".credentials.json"), JSON.stringify({ accessToken: credential }));
+  writeFileSync(
+    join(at.folder, "home", ".credentials.json"),
+    JSON.stringify({ accessToken: credential }),
+  );
   at.start();
   const server = await line(at.folder);
   const raw = (event: object) => `raw ${JSON.stringify({ type: "stream_event", event })}`;
   const start = raw({ type: "content_block_start", index: 0, content_block: { type: "text" } });
-  const delta = raw({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: `It is ${credential.slice(0, 10)}` } });
-  await server.ask({ do: "message", text: `${start}\n${delta}\nsleep 100\nsay It is ${credential}.` });
+  const delta = raw({
+    type: "content_block_delta",
+    index: 0,
+    delta: { type: "text_delta", text: `It is ${credential.slice(0, 10)}` },
+  });
+  await server.ask({
+    do: "message",
+    text: `${start}\n${delta}\nsleep 100\nsay It is ${credential}.`,
+  });
   await until("the turn ends", () => at.count("turn_ended") === 1);
-  const said = at.events().flatMap((event) => (event.is === "activity" && event.activity.kind === "message" ? [event.activity.result] : []));
+  const said = at
+    .events()
+    .flatMap((event) =>
+      event.is === "activity" && event.activity.kind === "message" ? [event.activity.result] : [],
+    );
   expect(said).toEqual(["It is ", "It is ***."]);
 });
 
@@ -553,7 +727,10 @@ test("the main MCP server forwards an active turn's call and returns the server 
   const at = lab({ main: true });
   at.start();
   const server = await line(at.folder);
-  const child = Bun.spawn([process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${at.folder}`, "--main"], { stdin: "pipe", stdout: "pipe" });
+  const child = Bun.spawn(
+    [process.execPath, join(import.meta.dir, "ask.ts"), `runvo-lab-${at.folder}`, "--main"],
+    { stdin: "pipe", stdout: "pipe" },
+  );
   const reader = child.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
   const call = (id: number, method: string, params?: object) => {
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
@@ -563,39 +740,68 @@ test("the main MCP server forwards an active turn's call and returns the server 
   const params = { name: "runvo_overview", arguments: {} };
   try {
     call(1, "tools/list");
-    expect((await result()).tools.map(({ name }: { name: string }) => name)).toEqual(["runvo_overview", "runvo_find", "runvo_read", "runvo_change", "request_secret", "ask_owner"]);
+    expect((await result()).tools.map(({ name }: { name: string }) => name)).toEqual([
+      "runvo_overview",
+      "runvo_find",
+      "runvo_read",
+      "runvo_change",
+      "request_secret",
+      "ask_owner",
+    ]);
     call(2, "tools/call", params);
     expect(await result()).toMatchObject({ isError: true });
     expect(server.main).toHaveLength(0);
-    expect(await server.ask({ do: "message", text: "until carry-on" }, "owner-message")).toEqual(done);
+    expect(await server.ask({ do: "message", text: "until carry-on" }, "owner-message")).toEqual(
+      done,
+    );
     call(3, "tools/call", params);
     await until("the authenticated server receives the tool call", () => server.main.length === 1);
     const request = server.main[0];
     expect(request).toMatchObject({ tool: "runvo_overview", message: "owner-message", args: {} });
     if (!request) throw new Error("No tool call reached the server.");
     server.replyMain({ id: request.id, sent: true, text: "There are 2 pipelines." });
-    expect(await result()).toEqual({ content: [{ type: "text", text: "There are 2 pipelines." }], isError: false });
+    expect(await result()).toEqual({
+      content: [{ type: "text", text: "There are 2 pipelines." }],
+      isError: false,
+    });
   } finally {
     child.stdin.end();
     await child.exited;
   }
 });
 
-test.each(["claude", "codex", "agy"] as const)("%s discovers Runvo and shows the MCP call and its arguments", async (agent) => {
-  const at = lab({ main: true, agent });
-  at.start();
-  const server = await line(at.folder);
-  const args = { words: "start.now" };
-  const text = `mcp ${JSON.stringify({ name: "runvo_find", arguments: args })}`;
-  expect(await server.ask({ do: "message", text }, "owner-message")).toEqual(done);
-  await until("the CLI calls its configured Runvo server", () => server.main.length === 1);
-  const request = server.main[0];
-  if (!request) throw new Error("No Runvo call.");
-  expect(request).toMatchObject({ tool: "runvo_find", args, message: "owner-message" });
-  server.replyMain({ id: request.id, sent: true, text: "Found start.now." });
-  await until("the CLI reports the result", () => at.events().some((event) => event.is === "activity" && event.activity.kind === "mcp_call" && event.activity.status === "done"));
-  expect(at.events()).toContainEqual(expect.objectContaining({ is: "activity", activity: expect.objectContaining({ kind: "mcp_call", title: "runvo_find", input: args }) }));
-});
+test.each(["claude", "codex", "agy"] as const)(
+  "%s discovers Runvo and shows the MCP call and its arguments",
+  async (agent) => {
+    const at = lab({ main: true, agent });
+    at.start();
+    const server = await line(at.folder);
+    const args = { words: "start.now" };
+    const text = `mcp ${JSON.stringify({ name: "runvo_find", arguments: args })}`;
+    expect(await server.ask({ do: "message", text }, "owner-message")).toEqual(done);
+    await until("the CLI calls its configured Runvo server", () => server.main.length === 1);
+    const request = server.main[0];
+    if (!request) throw new Error("No Runvo call.");
+    expect(request).toMatchObject({ tool: "runvo_find", args, message: "owner-message" });
+    server.replyMain({ id: request.id, sent: true, text: "Found start.now." });
+    await until("the CLI reports the result", () =>
+      at
+        .events()
+        .some(
+          (event) =>
+            event.is === "activity" &&
+            event.activity.kind === "mcp_call" &&
+            event.activity.status === "done",
+        ),
+    );
+    expect(at.events()).toContainEqual(
+      expect.objectContaining({
+        is: "activity",
+        activity: expect.objectContaining({ kind: "mcp_call", title: "runvo_find", input: args }),
+      }),
+    );
+  },
+);
 
 test("Antigravity masks opaque credential files and JSON values under unfamiliar keys", () => {
   const at = lab();
@@ -610,49 +816,94 @@ test("Antigravity masks opaque credential files and JSON values under unfamiliar
   expect(mask.unfinished(`An answer: ${sample.slice(0, -1)}`)).toBe("An answer: ");
 });
 
-test.each(["claude", "codex", "agy"] as const)("%s requests a secret and masks its forms before the spool", async (agent) => {
-  const at = lab({ main: true, agent });
-  const shim = at.start();
-  const server = await line(at.folder);
-  const fixture = ["temporary", 'fixture+"', crypto.randomUUID()].join("/");
-  const forms = [fixture, encodeURIComponent(fixture), Buffer.from(fixture).toString("base64"), Buffer.from(fixture).toString("base64url"), JSON.stringify(fixture).slice(1, -1)];
-  const key = crypto.randomUUID();
-  const args = { purpose: "Connect to a test service", destination: { mode: "once" }, fields: [{ name: "TOKEN", label: "Token", secret: true, optional: false }] };
-  expect(await server.ask({ do: "message", text: `mcp ${JSON.stringify({ name: "request_secret", arguments: args, printSecret: true })}` }, "owner-message")).toEqual(done);
-  await until("the CLI requests the secret", () => server.main.length === 1);
-  const request = server.main[0];
-  if (!request) throw new Error("Missing request.");
-  expect(request).toMatchObject({ tool: "request_secret", args, message: "owner-message" });
-  const secret = { id: key, ms: 15_000, files: [{ name: "TOKEN", value: fixture }] };
-  expect(await server.ask({ do: "chat_secret", message: "other-message", secret })).toEqual(no("too_late"));
-  expect(await server.ask({ do: "chat_secret", message: "owner-message", secret })).toEqual(done);
-  const path = join(at.folder, "secret-files", key, "TOKEN");
-  expect(statSync(path).mode & 0o777).toBe(0o400);
-  expect(readFileSync(path, "utf8") === fixture).toBe(true);
-  server.replyMain({ id: request.id, sent: true, text: `TOKEN is at ${path}. Use it as cmd "$(cat ${path})".` });
-  await until("the turn ends", () => at.count("turn_ended") === 1);
-  expect(() => statSync(path)).toThrow();
-  expect(at.events().some((event) => event.is === "activity" && JSON.stringify(event).includes("****"))).toBe(true);
-  for (const file of [at.spool, join(at.folder, "shim", "decisions.ndjson")]) {
-    const text = readFileSync(file, "utf8");
-    expect([...forms, fixture.slice(0, 29)].some((value) => text.includes(value))).toBe(false);
-  }
-  expect(await shim.exited).toBe(0);
-  expect(at.count("checkpoint_failed")).toBe(1);
-  const errors = await new Response(shim.stderr).text();
-  expect(forms.some((value) => errors.includes(value))).toBe(false);
-});
+test.each(["claude", "codex", "agy"] as const)(
+  "%s requests a secret and masks its forms before the spool",
+  async (agent) => {
+    const at = lab({ main: true, agent });
+    const shim = at.start();
+    const server = await line(at.folder);
+    const fixture = ["temporary", 'fixture+"', crypto.randomUUID()].join("/");
+    const forms = [
+      fixture,
+      encodeURIComponent(fixture),
+      Buffer.from(fixture).toString("base64"),
+      Buffer.from(fixture).toString("base64url"),
+      JSON.stringify(fixture).slice(1, -1),
+    ];
+    const key = crypto.randomUUID();
+    const args = {
+      purpose: "Connect to a test service",
+      destination: { mode: "once" },
+      fields: [{ name: "TOKEN", label: "Token", secret: true, optional: false }],
+    };
+    expect(
+      await server.ask(
+        {
+          do: "message",
+          text: `mcp ${JSON.stringify({ name: "request_secret", arguments: args, printSecret: true })}`,
+        },
+        "owner-message",
+      ),
+    ).toEqual(done);
+    await until("the CLI requests the secret", () => server.main.length === 1);
+    const request = server.main[0];
+    if (!request) throw new Error("Missing request.");
+    expect(request).toMatchObject({ tool: "request_secret", args, message: "owner-message" });
+    const secret = { id: key, ms: 15_000, files: [{ name: "TOKEN", value: fixture }] };
+    expect(await server.ask({ do: "chat_secret", message: "other-message", secret })).toEqual(
+      no("too_late"),
+    );
+    expect(await server.ask({ do: "chat_secret", message: "owner-message", secret })).toEqual(done);
+    const path = join(at.folder, "secret-files", key, "TOKEN");
+    expect(statSync(path).mode & 0o777).toBe(0o400);
+    expect(readFileSync(path, "utf8") === fixture).toBe(true);
+    server.replyMain({
+      id: request.id,
+      sent: true,
+      text: `TOKEN is at ${path}. Use it as cmd "$(cat ${path})".`,
+    });
+    await until("the turn ends", () => at.count("turn_ended") === 1);
+    expect(() => statSync(path)).toThrow();
+    expect(
+      at
+        .events()
+        .some((event) => event.is === "activity" && JSON.stringify(event).includes("****")),
+    ).toBe(true);
+    for (const file of [at.spool, join(at.folder, "shim", "decisions.ndjson")]) {
+      const text = readFileSync(file, "utf8");
+      expect([...forms, fixture.slice(0, 29)].some((value) => text.includes(value))).toBe(false);
+    }
+    expect(await shim.exited).toBe(0);
+    expect(at.count("checkpoint_failed")).toBe(1);
+    const errors = await new Response(shim.stderr).text();
+    expect(forms.some((value) => errors.includes(value))).toBe(false);
+  },
+);
 
 test("a file expires during an open turn and another is removed on Stop", async () => {
   const at = lab({ main: true });
   const shim = at.start();
   const server = await line(at.folder);
-  expect(await server.ask({ do: "message", text: "until continue" }, "owner-message")).toEqual(done);
+  expect(await server.ask({ do: "message", text: "until continue" }, "owner-message")).toEqual(
+    done,
+  );
   const files = [{ name: "TOKEN", value: crypto.randomUUID() }];
   const soon = crypto.randomUUID();
   const later = crypto.randomUUID();
-  expect(await server.ask({ do: "chat_secret", message: "owner-message", secret: { id: soon, files, ms: 250 } })).toEqual(done);
-  expect(await server.ask({ do: "chat_secret", message: "owner-message", secret: { id: later, files, ms: 60_000 } })).toEqual(done);
+  expect(
+    await server.ask({
+      do: "chat_secret",
+      message: "owner-message",
+      secret: { id: soon, files, ms: 250 },
+    }),
+  ).toEqual(done);
+  expect(
+    await server.ask({
+      do: "chat_secret",
+      message: "owner-message",
+      secret: { id: later, files, ms: 60_000 },
+    }),
+  ).toEqual(done);
   const root = join(at.folder, "secret-files");
   await until("the first file expires", () => {
     try {
@@ -672,14 +923,22 @@ test("a crash after installing a temporary file never replays the handoff", asyn
   const at = lab({ main: true });
   const shim = at.start();
   const server = await line(at.folder);
-  expect(await server.ask({ do: "message", text: "until continue" }, "owner-message")).toEqual(done);
+  expect(await server.ask({ do: "message", text: "until continue" }, "owner-message")).toEqual(
+    done,
+  );
   writeFileSync(join(at.folder, "kill-at"), "shim.chat_secret_installed");
   const key = crypto.randomUUID();
   const value = crypto.randomUUID();
-  server.send({ do: "chat_secret", message: "owner-message", secret: { id: key, files: [{ name: "TOKEN", value }], ms: 900_000 } });
+  server.send({
+    do: "chat_secret",
+    message: "owner-message",
+    secret: { id: key, files: [{ name: "TOKEN", value }], ms: 900_000 },
+  });
   expect(await shim.exited).not.toBe(0);
   expect(at.count("turn_ended")).toBe(0);
   expect(readFileSync(at.spool, "utf8").includes(value)).toBe(false);
-  expect(readFileSync(join(at.folder, "shim", "decisions.ndjson"), "utf8").includes(key)).toBe(false);
+  expect(readFileSync(join(at.folder, "shim", "decisions.ndjson"), "utf8").includes(key)).toBe(
+    false,
+  );
   expect(await at.start().exited).toBe(1);
 });

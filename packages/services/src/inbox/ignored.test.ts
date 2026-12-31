@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import type { Operations } from "@runvo/api";
 import { type Caller, id, type Result } from "@runvo/core";
-import { addOwner, makeWorld, pipeline, request, savePipeline, script, who } from "../runs/world.test";
+import {
+  addOwner,
+  makeWorld,
+  pipeline,
+  request,
+  savePipeline,
+  script,
+  who,
+} from "../runs/world.test";
 
 function value<T>(result: Result<T>): T {
   if (!result.ok) throw new Error(JSON.stringify(result.problems));
@@ -17,13 +25,16 @@ async function setup() {
   let sequence = 0;
   const next = () => request(`inbox-${++sequence}`);
   const start = async () => {
-    const started = value(await program.services.starts["start.now"](who, { pipeline: pipe, inputs: {} }, next()));
+    const started = value(
+      await program.services.starts["start.now"](who, { pipeline: pipe, inputs: {} }, next()),
+    );
     if (!started.run) throw new Error("Missing run");
     const run = started.run;
     expect(await world.pass(200, () => world.facts(run).state === "failed")).toBe(true);
     return run;
   };
-  const list = async (input: Operations["inbox.list"]["in"] = {}) => value(await program.services.inbox["inbox.list"](who, input, next()));
+  const list = async (input: Operations["inbox.list"]["in"] = {}) =>
+    value(await program.services.inbox["inbox.list"](who, input, next()));
   const first = async () => {
     const entry = (await list()).items[0];
     if (!entry) throw new Error("Missing Inbox entry");
@@ -38,8 +49,10 @@ async function setup() {
     get services() {
       return program.services;
     },
-    ignore: async (...ids: Operations["inbox.ignore"]["in"]["ids"]) => value(await program.services.inbox["inbox.ignore"](who, { ids }, next())),
-    move: async (entries: Operations["inbox.move_back"]["in"]["entries"]) => value(await program.services.inbox["inbox.move_back"](who, { entries }, next())),
+    ignore: async (...ids: Operations["inbox.ignore"]["in"]["ids"]) =>
+      value(await program.services.inbox["inbox.ignore"](who, { ids }, next())),
+    move: async (entries: Operations["inbox.move_back"]["in"]["entries"]) =>
+      value(await program.services.inbox["inbox.move_back"](who, { entries }, next())),
     reboot() {
       program.dead = true;
       program = world.live();
@@ -55,8 +68,12 @@ test("two devices see the same Inbox, and stale Undo cannot move a later ignore 
   const facts = structuredClone(s.world.facts(run));
   const view = async () => value(await s.services.runs["run.get"](who, { id: run }, s.next()));
   const before = await view();
-  const inspect = async () => value(await s.services.runs["run.inspect"](who, { id: run }, s.next()));
-  const project = async () => value(await s.services.projects["project.list"](who, {}, s.next())).find(({ id }) => id === before.project);
+  const inspect = async () =>
+    value(await s.services.runs["run.inspect"](who, { id: run }, s.next()));
+  const project = async () =>
+    value(await s.services.projects["project.list"](who, {}, s.next())).find(
+      ({ id }) => id === before.project,
+    );
   expect(await inspect()).toMatchObject({ needsOwner: true, questions: [{ id: old.id }] });
   expect((await project())?.asks).toBe(1);
   expect(old).toMatchObject({ kind: "unclear", runName: "Build", step: "build", canIgnore: true });
@@ -65,7 +82,9 @@ test("two devices see the same Inbox, and stale Undo cannot move a later ignore 
   expect(old.text).toContain("Resume run goes on with the saved files");
   expect(old.text).not.toContain("Ignore");
   const beforeCount = s.world.store.read((tx) => tx.events.last());
-  const secondDevice = s.services.live.follow(who, ["overview"], beforeCount)[Symbol.asyncIterator]();
+  const secondDevice = s.services.live
+    .follow(who, ["overview"], beforeCount)
+    [Symbol.asyncIterator]();
   const [a, b] = await Promise.all([s.ignore(old.id), s.ignore(old.id)]);
   expect(a.length + b.length).toBe(1);
   expect((await secondDevice.next()).value).toMatchObject({ is: "asks", open: 0 });
@@ -79,7 +98,9 @@ test("two devices see the same Inbox, and stale Undo cannot move a later ignore 
   if (!entry) throw new Error("No undo");
   s.reboot();
   expect(await s.list()).toEqual({ items: [] });
-  expect((await s.list({ ignored: true })).items).toMatchObject([{ id: old.id, ignored: { token: entry.token } }]);
+  expect((await s.list({ ignored: true })).items).toMatchObject([
+    { id: old.id, ignored: { token: entry.token } },
+  ]);
   expect(await s.move([entry])).toEqual([old.id]);
   expect((await project())?.asks).toBe(1);
   const again = await s.ignore(old.id);
@@ -98,7 +119,9 @@ test("bulk ignore applies to a snapshot and leaves questions visible", async () 
   const later = await s.start();
   const actor = who.actor;
   if (!("user" in actor)) throw new Error("No owner");
-  const question = s.world.store.change((tx) => s.services.inbox.ask(tx, { kind: "question", text: "Which way?", mayAnswer: [actor.user] }));
+  const question = s.world.store.change((tx) =>
+    s.services.inbox.ask(tx, { kind: "question", text: "Which way?", mayAnswer: [actor.user] }),
+  );
   const changed = await s.ignore(...shown, question);
   expect(changed.map(({ id }) => id)).toEqual(shown);
   const open = await s.list();
@@ -122,22 +145,58 @@ test("a new attempt has a new entry and Restart run ignores only its own predece
   const old = await s.start();
   const first = await s.first();
   const sameTitle = await s.start();
-  const press = async (id: typeof old, button: "restart_step" | "restart_run" | "continue_anyway") =>
-    value(await s.services.runs["run.press"](who, { id, basis: String(s.world.facts(id).basis), button, ...(button !== "restart_run" && { step: "build" }) }, s.next()));
+  const press = async (
+    id: typeof old,
+    button: "restart_step" | "restart_run" | "continue_anyway",
+  ) =>
+    value(
+      await s.services.runs["run.press"](
+        who,
+        {
+          id,
+          basis: String(s.world.facts(id).basis),
+          button,
+          ...(button !== "restart_run" && { step: "build" }),
+        },
+        s.next(),
+      ),
+    );
   await s.ignore(first.id);
   await press(old, "restart_step");
-  expect(await s.world.pass(200, () => s.world.facts(old).state === "failed" && s.world.facts(old).attempts.length === 2)).toBe(true);
+  expect(
+    await s.world.pass(
+      200,
+      () => s.world.facts(old).state === "failed" && s.world.facts(old).attempts.length === 2,
+    ),
+  ).toBe(true);
   const second = (await s.list()).items.find(({ run }) => run === old);
   expect(second?.id).toBeDefined();
   expect(second?.id).not.toBe(first.id);
   expect((await s.list({ ignored: true })).items).toEqual([]);
   const facts = structuredClone(s.world.facts(old));
-  const cli = { ...who, entry: "cli" as const, key: { id: "testing", name: "Automation", may: "use_everything" as const, projects: "all" as const } };
-  const newRun = value(await s.services.runs["run.press"](cli, { id: old, basis: String(facts.basis), button: "restart_run" }, s.next()));
+  const cli = {
+    ...who,
+    entry: "cli" as const,
+    key: {
+      id: "testing",
+      name: "Automation",
+      may: "use_everything" as const,
+      projects: "all" as const,
+    },
+  };
+  const newRun = value(
+    await s.services.runs["run.press"](
+      cli,
+      { id: old, basis: String(facts.basis), button: "restart_run" },
+      s.next(),
+    ),
+  );
   expect(newRun.id).not.toBe(old);
   expect(s.world.facts(old)).toEqual(facts);
   expect((await s.list()).items).toMatchObject([{ run: sameTitle }]);
-  expect((await s.list({ ignored: true })).items).toMatchObject([{ id: second?.id, run: old, ignored: { startedAgain: newRun.id } }]);
+  expect((await s.list({ ignored: true })).items).toMatchObject([
+    { id: second?.id, run: old, ignored: { startedAgain: newRun.id } },
+  ]);
   await press(old, "continue_anyway");
   expect((await s.list({ ignored: true })).items).toEqual([]);
 });
@@ -149,27 +208,45 @@ test("the Inbox service enforces the owner and the run-state rule", async () => 
   const callers: Caller[] = [
     { ...who, actor: { user: id<"user">().parse(s.world.clock.newId()) } },
     { ...who, entry: "main_agent" },
-    ...(["read", "read_and_run", "use_everything"] as const).map((may) => ({ ...who, entry: "cli" as const, key: { id: "testing", name: "Program", projects: "all" as const, may } })),
+    ...(["read", "read_and_run", "use_everything"] as const).map((may) => ({
+      ...who,
+      entry: "cli" as const,
+      key: { id: "testing", name: "Program", projects: "all" as const, may },
+    })),
   ];
   for (const caller of callers) {
-    expect(await s.services.inbox["inbox.ignore"](caller, { ids: [ask] }, s.next())).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+    expect(await s.services.inbox["inbox.ignore"](caller, { ids: [ask] }, s.next())).toMatchObject({
+      ok: false,
+      problems: [{ code: "not_allowed" }],
+    });
   }
   const key = callers.find((caller) => caller.key?.may === "use_everything");
   if (!key) throw new Error("Missing program caller.");
   const visitor = { caller: key, listener: "local" as const, address: "local" };
-  expect(await s.services.door.handle(visitor, "inbox.ignore", { ids: [ask] }, s.next())).toMatchObject({ ok: false, problems: [{ url: `/inbox?ask=${ask}` }] });
+  expect(
+    await s.services.door.handle(visitor, "inbox.ignore", { ids: [ask] }, s.next()),
+  ).toMatchObject({ ok: false, problems: [{ url: `/inbox?ask=${ask}` }] });
   const ignored = await s.ignore(ask);
   expect(ignored).toHaveLength(1);
-  expect(await s.services.door.handle(visitor, "inbox.move_back", { entries: ignored }, s.next())).toMatchObject({ ok: false, problems: [{ url: `/inbox?ask=${ask}#ignored` }] });
+  expect(
+    await s.services.door.handle(visitor, "inbox.move_back", { entries: ignored }, s.next()),
+  ).toMatchObject({ ok: false, problems: [{ url: `/inbox?ask=${ask}#ignored` }] });
   for (const caller of callers) {
-    expect(await s.services.inbox["inbox.move_back"](caller, { entries: ignored }, s.next())).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+    expect(
+      await s.services.inbox["inbox.move_back"](caller, { entries: ignored }, s.next()),
+    ).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
   }
   expect(await s.move(ignored)).toEqual([ask]);
   s.world.store.change((tx) => {
     const table = tx.table("runs");
     const row = table.get(run);
     if (!row) throw new Error("Missing run.");
-    table.replace(row, { ...row, state: "running", facts: { ...row.facts, state: "running" }, trust: "run_as_trusted" });
+    table.replace(row, {
+      ...row,
+      state: "running",
+      facts: { ...row.facts, state: "running" },
+      trust: "run_as_trusted",
+    });
   });
   expect(await s.ignore(ask)).toEqual([]);
   const active = await s.first();
@@ -184,7 +261,8 @@ test("the open total includes visible entries beyond the page and excludes ignor
   const actor = who.actor;
   if (!("user" in actor)) throw new Error("No owner");
   s.world.store.change((tx) => {
-    for (let index = 0; index < 52; index++) s.services.inbox.ask(tx, { kind: "question", text: "Which way?", mayAnswer: [actor.user] });
+    for (let index = 0; index < 52; index++)
+      s.services.inbox.ask(tx, { kind: "question", text: "Which way?", mayAnswer: [actor.user] });
   });
   const page = await s.list();
   expect(page.items).toHaveLength(50);

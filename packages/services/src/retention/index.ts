@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { type AttemptId, type Caller, canExpireRestartEarly, type ExecutionId, type FileId, ok, type RunId, refuse } from "@runvo/core";
+import {
+  type AttemptId,
+  type Caller,
+  canExpireRestartEarly,
+  type ExecutionId,
+  type FileId,
+  ok,
+  type RunId,
+  refuse,
+} from "@runvo/core";
 import type { Ports, ReadTx, Row, SpaceCleanup, Tx } from "@runvo/ports";
 import { ageFiles } from "../chat/files";
 import { ageChat } from "../chat/state";
@@ -39,12 +48,19 @@ export function retentionSettings(tx: ReadTx): RetentionSettings {
   };
 }
 
-/** Whether a step of this run may still begin and so needs its input: it isn't over, or Restart is still offered. */
-const mayBeginAgain = ({ state, facts }: Row<"runs">): boolean => unfinished(state) || !facts.restartsExpired;
+/**
+ * Whether a step of this run may still begin and so needs its input: it isn't over, or Restart is
+ * still offered.
+ */
+const mayBeginAgain = ({ state, facts }: Row<"runs">): boolean =>
+  unfinished(state) || !facts.restartsExpired;
 
 const KEPT_COPIES = 3;
 
-/** Takes away buttons whose files are too old, too many or, in an emergency, the oldest. The rules release the files together with the button. */
+/**
+ * Takes away buttons whose files are too old, too many or, in an emergency, the oldest. The rules
+ * release the files together with the button.
+ */
 function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean): void {
   let oldest: { run: Row<"runs">["id"]; attempt: AttemptId; until: number } | undefined;
   eachRun(store, (tx, run) => {
@@ -52,10 +68,22 @@ function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean
     if (!unfinished(run.state) && textRetentionEnded(run, now)) {
       if (!run.facts.restartsExpired) apply(tx, clock, run.id, { is: "expire_restart" });
       const ended = tx.table("runs").get(run.id);
-      if (ended?.facts.attempts.every(({ quiet }) => quiet) && ended.facts.attempts.some(({ agent }) => agent?.messages.length)) {
-        const attempts = ended.facts.attempts.map((attempt) => (attempt.agent?.messages.length ? { ...attempt, agent: { ...attempt.agent, messages: [] } } : attempt));
+      if (
+        ended?.facts.attempts.every(({ quiet }) => quiet) &&
+        ended.facts.attempts.some(({ agent }) => agent?.messages.length)
+      ) {
+        const attempts = ended.facts.attempts.map((attempt) =>
+          attempt.agent?.messages.length
+            ? { ...attempt, agent: { ...attempt.agent, messages: [] } }
+            : attempt,
+        );
         tx.table("runs").replace(ended, { ...ended, facts: { ...ended.facts, attempts } });
-        tx.events.add({ at: now, about: { run: run.id, project: run.project }, is: "run", data: null });
+        tx.events.add({
+          at: now,
+          about: { run: run.id, project: run.project },
+          is: "run",
+          data: null,
+        });
       }
     }
     const kept = new Map<string, number>();
@@ -63,16 +91,28 @@ function endOld(store: Ports["store"], clock: Ports["clock"], emergency: boolean
       if (attempt.resumeUntil === undefined || attempt.filesReleased) continue;
       const count = (kept.get(attempt.step) ?? 0) + 1;
       kept.set(attempt.step, count);
-      if (count > KEPT_COPIES) apply(tx, clock, run.id, { is: "release_copy", attempt: attempt.id, reason: "retention" });
-      else if (!unfinished(run.state) && (!oldest || attempt.resumeUntil < oldest.until)) oldest = { run: run.id, attempt: attempt.id, until: attempt.resumeUntil };
+      if (count > KEPT_COPIES)
+        apply(tx, clock, run.id, { is: "release_copy", attempt: attempt.id, reason: "retention" });
+      else if (!unfinished(run.state) && (!oldest || attempt.resumeUntil < oldest.until))
+        oldest = { run: run.id, attempt: attempt.id, until: attempt.resumeUntil };
     }
   });
   store.change((tx) => pruneOldSecrets(tx, clock.now()));
   const last = oldest;
-  if (emergency && last) store.change((tx) => apply(tx, clock, last.run, { is: "release_copy", attempt: last.attempt, reason: "disk_full" }));
+  if (emergency && last)
+    store.change((tx) =>
+      apply(tx, clock, last.run, {
+        is: "release_copy",
+        attempt: last.attempt,
+        reason: "disk_full",
+      }),
+    );
 }
 
-/** Keeps `pins` in sync with what a run currently needs. Call inside the same transaction as the run/generation change. */
+/**
+ * Keeps `pins` in sync with what a run currently needs. Call inside the same transaction as the
+ * run/generation change.
+ */
 export function syncPins(tx: Tx, run: Row<"runs">): void {
   const prefix = `${run.id}:`;
   const existing = tx.table("pins").find({ run: run.id });
@@ -86,21 +126,34 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
   const executions = tx.table("executions").find({ run: run.id });
   const executionByAttempt = new Map<string, Row<"executions">>();
   // The newest one that worked has the files.
-  for (const row of executions.toReversed()) if (row.agent === undefined || (row.facts && row.facts.state !== "never_started")) executionByAttempt.set(row.attempt, row);
+  for (const row of executions.toReversed())
+    if (row.agent === undefined || (row.facts && row.facts.state !== "never_started"))
+      executionByAttempt.set(row.attempt, row);
   for (const row of executions) {
     if (row.filesGone || row.facts?.state === "never_started") continue;
-    for (const file of row.reuseCandidates ?? []) add(`reuse:${row.id}:${file}`, { file, by: row.id, reason: "input" });
+    for (const file of row.reuseCandidates ?? [])
+      add(`reuse:${row.id}:${file}`, { file, by: row.id, reason: "input" });
   }
 
   // Publishing and resume pins on attempts/executions.
   for (const attempt of facts.attempts) {
     if (attempt.publication === "publishing" && attempt.publicationFile) {
-      add(`pub:${attempt.id}`, { file: attempt.publicationFile, by: attempt.id, reason: "publishing" });
+      add(`pub:${attempt.id}`, {
+        file: attempt.publicationFile,
+        by: attempt.id,
+        reason: "publishing",
+      });
     }
     if (attempt.resumeUntil !== undefined && !attempt.filesReleased) {
       const execution = executionByAttempt.get(attempt.id);
       const file = attempt.files ?? execution?.id;
-      if (file) add(`resume:${attempt.id}`, { file, by: attempt.id, reason: "resume", until: attempt.resumeUntil });
+      if (file)
+        add(`resume:${attempt.id}`, {
+          file,
+          by: attempt.id,
+          reason: "resume",
+          until: attempt.resumeUntil,
+        });
     }
     if (attempt.resumeFrom) {
       const previous = facts.attempts.find((entry) => entry.id === attempt.resumeFrom);
@@ -110,18 +163,24 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
     }
   }
 
-  // Pin `attempt.files` of the latest attempt with files for each step from the run's facts (never by date).
+  // Pin `attempt.files` of the latest attempt with files for each step from the run's facts (never
+  // by date).
   const generations = tx.table("generations").find({ run: run.id });
   for (const generation of generations) {
     if (generation.state === "publishing") {
-      add(`genpub:${generation.id}`, { file: generation.id, by: generation.execution, reason: "publishing" });
+      add(`genpub:${generation.id}`, {
+        file: generation.id,
+        by: generation.execution,
+        reason: "publishing",
+      });
     }
   }
   for (const { step } of mayBeginAgain(run) ? facts.compiled.steps : []) {
     if (step.type === "approval" || step.workspace === "none") continue;
     const { from, siblings } = filesForStep(facts, step, run.checkoutFile);
     if (from !== "empty" && from !== "none") {
-      if (from === run.checkoutFile) add(`checkout:${from}`, { file: from, by: "checkout", reason: "input" });
+      if (from === run.checkoutFile)
+        add(`checkout:${from}`, { file: from, by: "checkout", reason: "input" });
       else add(`input:${from}`, { file: from, by: step.id, reason: "input" });
     }
     for (const [siblingStep, file] of Object.entries(siblings)) {
@@ -129,8 +188,16 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
     }
   }
 
-  if (run.trust === "trusted" && run.checkoutFile && executions.some((row) => row.explanation && !row.cleaned)) {
-    add(`checkout:${run.checkoutFile}`, { file: run.checkoutFile, by: "checkout", reason: "input" });
+  if (
+    run.trust === "trusted" &&
+    run.checkoutFile &&
+    executions.some((row) => row.explanation && !row.cleaned)
+  ) {
+    add(`checkout:${run.checkoutFile}`, {
+      file: run.checkoutFile,
+      by: "checkout",
+      reason: "input",
+    });
   }
 
   const existingById = new Map(existing.map((row) => [row.id, row]));
@@ -140,7 +207,13 @@ export function syncPins(tx: Tx, run: Row<"runs">): void {
   for (const [id, pin] of wanted) {
     const old = existingById.get(id);
     if (!old) tx.table("pins").add(pin);
-    else if (old.file !== pin.file || old.by !== pin.by || old.reason !== pin.reason || old.until !== pin.until) tx.table("pins").replace(old, pin);
+    else if (
+      old.file !== pin.file ||
+      old.by !== pin.by ||
+      old.reason !== pin.reason ||
+      old.until !== pin.until
+    )
+      tx.table("pins").replace(old, pin);
   }
 }
 
@@ -153,13 +226,29 @@ function spaceSelection(tx: ReadTx, now: number, id?: RunId) {
   const candidates = id ? (run ? [run] : []) : tx.table("runs").find();
   const executions = new Map<RunId, ExecutionId[]>();
   for (const candidate of candidates) {
-    if (unfinished(candidate.state) || candidate.state === "interrupted" || !canExpireRestartEarly(candidate.facts)) continue;
+    if (
+      unfinished(candidate.state) ||
+      candidate.state === "interrupted" ||
+      !canExpireRestartEarly(candidate.facts)
+    )
+      continue;
     const rows = tx.table("executions").find({ run: candidate.id });
     if (rows.some((row) => row.explanation && !row.cleaned)) continue;
-    const released = new Set<string>(candidate.facts.attempts.filter((attempt) => !attempt.filesReleased && (attempt.mayHaveRun || attempt.keptFiles)).map(({ id }) => id));
+    const released = new Set<string>(
+      candidate.facts.attempts
+        .filter((attempt) => !attempt.filesReleased && (attempt.mayHaveRun || attempt.keptFiles))
+        .map(({ id }) => id),
+    );
     executions.set(
       candidate.id,
-      rows.filter((row) => released.has(row.attempt) && !row.filesGone && (row.facts ? row.facts.state !== "never_started" : row.stopReason !== undefined)).map(({ id }) => id),
+      rows
+        .filter(
+          (row) =>
+            released.has(row.attempt) &&
+            !row.filesGone &&
+            (row.facts ? row.facts.state !== "never_started" : row.stopReason !== undefined),
+        )
+        .map(({ id }) => id),
     );
   }
   const scope = new Set(executions.keys());
@@ -183,14 +272,22 @@ function spaceSelection(tx: ReadTx, now: number, id?: RunId) {
       else scope.delete(run);
     }
     if (scope.size === before) {
-      if (selected.length && selected.every(({ executions }) => !executions.length) && remove.every(({ reuse }) => reuse !== undefined)) {
+      if (
+        selected.length &&
+        selected.every(({ executions }) => !executions.length) &&
+        remove.every(({ reuse }) => reuse !== undefined)
+      ) {
         bytes = remove.reduce((sum, row) => sum + (row.reuse?.bytes ?? 0), 0);
       }
       break;
     }
   }
   const basis = createHash("sha256")
-    .update(JSON.stringify(selected.map((target) => [target, tx.table("runs").get(target.run)?.facts.basis])))
+    .update(
+      JSON.stringify(
+        selected.map((target) => [target, tx.table("runs").get(target.run)?.facts.basis]),
+      ),
+    )
     .digest("hex");
   return { run, selected, basis, bytes };
 }
@@ -201,14 +298,28 @@ export function spaceToFree(tx: ReadTx, now: number, id?: RunId) {
   return ok({ runs: selected.length, basis, ...(bytes !== undefined && { bytes }) });
 }
 
-export function freeUpSpace(store: Ports["store"], clock: Ports["clock"], who: Caller, basis: string, id?: RunId) {
+export function freeUpSpace(
+  store: Ports["store"],
+  clock: Ports["clock"],
+  who: Caller,
+  basis: string,
+  id?: RunId,
+) {
   const at = clock.now();
   const { run, selected, basis: current } = store.read((tx) => spaceSelection(tx, at, id));
   if (id && !run) return refuse("not_found", "There is no such run.");
   if (run?.facts.spaceReleasedAt !== undefined) return ok({ runs: 0 });
-  if (run && !selected.length) return refuse("not_allowed", "This run is still active or unclear, or it has no saved files to release.");
+  if (run && !selected.length)
+    return refuse(
+      "not_allowed",
+      "This run is still active or unclear, or it has no saved files to release.",
+    );
   if (!selected.length) return ok({ runs: 0 });
-  if (basis !== current) return refuse("changed_meanwhile", "The runs changed. Check what can be freed and confirm again.");
+  if (basis !== current)
+    return refuse(
+      "changed_meanwhile",
+      "The runs changed. Check what can be freed and confirm again.",
+    );
   const auditId = clock.newId();
   // Keep the confirmed selection in one turn, with a durable cleanup job for each committed batch.
   const batchSize = 25;
@@ -217,17 +328,36 @@ export function freeUpSpace(store: Ports["store"], clock: Ports["clock"], who: C
     store.change((tx) => {
       for (const { run } of batch) {
         const expired = apply(tx, clock, run, { is: "expire_restart", freeSpace: true });
-        if (!expired.ok || tx.table("runs").get(run)?.facts.spaceReleasedAt === undefined) throw new Error("A selected run must be finished.");
+        if (!expired.ok || tx.table("runs").get(run)?.facts.spaceReleasedAt === undefined)
+          throw new Error("A selected run must be finished.");
       }
-      tx.jobs.add({ key: `tidy_up:${auditId}:${offset}`, job: { do: "tidy_up", spaceCleanup: batch } });
+      tx.jobs.add({
+        key: `tidy_up:${auditId}:${offset}`,
+        job: { do: "tidy_up", spaceCleanup: batch },
+      });
       if (offset === 0)
-        tx.table("audit").add({ id: auditId, at, by: who.actor, entry: who.entry, ...(who.key && { key: who.key.name }), action: "system.free_up_space", about: id ?? "", allowed: true });
+        tx.table("audit").add({
+          id: auditId,
+          at,
+          by: who.actor,
+          entry: who.entry,
+          ...(who.key && { key: who.key.name }),
+          action: "system.free_up_space",
+          about: id ?? "",
+          allowed: true,
+        });
     });
   }
   return ok({ runs: selected.length });
 }
 
-function generationPlan(tx: ReadTx, now: number, pressure: boolean, preview?: ReadonlySet<RunId>, releasedFiles?: ReadonlySet<FileId>) {
+function generationPlan(
+  tx: ReadTx,
+  now: number,
+  pressure: boolean,
+  preview?: ReadonlySet<RunId>,
+  releasedFiles?: ReadonlySet<FileId>,
+) {
   const generations = tx.table("generations").find();
   const pinned = new Set(
     tx
@@ -236,11 +366,17 @@ function generationPlan(tx: ReadTx, now: number, pressure: boolean, preview?: Re
       .filter((pin) => {
         if (!tx.table("runs").get(pin.run)) return false;
         if (!preview?.has(pin.run)) return true;
-        return pin.id.startsWith(`${pin.run}:reuse:`) || pin.reason === "checkpoint" || pin.reason === "publishing";
+        return (
+          pin.id.startsWith(`${pin.run}:reuse:`) ||
+          pin.reason === "checkpoint" ||
+          pin.reason === "publishing"
+        );
       })
       .map(({ file }) => file),
   );
-  const byId = new Map<string, Row<"generations">>(generations.map((generation) => [generation.id, generation]));
+  const byId = new Map<string, Row<"generations">>(
+    generations.map((generation) => [generation.id, generation]),
+  );
   for (const file of pinned) {
     const generation = byId.get(file);
     if (generation?.lower) pinned.add(generation.lower);
@@ -255,7 +391,11 @@ function generationPlan(tx: ReadTx, now: number, pressure: boolean, preview?: Re
   const remove: Row<"generations">[] = [];
   const retire: Row<"generations">[] = [];
   for (const generation of generations) {
-    if ((preview && !preview.has(generation.run)) || (releasedFiles && !releasedFiles.has(generation.id))) continue;
+    if (
+      (preview && !preview.has(generation.run)) ||
+      (releasedFiles && !releasedFiles.has(generation.id))
+    )
+      continue;
     const { reuse, step, state, id } = generation;
     if (state === "removing") {
       if (!preview && (!releasedFiles || !pinned.has(id))) remove.push(generation);
@@ -263,13 +403,19 @@ function generationPlan(tx: ReadTx, now: number, pressure: boolean, preview?: Re
     }
     const needed = pinned.has(id);
     if (reuse && !reuse.retired) {
-      if (reuse.lastUsed > now - RESTART_DAYS * DAY_MS && (newer.get(`${reuse.pipeline}/${step}`) ?? -Infinity) <= reuse.savedAt && (!pressure || needed)) continue;
+      if (
+        reuse.lastUsed > now - RESTART_DAYS * DAY_MS &&
+        (newer.get(`${reuse.pipeline}/${step}`) ?? -Infinity) <= reuse.savedAt &&
+        (!pressure || needed)
+      )
+        continue;
       if (needed) {
         if (!preview && !releasedFiles) retire.push(generation);
         continue;
       }
     }
-    if ((state === "published" || (!preview && state === "taken_back")) && !needed) remove.push(generation);
+    if ((state === "published" || (!preview && state === "taken_back")) && !needed)
+      remove.push(generation);
   }
   return { remove, retire, pinned };
 }
@@ -288,7 +434,9 @@ function eachRun(store: Ports["store"], work: (tx: Tx, run: Row<"runs">) => void
   }
 }
 
-/** Noted first, then deleted. Each kind runs independently so one failure does not block the others. */
+/**
+ * Noted first, then deleted. Each kind runs independently so one failure does not block the others.
+ */
 export async function tidyUp(
   ports: Pick<Ports, "store" | "backend" | "files" | "logs" | "clock">,
   releasedFiles?: ReadonlySet<FileId>,
@@ -307,7 +455,9 @@ export async function tidyUp(
     let artifactsRemoved = 0;
     let logsRemoved = 0;
 
-    const { disk } = releasedFiles ? { disk: undefined } : await backend.usage().catch(() => ({ disk: undefined }));
+    const { disk } = releasedFiles
+      ? { disk: undefined }
+      : await backend.usage().catch(() => ({ disk: undefined }));
     if (!releasedFiles) {
       endOld(store, clock, disk === "emergency");
       store.change((tx) => {
@@ -319,11 +469,15 @@ export async function tidyUp(
 
     // 1. Generations
     try {
-      const { remove, retire } = store.read((tx) => generationPlan(tx, now, disk === "low" || disk === "emergency", undefined, releasedFiles));
+      const { remove, retire } = store.read((tx) =>
+        generationPlan(tx, now, disk === "low" || disk === "emergency", undefined, releasedFiles),
+      );
       const generationIds = store.change((tx) => {
         const table = tx.table("generations");
-        for (const row of retire) if (row.reuse) table.replace(row, { ...row, reuse: { ...row.reuse, retired: true } });
-        for (const row of remove) if (row.state !== "removing") table.replace(row, { ...row, state: "removing" });
+        for (const row of retire)
+          if (row.reuse) table.replace(row, { ...row, reuse: { ...row.reuse, retired: true } });
+        for (const row of remove)
+          if (row.state !== "removing") table.replace(row, { ...row, state: "removing" });
         return remove.map(({ id }) => id);
       });
       if (generationIds.length > 0) {
@@ -331,7 +485,8 @@ export async function tidyUp(
         store.change((tx) => {
           for (const id of generationIds) {
             const row = tx.table("generations").get(id);
-            if (row && row.state === "removing") tx.table("generations").replace(row, { ...row, state: "removed" });
+            if (row && row.state === "removing")
+              tx.table("generations").replace(row, { ...row, state: "removed" });
           }
         });
       }
@@ -376,7 +531,8 @@ export async function tidyUp(
             tx.table("artifacts").replace(row, { ...row, deleted: true });
             if (tx.table("idea_runs").get(row.run)) ideas.add(row.run);
           }
-          for (const run of ideas) tx.events.add({ at: now, about: { run }, is: "run", data: null });
+          for (const run of ideas)
+            tx.events.add({ at: now, about: { run }, is: "run", data: null });
         });
       }
       artifactsRemoved = artifactIds.length;
@@ -396,8 +552,14 @@ export async function tidyUp(
             if (!execution.logDeleted) ids.push(execution.id);
             continue;
           }
-          if (execution.disposition !== undefined && (execution.end ?? execution.begin) <= logCutoff) {
-            tx.table("executions").replace(execution, { ...execution, logMissing: LOG_RETENTION_REASON });
+          if (
+            execution.disposition !== undefined &&
+            (execution.end ?? execution.begin) <= logCutoff
+          ) {
+            tx.table("executions").replace(execution, {
+              ...execution,
+              logMissing: LOG_RETENTION_REASON,
+            });
             ids.push(execution.id);
           }
         }
@@ -407,7 +569,8 @@ export async function tidyUp(
         await logs.remove(id);
         store.change((tx) => {
           const row = tx.table("executions").get(id);
-          if (row && row.logMissing === LOG_RETENTION_REASON && !row.logDeleted) tx.table("executions").replace(row, { ...row, logDeleted: true });
+          if (row && row.logMissing === LOG_RETENTION_REASON && !row.logDeleted)
+            tx.table("executions").replace(row, { ...row, logDeleted: true });
           // What an agent did goes with the last of its logs.
           const attempt =
             row?.agent !== undefined &&
@@ -423,7 +586,8 @@ export async function tidyUp(
               .some((other) => !other.logDeleted)
           )
             return;
-          for (const { id } of tx.table("activities").find({ attempt })) tx.table("activities").remove(id);
+          for (const { id } of tx.table("activities").find({ attempt }))
+            tx.table("activities").remove(id);
         });
       }
       logsRemoved = logIds.length;

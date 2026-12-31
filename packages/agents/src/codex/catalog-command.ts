@@ -9,13 +9,24 @@ const env = AGENT_HOMES.codex?.env ?? {};
 const cwd = process.env.HOME ?? "/home/agent";
 /** Steps have private folders for these below the login folder, a question hasn't. */
 const temporary = mkdtempSync(join(tmpdir(), "codex-"));
-const cli = Bun.spawn([...APP_SERVER, "--log-dir", temporary, "-c", `projects.${JSON.stringify(cwd)}.trust_level="untrusted"`], {
-  cwd,
-  env: { ...process.env, ...env, CODEX_SQLITE_HOME: temporary },
-  stderr: "pipe",
-  stdin: "pipe",
-  stdout: "pipe",
-});
+
+const cli = Bun.spawn(
+  [
+    ...APP_SERVER,
+    "--log-dir",
+    temporary,
+    "-c",
+    `projects.${JSON.stringify(cwd)}.trust_level="untrusted"`,
+  ],
+  {
+    cwd,
+    env: { ...process.env, ...env, CODEX_SQLITE_HOME: temporary },
+    stderr: "pipe",
+    stdin: "pipe",
+    stdout: "pipe",
+  },
+);
+
 const wire = connect(
   {
     write(value) {
@@ -37,7 +48,9 @@ try {
     const { account } = fields(await wire.request("account/read", { refreshToken: false }, 20_000));
     console.log(JSON.stringify({ account }));
   } else if (process.argv[2] === "usage") {
-    const result = rateLimits.safeParse(await wire.request("account/rateLimits/read", null, 20_000));
+    const result = rateLimits.safeParse(
+      await wire.request("account/rateLimits/read", null, 20_000),
+    );
     if (result.success) console.log(JSON.stringify(result.data));
     else process.exitCode = 1;
   } else {

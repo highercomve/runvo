@@ -19,7 +19,8 @@ export const operations: Partial<Record<Action, string>> = {
   "skill.save": "Save the files of a skill.",
   "skill.switch": "Turn a skill on or off.",
   "skill.delete": "Delete a skill.",
-  "trigger.save": "Save a schedule or run trigger, or edit a repository trigger with an existing credential.",
+  "trigger.save":
+    "Save a schedule or run trigger, or edit a repository trigger with an existing credential.",
   "trigger.switch": "Turn a trigger on or off.",
   "trigger.delete": "Delete a trigger.",
   "connection.test": "Check an existing connection.",

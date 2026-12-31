@@ -49,21 +49,34 @@ export function FailureRepair({
         setChoice(step.repairDefault ?? { agent: "" });
         setNote("");
         setProblem(undefined);
-        setShown({ basis, runsAgain: describeRunsAgain(button.runsAgain, compiled), warning: button.warning });
+        setShown({
+          basis,
+          runsAgain: describeRunsAgain(button.runsAgain, compiled),
+          warning: button.warning,
+        });
       }}
     >
       Fix this failure
     </button>
   );
   const form = shown && (
-    <section ref={dialog} role="dialog" tabIndex={-1} aria-label="Fix this failure" className="card p-4 min-w-0 break-words">
+    <section
+      ref={dialog}
+      role="dialog"
+      tabIndex={-1}
+      aria-label="Fix this failure"
+      className="card p-4 min-w-0 break-words"
+    >
       <form
         className="space-y-3 text-sm"
         onSubmit={async (event) => {
           event.preventDefault();
           if (disabled) return;
           setProblem(undefined);
-          const result = await onPress(shown.basis, { ...choice, ...(note.trim() && { note: note.trim() }) });
+          const result = await onPress(shown.basis, {
+            ...choice,
+            ...(note.trim() && { note: note.trim() }),
+          });
           if (result.ok) close();
           else setProblem(result.problems[0]?.text ?? "Could not start a fix.");
         }}
@@ -85,11 +98,20 @@ export function FailureRepair({
         <AgentModelFields client={client} label="Agent" choice={choice} onChange={setChoice} />
         <label className="block space-y-1">
           <span>Note for the agent (optional)</span>
-          <textarea className="input w-full" value={note} maxLength={16_000} onChange={(event) => setNote(event.target.value)} />
+          <textarea
+            className="input w-full"
+            value={note}
+            maxLength={16_000}
+            onChange={(event) => setNote(event.target.value)}
+          />
         </label>
         {problem ? <p role="alert">{showHiddenChars(problem)}</p> : null}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" className="btn btn-primary min-h-11" disabled={disabled || !choice.agent}>
+          <button
+            type="submit"
+            className="btn btn-primary min-h-11"
+            disabled={disabled || !choice.agent}
+          >
             Start fix
           </button>
           <button type="button" className="btn min-h-11" onClick={close}>

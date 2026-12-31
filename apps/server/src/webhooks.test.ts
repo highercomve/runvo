@@ -5,7 +5,15 @@ import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Operations } from "@runvo/api";
-import { type Action, id, type ProjectId, pipelineText, type Result, type RunEvent, webhookEndings } from "@runvo/core";
+import {
+  type Action,
+  id,
+  type ProjectId,
+  pipelineText,
+  type Result,
+  type RunEvent,
+  webhookEndings,
+} from "@runvo/core";
 import { createStore, openStore, openVault } from "@runvo/db";
 import { fakeBackend, fakeClock, fakeFiles, fakeLogs, fakeStore } from "@runvo/fakes";
 import { makeServices } from "@runvo/services";
@@ -15,26 +23,57 @@ const value = <T>(result: Result<T>) => {
   if (!result.ok) throw new Error(result.problems.map(({ text }) => text).join(" "));
   return result.value;
 };
-const local = { listener: "local" as const, address: "http://localhost:8080", port: 8080, hostname: "127.0.0.1" };
-const privateWeb = { listener: "private" as const, address: "https://runvo.example", port: 8081, hostname: "127.0.0.1" };
+
+const local = {
+  listener: "local" as const,
+  address: "http://localhost:8080",
+  port: 8080,
+  hostname: "127.0.0.1",
+};
+
+const privateWeb = {
+  listener: "private" as const,
+  address: "https://runvo.example",
+  port: 8081,
+  hostname: "127.0.0.1",
+};
 setDefaultTimeout(90_000);
+
 const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const clean of cleanups.splice(0).reverse()) await clean();
 });
 
-async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePrivate?: boolean; disk?: boolean; resolveHost?: (host: string) => Promise<string[]> } = {}) {
+async function fixture({
+  usePrivate = true,
+  disk = false,
+  resolveHost,
+}: {
+  usePrivate?: boolean;
+  disk?: boolean;
+  resolveHost?: (host: string) => Promise<string[]>;
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), "runvo-webhook-"));
   const file = join(root, "app.db");
   const clock = fakeClock();
   const webhooks = runWebhooks(usePrivate ? [local, privateWeb] : [local], resolveHost);
-  const received: { raw: string; signature?: string | string[]; method?: string; contentType?: string }[] = [];
+  const received: {
+    raw: string;
+    signature?: string | string[];
+    method?: string;
+    contentType?: string;
+  }[] = [];
   let reply = 204;
   let held: ServerResponse | undefined;
   const server = createServer(async (req, res) => {
     const chunks: Uint8Array[] = [];
     for await (const chunk of req) chunks.push(chunk);
-    received.push({ raw: Buffer.concat(chunks).toString(), signature: req.headers["x-runvo-signature"], method: req.method, contentType: req.headers["content-type"] });
+    received.push({
+      raw: Buffer.concat(chunks).toString(),
+      signature: req.headers["x-runvo-signature"],
+      method: req.method,
+      contentType: req.headers["content-type"],
+    });
     if (!reply) return req.socket.destroy();
     if (reply === -1) {
       held = res;
@@ -63,13 +102,32 @@ async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePr
     store.close();
     rmSync(root, { recursive: true, force: true });
   });
-  const { cookie } = value(await services.people.open({ code: services.people.setUpCode() ?? "", password: randomUUID(), name: "Owner" }, "local", "127.0.0.1"));
+  const { cookie } = value(
+    await services.people.open(
+      { code: services.people.setUpCode() ?? "", password: randomUUID(), name: "Owner" },
+      "local",
+      "127.0.0.1",
+    ),
+  );
   const caller = value(services.people.callerOf({ cookie, write: false }, "local"));
   const visitor = { caller, session: cookie, listener: "local" as const, address: "127.0.0.1" };
-  const call = <A extends Action>(action: A, input: Operations[A]["in"], request = id<"request">().parse(clock.newId())) => services.door.handle(visitor, action, input, request);
+  const call = <A extends Action>(
+    action: A,
+    input: Operations[A]["in"],
+    request = id<"request">().parse(clock.newId()),
+  ) => services.door.handle(visitor, action, input, request);
   const { id: project } = value(await call("project.save", { name: "Release" }));
   const list = async () => value(await call("notification.webhook_list", { project })).addresses;
-  const defaults = { project, address, name: "Monitor", ownNetwork: true, pipelines: "all" as const, endings: [...webhookEndings], waits: true, sign: false };
+  const defaults = {
+    project,
+    address,
+    name: "Monitor",
+    ownNetwork: true,
+    pipelines: "all" as const,
+    endings: [...webhookEndings],
+    waits: true,
+    sign: false,
+  };
   const save = async (changes: Partial<Operations["notification.webhook_save"]["in"]> = {}) => {
     const created = value(await call("notification.webhook_save", { ...defaults, ...changes }));
     const row = (await list()).at(-1);
@@ -77,16 +135,36 @@ async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePr
     return { ...row, ...created };
   };
   function pipeline(step: string, name = "Build", forProject: ProjectId = project, settings = "") {
-    const compiled = value(pipelineText.compile(value(pipelineText.read(`version: 1\nname: ${name}\n${settings}steps:\n  - { id: build, ${step} }\n`))));
+    const compiled = value(
+      pipelineText.compile(
+        value(
+          pipelineText.read(
+            `version: 1\nname: ${name}\n${settings}steps:\n  - { id: build, ${step} }\n`,
+          ),
+        ),
+      ),
+    );
     const pipeline = id<"pipeline">().parse(clock.newId());
-    store.change((tx) => tx.table("pipelines").add({ id: pipeline, project: forProject, name, on: true, version: 1 }));
+    store.change((tx) =>
+      tx.table("pipelines").add({ id: pipeline, project: forProject, name, on: true, version: 1 }),
+    );
     return {
       pipeline,
       launch() {
         const run = store.change((tx) => {
           const startKey = clock.newId();
           const origin = { starter: "owner" as const, code: { none: true as const }, text: [] };
-          tx.table("start_requests").add({ id: startKey, pipeline, version: 1, inputs: {}, by: caller.actor, startKey, origin, state: "checking", at: clock.now() });
+          tx.table("start_requests").add({
+            id: startKey,
+            pipeline,
+            version: 1,
+            inputs: {},
+            by: caller.actor,
+            startKey,
+            origin,
+            state: "checking",
+            at: clock.now(),
+          });
           const run = services.runs.create(
             tx,
             {
@@ -109,10 +187,16 @@ async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePr
       },
     };
   }
-  const apply = (run: ReturnType<ReturnType<typeof pipeline>["launch"]>["run"], event: RunEvent) => store.change((tx) => value(services.runs.apply(tx, run, event)));
+  const apply = (run: ReturnType<ReturnType<typeof pipeline>["launch"]>["run"], event: RunEvent) =>
+    store.change((tx) => value(services.runs.apply(tx, run, event)));
   const standby = async () => {
     await worker?.stop();
-    store.change((tx) => tx.table("settings").add({ id: "standby", value: { backupAt: clock.now(), originals: ["other"], interrupted: 0 } }));
+    store.change((tx) =>
+      tx.table("settings").add({
+        id: "standby",
+        value: { backupAt: clock.now(), originals: ["other"], interrupted: 0 },
+      }),
+    );
     services = open();
   };
   return {
@@ -182,8 +266,15 @@ async function fixture({ usePrivate = true, disk = false, resolveHost }: { usePr
 test("the owner can save five sealed addresses, see only the mask and signature once, and manage them through audited actions", async () => {
   const f = await fixture({ usePrivate: false, disk: true });
   const request = id<"request">().parse(f.clock.newId());
-  const settings = { ...f.defaults, address: f.address.replace("127.0.0.1", "localhost"), sign: true };
-  const [first, duplicate] = await Promise.all([f.call("notification.webhook_save", settings, request), f.call("notification.webhook_save", settings, request)]);
+  const settings = {
+    ...f.defaults,
+    address: f.address.replace("127.0.0.1", "localhost"),
+    sign: true,
+  };
+  const [first, duplicate] = await Promise.all([
+    f.call("notification.webhook_save", settings, request),
+    f.call("notification.webhook_save", settings, request),
+  ]);
   const { signingSecret } = value(first);
   if (!signingSecret) throw new Error("Signing secret missing.");
   expect(value(duplicate)).toEqual({});
@@ -205,10 +296,21 @@ test("the owner can save five sealed addresses, see only the mask and signature 
   expect(f.filesContain(settings.address)).toBe(false);
   expect(f.filesContain(new URL(f.address).search.slice(1))).toBe(false);
   expect(f.filesContain(signingSecret)).toBe(false);
-  const { key } = value(await f.call("person.make_key", { name: "CLI", may: "read_and_run", projects: "all" }));
+  const { key } = value(
+    await f.call("person.make_key", { name: "CLI", may: "read_and_run", projects: "all" }),
+  );
   const caller = value(f.services.people.callerByKey(key, "local", "127.0.0.1"));
   const cli = { caller, listener: "local" as const, address: "127.0.0.1" };
-  expect((await f.services.door.handle(cli, "notification.webhook_save", settings, id<"request">().parse(f.clock.newId()))).ok).toBe(false);
+  expect(
+    (
+      await f.services.door.handle(
+        cli,
+        "notification.webhook_save",
+        settings,
+        id<"request">().parse(f.clock.newId()),
+      )
+    ).ok,
+  ).toBe(false);
 
   value(await f.call("notification.webhook_test", { project: f.project, id: row.id }));
   f.work();
@@ -217,7 +319,10 @@ test("the owner can save five sealed addresses, see only the mask and signature 
   if (!sent) throw new Error("No delivery.");
   expect(sent.method).toBe("POST");
   expect(sent.contentType).toBe("application/json");
-  expect(sent.signature === `sha256=${createHmac("sha256", signingSecret).update(sent.raw).digest("hex")}`).toBe(true);
+  expect(
+    sent.signature ===
+      `sha256=${createHmac("sha256", signingSecret).update(sent.raw).digest("hex")}`,
+  ).toBe(true);
   expect(JSON.parse(sent.raw)).toEqual({
     id: expect.any(String),
     event: "test",
@@ -232,31 +337,69 @@ test("the owner can save five sealed addresses, see only the mask and signature 
   for (let i = 0; i < 4; i++) await f.save({ name: `Monitor ${i + 2}` });
   expect((await f.call("notification.webhook_save", f.defaults)).ok).toBe(false);
   value(await f.call("notification.webhook_switch", { project: f.project, id: row.id, on: false }));
-  expect((await f.call("notification.webhook_test", { project: f.project, id: row.id })).ok).toBe(false);
+  expect((await f.call("notification.webhook_test", { project: f.project, id: row.id })).ok).toBe(
+    false,
+  );
   value(await f.call("notification.webhook_delete", { project: f.project, id: row.id }));
   expect(await f.list()).toHaveLength(4);
   const audit = value(await f.call("system.audit", {})).items;
-  expect(audit.map((entry) => entry.action)).toEqual(expect.arrayContaining(["notification.webhook_save", "notification.webhook_switch", "notification.webhook_delete", "notification.webhook_test"]));
+  expect(audit.map((entry) => entry.action)).toEqual(
+    expect.arrayContaining([
+      "notification.webhook_save",
+      "notification.webhook_switch",
+      "notification.webhook_delete",
+      "notification.webhook_test",
+    ]),
+  );
   expect(JSON.stringify(audit).includes(f.address)).toBe(false);
 });
 
 test("private, loopback, link-local and Runvo addresses are refused, including DNS names and IPv4-mapped IPv6", async () => {
   const transport = runWebhooks([local, privateWeb]);
-  for (const url of ["https://localhost", "https://127.0.0.1", "https://10.2.3.4", "https://169.254.1.1", "https://[::ffff:127.0.0.1]", "https://[fe80::1]", "http://8.8.8.8"]) {
+  for (const url of [
+    "https://localhost",
+    "https://127.0.0.1",
+    "https://10.2.3.4",
+    "https://169.254.1.1",
+    "https://[::ffff:127.0.0.1]",
+    "https://[fe80::1]",
+    "http://8.8.8.8",
+  ]) {
     expect(await transport.valid(new URL(url), false)).toBe(false);
   }
   expect(await transport.valid(new URL("https://localhost:8443"), true)).toBe(true);
   expect(await transport.valid(new URL("http://8.8.8.8"), true)).toBe(false);
   expect(await transport.valid(new URL("http://localhost:0"), true)).toBe(false);
-  for (const url of ["http://localhost:8080/api/live", "http://127.0.0.1:8080", "http://[::ffff:127.0.0.1]:8081", "https://runvo.example./runs/one"]) {
+  for (const url of [
+    "http://localhost:8080/api/live",
+    "http://127.0.0.1:8080",
+    "http://[::ffff:127.0.0.1]:8081",
+    "https://runvo.example./runs/one",
+  ]) {
     expect(await transport.valid(new URL(url), true)).toBe(false);
   }
   const f = await fixture();
-  expect((await f.call("notification.webhook_save", { ...f.defaults, address: f.address.replace("http://127.0.0.1", "https://localhost"), ownNetwork: false })).ok).toBe(false);
+  expect(
+    (
+      await f.call("notification.webhook_save", {
+        ...f.defaults,
+        address: f.address.replace("http://127.0.0.1", "https://localhost"),
+        ownNetwork: false,
+      })
+    ).ok,
+  ).toBe(false);
   const status = await transport.send(
     new URL(f.address.replace("http://127.0.0.1", "https://localhost")),
     false,
-    { id: f.clock.newId(), event: "test", run: null, pipeline: null, project: "Release", state: "test", at: f.clock.now() },
+    {
+      id: f.clock.newId(),
+      event: "test",
+      run: null,
+      pipeline: null,
+      project: "Release",
+      state: "test",
+      at: f.clock.now(),
+    },
     f.project,
     undefined,
     () => true,
@@ -322,7 +465,9 @@ test("a retry uses the checked address after a different address for the same na
 
 test("a different DNS name for Runvo's advertised address is refused", async () => {
   const transport = runWebhooks([local, privateWeb], async () => ["192.168.23.5"]);
-  expect(await transport.valid(new URL("https://a-different-name.invalid/receiver"), true)).toBe(false);
+  expect(await transport.valid(new URL("https://a-different-name.invalid/receiver"), true)).toBe(
+    false,
+  );
 });
 
 test("editing filters and names preserves an in-flight result and its scheduled retry", async () => {
@@ -335,14 +480,35 @@ test("editing filters and names preserves an in-flight result and its scheduled 
   f.response(-1);
   f.work();
   await f.saw(1);
-  value(await f.call("notification.webhook_save", { ...settings, id: row.id, name: "Renamed", waits: false, endings: ["stopped"] }));
+  value(
+    await f.call("notification.webhook_save", {
+      ...settings,
+      id: row.id,
+      name: "Renamed",
+      waits: false,
+      endings: ["stopped"],
+    }),
+  );
   f.finishResponse(503);
   const last = await f.last();
   expect(last).toMatchObject({ status: 503, retryAt: expect.any(Number) });
-  value(await f.call("notification.webhook_save", { ...settings, id: row.id, name: "Renamed again", waits: false, endings: ["stopped"] }));
+  value(
+    await f.call("notification.webhook_save", {
+      ...settings,
+      id: row.id,
+      name: "Renamed again",
+      waits: false,
+      endings: ["stopped"],
+    }),
+  );
   expect((await f.list())[0]?.last).toEqual(last);
   const second = p.launch();
-  f.apply(second.run, { is: "refused", attempt: second.attempt, reason: "Failed again", again: false });
+  f.apply(second.run, {
+    is: "refused",
+    attempt: second.attempt,
+    reason: "Failed again",
+    again: false,
+  });
   f.response(204);
   f.clock.pass(10_000);
   await f.saw(2);
@@ -356,56 +522,105 @@ test("an unrecoverable restored address asks the owner to enter it again", async
     const table = tx.table("projects");
     const project = table.get(f.project);
     if (!project?.webhooks) throw new Error("Address missing.");
-    table.replace(project, { ...project, webhooks: project.webhooks.map((entry) => ({ ...entry, on: false, sealed: "" })) });
+    table.replace(project, {
+      ...project,
+      webhooks: project.webhooks.map((entry) => ({ ...entry, on: false, sealed: "" })),
+    });
   });
   const { address: _, ...settings } = f.defaults;
   const result = await f.call("notification.webhook_save", { ...settings, id: row.id });
-  expect(result).toMatchObject({ ok: false, problems: [{ text: "Runvo can't open this address. Enter it again." }] });
+  expect(result).toMatchObject({
+    ok: false,
+    problems: [{ text: "Runvo can't open this address. Enter it again." }],
+  });
   await f.save({ id: row.id });
 });
 
 test("continuing past a last failed step announces success once even when another run holds the key", async () => {
   const f = await fixture();
   await f.save({ endings: ["succeeded"], waits: false });
-  const p = f.pipeline("type: script, run: 'exit 1', image: alpine", "Build", f.project, "concurrency: { key: shared, on_conflict: queue }\n");
+  const p = f.pipeline(
+    "type: script, run: 'exit 1', image: alpine",
+    "Build",
+    f.project,
+    "concurrency: { key: shared, on_conflict: queue }\n",
+  );
   const first = p.launch();
   f.apply(first.run, { is: "refused", attempt: first.attempt, reason: "Failed", again: false });
   const holder = p.launch();
   const before = value(await f.call("run.get", { id: first.run }));
-  value(await f.call("run.press", { id: first.run, step: "build", button: "continue_anyway", basis: before.basis }));
+  value(
+    await f.call("run.press", {
+      id: first.run,
+      step: "build",
+      button: "continue_anyway",
+      basis: before.basis,
+    }),
+  );
   f.apply(holder.run, { is: "refused", attempt: holder.attempt, reason: "Failed", again: false });
   f.work();
   await f.saw(1);
   await f.last();
   f.clock.pass(60_000);
   await Bun.sleep(30);
-  expect(f.received.map(({ raw }) => JSON.parse(raw))).toEqual([expect.objectContaining({ run: first.run, state: "succeeded" })]);
+  expect(f.received.map(({ raw }) => JSON.parse(raw))).toEqual([
+    expect.objectContaining({ run: first.run, state: "succeeded" }),
+  ]);
 });
 
 test("an approval announces a wait while an automatic quota pause does not", async () => {
   const f = await fixture();
   await f.save({ endings: [], waits: true });
-  f.store.change((tx) => tx.table("logins").add({ id: id<"login">().parse(f.clock.newId()), agent: "claude", folder: "test-login" }));
-  const agent = f.pipeline("type: agent, agent: claude, prompt: Review the result", "Agent").launch();
+  f.store.change((tx) =>
+    tx
+      .table("logins")
+      .add({ id: id<"login">().parse(f.clock.newId()), agent: "claude", folder: "test-login" }),
+  );
+  const agent = f
+    .pipeline("type: agent, agent: claude, prompt: Review the result", "Agent")
+    .launch();
   const attempt = () => f.store.read((tx) => tx.table("runs").get(agent.run)?.facts.attempts[0]);
   const launchVersion = attempt()?.launchVersion;
   if (launchVersion === undefined) throw new Error("Agent did not launch.");
-  f.apply(agent.run, { is: "agent", attempt: agent.attempt, launchVersion, event: { is: "spool", event: { is: "ready", number: 1, at: 0, session: "saved" } } });
-  const message = attempt()?.agent?.command?.wire.id;
-  if (!message) throw new Error("Agent prompt missing.");
-  f.apply(agent.run, { is: "agent", attempt: agent.attempt, launchVersion, event: { is: "spool", event: { is: "turn_began", number: 2, at: 0, turn: 1, message } } });
   f.apply(agent.run, {
     is: "agent",
     attempt: agent.attempt,
     launchVersion,
-    event: { is: "spool", event: { is: "turn_ended", number: 3, at: 0, turn: 1, how: "quota", calls: { total: 1, open: [], failed: [] }, until: f.clock.now() + 900_000 } },
+    event: { is: "spool", event: { is: "ready", number: 1, at: 0, session: "saved" } },
+  });
+  const message = attempt()?.agent?.command?.wire.id;
+  if (!message) throw new Error("Agent prompt missing.");
+  f.apply(agent.run, {
+    is: "agent",
+    attempt: agent.attempt,
+    launchVersion,
+    event: { is: "spool", event: { is: "turn_began", number: 2, at: 0, turn: 1, message } },
+  });
+  f.apply(agent.run, {
+    is: "agent",
+    attempt: agent.attempt,
+    launchVersion,
+    event: {
+      is: "spool",
+      event: {
+        is: "turn_ended",
+        number: 3,
+        at: 0,
+        turn: 1,
+        how: "quota",
+        calls: { total: 1, open: [], failed: [] },
+        until: f.clock.now() + 900_000,
+      },
+    },
   });
   const approval = f.pipeline('type: approval, message: "Please review"').launch();
   expect(value(await f.call("run.get", { id: agent.run })).state).toBe("waiting");
   f.work();
   await f.saw(1);
   await f.last();
-  expect(f.received.map(({ raw }) => JSON.parse(raw))).toEqual([expect.objectContaining({ run: approval.run, event: "run_waits" })]);
+  expect(f.received.map(({ raw }) => JSON.parse(raw))).toEqual([
+    expect.objectContaining({ run: approval.run, event: "run_waits" }),
+  ]);
 });
 
 test.each([302, 401])("an HTTP %i is final and only its status is saved", async (status) => {
@@ -426,12 +641,20 @@ test("pipeline and ending filters allow waiting and success through, and Stop ev
   const chosen = f.pipeline('type: approval, message: "Only for the app"');
   const excluded = f.pipeline('type: approval, message: "Other"', "Other");
   const failed = f.pipeline("type: script, run: 'exit 1', image: alpine", "Fail");
-  const row = await f.save({ pipelines: [chosen.pipeline, failed.pipeline], endings: ["succeeded", "stopped"] });
+  const row = await f.save({
+    pipelines: [chosen.pipeline, failed.pipeline],
+    endings: ["succeeded", "stopped"],
+  });
   const one = chosen.launch();
   excluded.launch();
   const bad = failed.launch();
   f.apply(bad.run, { is: "refused", attempt: bad.attempt, reason: "Private reason", again: false });
-  f.apply(one.run, { is: "approval_decided", attempt: one.attempt, approve: true, by: { service: "app", id: "test" } });
+  f.apply(one.run, {
+    is: "approval_decided",
+    attempt: one.attempt,
+    approve: true,
+    by: { service: "app", id: "test" },
+  });
   const stopped = chosen.launch();
   value(await f.call("system.stop_everything", {}));
   f.work();
@@ -464,7 +687,12 @@ test("failed and unclear endings are distinct", async () => {
   await f.save({ waits: false });
   const pipeline = f.pipeline("type: script, run: 'exit 1', image: alpine");
   const failed = pipeline.launch();
-  f.apply(failed.run, { is: "refused", attempt: failed.attempt, reason: "Private reason", again: false });
+  f.apply(failed.run, {
+    is: "refused",
+    attempt: failed.attempt,
+    reason: "Private reason",
+    again: false,
+  });
   const unclear = pipeline.launch();
   f.apply(unclear.run, { is: "started", attempt: unclear.attempt });
   f.apply(unclear.run, { is: "ended", attempt: unclear.attempt, ending: { known: false } });
@@ -504,7 +732,12 @@ test("a saved delivery waits through a lock, and standby or switching an address
   value(await f.call("notification.webhook_test", input));
   await f.standby();
   const ending = f.pipeline('type: approval, message: "Wait"').launch();
-  f.apply(ending.run, { is: "approval_decided", attempt: ending.attempt, approve: true, by: { service: "app", id: "test" } });
+  f.apply(ending.run, {
+    is: "approval_decided",
+    attempt: ending.attempt,
+    approve: true,
+    by: { service: "app", id: "test" },
+  });
   const queued = f.store.change((tx) => {
     const events: string[] = [];
     const now = f.clock.now();
@@ -549,7 +782,12 @@ test("entering standby during address lookup cancels the delivery without a late
   value(await f.call("notification.webhook_test", { project: f.project, id: row.id }));
   let lookedUp = false;
   duringLookup = () => {
-    f.store.change((tx) => tx.table("settings").add({ id: "standby", value: { backupAt: f.clock.now(), originals: ["other"], interrupted: 0 } }));
+    f.store.change((tx) =>
+      tx.table("settings").add({
+        id: "standby",
+        value: { backupAt: f.clock.now(), originals: ["other"], interrupted: 0 },
+      }),
+    );
     lookedUp = true;
   };
   f.work();
@@ -560,7 +798,11 @@ test("entering standby during address lookup cancels the delivery without a late
   expect(f.received).toHaveLength(0);
   const queued = f.store.change((tx) => {
     const jobs: string[] = [];
-    for (let job = tx.jobs.take(f.clock.now() + 7_200_000, 60); job; job = tx.jobs.take(f.clock.now() + 7_200_000, 60)) {
+    for (
+      let job = tx.jobs.take(f.clock.now() + 7_200_000, 60);
+      job;
+      job = tx.jobs.take(f.clock.now() + 7_200_000, 60)
+    ) {
       jobs.push(job.job.do);
       tx.jobs.done(job.id, job.lease);
     }
@@ -577,7 +819,15 @@ test("the receiver has ten seconds even if it leaves the connection open", async
   const result = await transport.send(
     new URL(f.address),
     true,
-    { id: f.clock.newId(), event: "test", run: null, pipeline: null, project: "Release", state: "test", at: f.clock.now() },
+    {
+      id: f.clock.newId(),
+      event: "test",
+      run: null,
+      pipeline: null,
+      project: "Release",
+      state: "test",
+      at: f.clock.now(),
+    },
     f.project,
     undefined,
     () => true,
@@ -625,7 +875,12 @@ test("a process killed at the run commit leaves one webhook for the next process
   });
   f.work();
   await f.saw(1);
-  expect(JSON.parse(f.received[0]?.raw ?? "{}")).toMatchObject({ id: expect.any(String), event: "run_ended", state: "stopped", run });
+  expect(JSON.parse(f.received[0]?.raw ?? "{}")).toMatchObject({
+    id: expect.any(String),
+    event: "run_ended",
+    state: "stopped",
+    run,
+  });
   f.clock.pass(7_200_000);
   await Bun.sleep(25);
   expect(f.received).toHaveLength(1);

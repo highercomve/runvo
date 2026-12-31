@@ -16,7 +16,15 @@ import {
   reached,
   stepFooter,
 } from "@runvo/core";
-import { type Mask, type Ports, type ReadTx, type Row, RUNNER_PROTOCOL_VERSION, type Taken, type Tx } from "@runvo/ports";
+import {
+  type Mask,
+  type Ports,
+  type ReadTx,
+  type Row,
+  RUNNER_PROTOCOL_VERSION,
+  type Taken,
+  type Tx,
+} from "@runvo/ports";
 import { outputFits } from "../agents/schema";
 import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
 import type { Services } from "../interfaces";
@@ -32,18 +40,43 @@ import { sendWebhook } from "../notifications/webhooks";
 import { sendAllowedImages } from "../pipelines";
 import { syncHook } from "../projects/setup/webhook";
 import { DAY_MS, isPinned, syncPins, tidyUp } from "../retention";
-import { activeSharedExecutions, launchSkills, pruneSkillRevisions, SHARED_SKILLS_USED, skillSnapshot } from "../skills";
+import {
+  activeSharedExecutions,
+  launchSkills,
+  pruneSkillRevisions,
+  SHARED_SKILLS_USED,
+  skillSnapshot,
+} from "../skills";
 import { signInEnded } from "../system";
 import { beginRetentionHold, isBackupHoldActive } from "../system/backup";
 import { endToolCheck } from "../tools";
 import { toolImageCheckPrefix } from "../tools/definitions";
 import { checkRenewedTools, toolForStep, toolStillAllowed, waitForTool } from "../tools/step";
 import { dispatchRun } from "../triggers/run";
-import { agentLimit, apply, type ExecutionFacts, executionOf, hasSlot, lastThatRan, mark, readyLogin, scriptLimit, startWaiting, unfinishedRuns } from "./change";
+import {
+  agentLimit,
+  apply,
+  type ExecutionFacts,
+  executionOf,
+  hasSlot,
+  lastThatRan,
+  mark,
+  readyLogin,
+  scriptLimit,
+  startWaiting,
+  unfinishedRuns,
+} from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
 import { launchSpec, reuseCandidates } from "./launch";
-import { allowsAgentLogin, approvalLoginChanged, pickAfterQuota, pickForAttempt, quotaLogins, refreshPickUsage } from "./modelPick";
+import {
+  allowsAgentLogin,
+  approvalLoginChanged,
+  pickAfterQuota,
+  pickForAttempt,
+  quotaLogins,
+  refreshPickUsage,
+} from "./modelPick";
 
 function* outputAddresses(output: string): Iterable<string> {
   let value: unknown = output.trim();
@@ -73,8 +106,12 @@ function publicChange(tx: ReadTx, mask: Mask, text: string): string | undefined 
 
 const TICK = 500;
 const LEASE_SECONDS = 10;
-/** Places for jobs that ask the runner for something that may take long. All others are worked on at once, so nothing holds up a Stop. */
+/**
+ * Places for jobs that ask the runner for something that may take long. All others are worked on at
+ * once, so nothing holds up a Stop.
+ */
 const PLACES = 50;
+
 const AT_ONCE: Taken["job"]["do"][] = [
   "chat_work",
   "push",
@@ -101,10 +138,15 @@ const AT_ONCE: Taken["job"]["do"][] = [
   "agent_stop",
   "agent_check_output",
 ];
+
 const RECONCILE = 60_000;
 const SOON = 1000;
-/** One kept copy goes each time while the disk is in an emergency, and the disk is measured in between. */
+/**
+ * One kept copy goes each time while the disk is in an emergency, and the disk is measured in
+ * between.
+ */
 const DISK_TIDY_EVERY = 60_000;
+
 const REFUSED = {
   old_epoch: "This step was started again meanwhile.",
   blocked: "This step may not start any more.",
@@ -120,13 +162,32 @@ const REFUSED = {
   tool_image_pending: "The runner is receiving approval for this tool image.",
   tool_unavailable: "Update the Runvo runner to use the GitLab CLI.",
 };
+
 type Step = { run: Row<"runs">; attempt: Attempt; execution?: Row<"executions"> };
+
 /** A job that is being worked on. `done` ends it together with what it changes. */
-type Task = { done(work?: (tx: Tx) => void): void; again(milliseconds: number, work?: (tx: Tx) => void): void };
-type StepJob = Exclude<RunJob["do"], "look_again" | "pick_model" | "quota_pick" | "expire_resume" | "expire_approval" | "publish" | AgentJob["do"]>;
+type Task = {
+  done(work?: (tx: Tx) => void): void;
+  again(milliseconds: number, work?: (tx: Tx) => void): void;
+};
+
+type StepJob = Exclude<
+  RunJob["do"],
+  | "look_again"
+  | "pick_model"
+  | "quota_pick"
+  | "expire_resume"
+  | "expire_approval"
+  | "publish"
+  | AgentJob["do"]
+>;
+
 type AgentWork = Extract<RunJob, { do: AgentJob["do"] }>;
 
-/** Turns saved jobs into requests to the runner, and what comes back into events. Every request may be repeated. */
+/**
+ * Turns saved jobs into requests to the runner, and what comes back into events. Every request may
+ * be repeated.
+ */
 export function makeWork(ports: Ports, all: () => Services) {
   const { store, files, backend, clock } = ports;
   const theirs = jobsOfServices(ports);
@@ -147,7 +208,11 @@ export function makeWork(ports: Ports, all: () => Services) {
     const row = tx.table("executions").get(execution);
     const current = tx.table("runs").get(run.id);
     if (row && current && Object.keys(candidates).length) {
-      mark(tx, execution, { reuseCandidates: [...new Set([...(row.reuseCandidates ?? []), ...Object.values(candidates)])] });
+      mark(tx, execution, {
+        reuseCandidates: [
+          ...new Set([...(row.reuseCandidates ?? []), ...Object.values(candidates)]),
+        ],
+      });
       syncPins(tx, current);
     }
     return candidates;
@@ -164,7 +229,8 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   async function launch({ run, attempt, execution }: Step, task: Task, launchVersion?: number) {
     if (!execution || attempt.state !== "starting" || attempt.stopRequested) return task.done();
-    const allowed = () => life.ready && all().system.locked() === undefined && !all().system.standby();
+    const allowed = () =>
+      life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed()) return task.again(SOON);
     const spec = store.read((tx) => launchSpec(tx, run, attempt, execution, ports.agents));
     if (spec === "wait") return task.again(SOON);
@@ -181,12 +247,21 @@ export function makeWork(ports: Ports, all: () => Services) {
           notStarted: again ? reason : undefined,
           ...(!again && { disposition: "dropped" }),
         });
-        apply(tx, clock, run.id, { is: "refused", attempt: attempt.id, reason, again, ...(launchVersion !== undefined && { launchVersion }) });
+        apply(tx, clock, run.id, {
+          is: "refused",
+          attempt: attempt.id,
+          reason,
+          again,
+          ...(launchVersion !== undefined && { launchVersion }),
+        });
       });
     const admitted = (facts: ExecutionFacts) => {
       task.done((tx) => {
         // Only noted as accepted. `follow` looks for itself.
-        mark(tx, execution.id, { facts: { ...facts, state: "possibly_started" }, notStarted: undefined });
+        mark(tx, execution.id, {
+          facts: { ...facts, state: "possibly_started" },
+          notStarted: undefined,
+        });
         apply(tx, clock, run.id, { is: "admitted", attempt: attempt.id });
       });
       void follow(execution.id);
@@ -194,44 +269,88 @@ export function makeWork(ports: Ports, all: () => Services) {
     /** Read again: a Stop or a new round may have come while the runner answered. */
     const stillWanted = () => {
       const now = find(run.id, attempt.id)?.attempt;
-      return now?.state === "starting" && !now.stopRequested && now.launchVersion === attempt.launchVersion;
+      return (
+        now?.state === "starting" &&
+        !now.stopRequested &&
+        now.launchVersion === attempt.launchVersion
+      );
     };
     const accepted = async (facts?: ExecutionFacts) => {
       if (facts?.cleaned && stillWanted()) {
         await all().system.lock(CLEANED);
         return task.done((tx) => {
-          mark(tx, execution.id, { logOver: true, logMissing: GAP, cleaned: true, end: clock.now() });
-          apply(tx, clock, run.id, { is: "ended", attempt: attempt.id, ending: { known: false }, powerCut: true });
+          mark(tx, execution.id, {
+            logOver: true,
+            logMissing: GAP,
+            cleaned: true,
+            end: clock.now(),
+          });
+          apply(tx, clock, run.id, {
+            is: "ended",
+            attempt: attempt.id,
+            ending: { known: false },
+            powerCut: true,
+          });
         });
       }
-      admitted(facts ?? { execution: execution.id, state: "possibly_started", log: 0, result: "none", spool: 0 });
+      admitted(
+        facts ?? {
+          execution: execution.id,
+          state: "possibly_started",
+          log: 0,
+          result: "none",
+          spool: 0,
+        },
+      );
     };
     if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
     // Save the full task before launch so a replacement conversation gets the same evidence.
     const prompt = attempt.agent?.messages.find(({ kind }) => kind === "prompt");
     if (entry?.repair && prompt && !prompt.text.endsWith(REPAIR_EVIDENCE_END)) {
       const input = await repairInput(ports, run, entry.repair);
-      if (!input.ok) return refused(input.problems[0]?.text ?? "Could not fill in the fix instructions.", false);
+      if (!input.ok)
+        return refused(input.problems[0]?.text ?? "Could not fill in the fix instructions.", false);
       return task.again(0, (tx) => {
         const table = tx.table("runs");
         const row = table.get(run.id);
         const current = row?.facts.attempts.find(({ id }) => id === attempt.id);
         const message = current?.agent?.messages.find(({ id }) => id === prompt.id);
-        if (!row || current?.state !== "starting" || current.stopRequested || current.launchVersion !== attempt.launchVersion || message?.text !== prompt.text) return;
+        if (
+          !row ||
+          current?.state !== "starting" ||
+          current.stopRequested ||
+          current.launchVersion !== attempt.launchVersion ||
+          message?.text !== prompt.text
+        )
+          return;
         table.replace(row, {
           ...row,
           facts: {
             ...row.facts,
             attempts: row.facts.attempts.map((item) =>
               item.id === current.id && item.agent
-                ? { ...item, agent: { ...item.agent, messages: item.agent.messages.map((saved) => (saved.id === prompt.id ? { ...saved, text: `${saved.text}\n\n${input.value}` } : saved)) } }
+                ? {
+                    ...item,
+                    agent: {
+                      ...item.agent,
+                      messages: item.agent.messages.map((saved) =>
+                        saved.id === prompt.id
+                          ? { ...saved, text: `${saved.text}\n\n${input.value}` }
+                          : saved,
+                      ),
+                    },
+                  }
                 : item,
             ),
           },
         });
       });
     }
-    if (run.trust === "untrusted" && (step?.type !== "script" || step.secrets?.length || step.tools?.length || execution.login)) return refused("This step cannot run from outside.", false);
+    if (
+      run.trust === "untrusted" &&
+      (step?.type !== "script" || step.secrets?.length || step.tools?.length || execution.login)
+    )
+      return refused("This step cannot run from outside.", false);
     const tool = await prepareTool(run, attempt, execution);
     if (tool === "wait") return task.again(3000);
     if (!tool.ok) {
@@ -247,26 +366,47 @@ export function makeWork(ports: Ports, all: () => Services) {
         .table("runs")
         .get(run.id)
         ?.facts.attempts.find((entry) => entry.id === attempt.id);
-      if (!current || now?.state !== "starting" || now.stopRequested || now.launchVersion !== attempt.launchVersion) return "skip" as const;
+      if (
+        !current ||
+        now?.state !== "starting" ||
+        now.stopRequested ||
+        now.launchVersion !== attempt.launchVersion
+      )
+        return "skip" as const;
       const login = current.agent ? readyLogin(tx, current.agent) : undefined;
       if (approvalLoginChanged(tx, run)) return "approval" as const;
-      if (current.agent && (run.trust === "untrusted" || ((current.login || login) && !allowsAgentLogin(run, login ?? current.login)))) return "approval" as const;
+      if (
+        current.agent &&
+        (run.trust === "untrusted" ||
+          ((current.login || login) && !allowsAgentLogin(run, login ?? current.login)))
+      )
+        return "approval" as const;
       if (current.slotAt !== undefined || current.facts !== undefined) return "proceed" as const;
       if (selected?.some((tool) => !toolStillAllowed(tx, run, tool))) return "recheck" as const;
       if (!hasSlot(tx, current)) return "wait" as const;
       // Keep the slot, login, skills and secret references stable on retries.
-      const chosen = all().connections.forStep(tx, run.project, (step?.type !== "approval" && step?.secrets) || [], run.trust);
+      const chosen = all().connections.forStep(
+        tx,
+        run.project,
+        (step?.type !== "approval" && step?.secrets) || [],
+        run.trust,
+      );
       if (!chosen.ok) return chosen;
       if (chosen.value.length) mark(tx, current.id, { secretRefs: chosen.value });
       const prior = current.agent && lastThatRan(tx, attempt.id);
       // An older execution without this field started with no skills.
-      const skills = current.agent && (prior ? (prior.skills ?? { hash: "", entries: [] }) : skillSnapshot(tx));
+      const skills =
+        current.agent && (prior ? (prior.skills ?? { hash: "", entries: [] }) : skillSnapshot(tx));
       const remember = step?.type === "agent" && maySuggest(step.knowledge, run.trust);
       if (skills && skills.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) {
         tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       }
       const footer = selected?.some(({ definition }) => !definition)
-        ? stepFooter(tx.table("projects").get(run.project)?.footer, { pipeline: run.facts.compiled.pipeline.name, step: attempt.step, run: run.id })
+        ? stepFooter(tx.table("projects").get(run.project)?.footer, {
+            pipeline: run.facts.compiled.pipeline.name,
+            step: attempt.step,
+            run: run.id,
+          })
         : undefined;
       mark(tx, current.id, {
         footer,
@@ -281,27 +421,55 @@ export function makeWork(ports: Ports, all: () => Services) {
     });
     if (slot === "recheck") return task.again(SOON);
     if (slot === "approval") return refused("This agent login needs approval.", false);
-    if (slot === "skip") return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
+    if (slot === "skip")
+      return task.done((tx) => mark(tx, execution.id, { waitReason: undefined }));
     // The job ends here: whatever frees a slot adds it again.
-    if (slot === "wait") return task.done((tx) => mark(tx, execution.id, { waitReason: waitReason(tx, execution), ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }) }));
-    if (typeof slot === "object") return refused(slot.problems[0]?.text ?? "A secret of this step can't be used.", false);
+    if (slot === "wait")
+      return task.done((tx) =>
+        mark(tx, execution.id, {
+          waitReason: waitReason(tx, execution),
+          ...(selected && { tools: selected.map((tool) => ({ ...tool, checked: false })) }),
+        }),
+      );
+    if (typeof slot === "object")
+      return refused(slot.problems[0]?.text ?? "A secret of this step can't be used.", false);
     await ports.logs.create(execution.id);
     // The connection may have broken while the log was opened.
     if (!allowed()) return task.again(SOON);
     const reading = step?.type === "agent" && step.knowledge !== "off";
     // A lost reply can leave a launch accepted with the notes already saved for it.
-    const previous = reading && (execution.slotAt !== undefined || execution.facts) ? await backend.inspect(execution.id) : undefined;
+    const previous =
+      reading && (execution.slotAt !== undefined || execution.facts)
+        ? await backend.inspect(execution.id)
+        : undefined;
     if (!allowed()) return task.again(SOON);
-    const secrets = run.trust === "untrusted" ? [] : store.read((tx) => openSecrets(tx, ports.vault, tx.table("executions").get(execution.id)?.secretRefs ?? []));
+    const secrets =
+      run.trust === "untrusted"
+        ? []
+        : store.read((tx) =>
+            openSecrets(
+              tx,
+              ports.vault,
+              tx.table("executions").get(execution.id)?.secretRefs ?? [],
+            ),
+          );
     if (!secrets) {
-      // An earlier request may have arrived although its answer was lost. After this it either runs, or never will.
+      // An earlier request may have arrived although its answer was lost. After this it either
+      // runs, or never will.
       await backend.stop(execution.id, "stopped");
       const facts = await backend.inspect(execution.id);
-      if (!facts || facts.state === "never_started") return refused(`A secret of step ${attempt.step} was deleted or switched off, or can't be opened.`, false);
+      if (!facts || facts.state === "never_started")
+        return refused(
+          `A secret of step ${attempt.step} was deleted or switched off, or can't be opened.`,
+          false,
+        );
       return admitted(facts);
     }
     if (previous) return accepted(previous);
-    if (selected && !store.read((tx) => selected.every((tool) => toolStillAllowed(tx, run, tool)))) {
+    if (
+      selected &&
+      !store.read((tx) => selected.every((tool) => toolStillAllowed(tx, run, tool)))
+    ) {
       const facts = await backend.inspect(execution.id);
       if (facts && facts.state !== "never_started") return admitted(facts);
       return refused("A tool login changed before this step could start.", true);
@@ -311,16 +479,29 @@ export function makeWork(ports: Ports, all: () => Services) {
       store.change((tx) => {
         ageKnowledge(tx, clock, run.project);
         const prior = lastThatRan(tx, attempt.id);
-        const memories = memorySnapshot(tx, run.project, prior ? (prior.memories ?? { hash: "", entries: [] }) : undefined);
-        const words = [run.facts.compiled.pipeline.name, step.id, attempt.agent?.messages.find(({ kind }) => kind === "prompt")?.text ?? step.prompt].join(" ");
+        const memories = memorySnapshot(
+          tx,
+          run.project,
+          prior ? (prior.memories ?? { hash: "", entries: [] }) : undefined,
+        );
+        const words = [
+          run.facts.compiled.pipeline.name,
+          step.id,
+          attempt.agent?.messages.find(({ kind }) => kind === "prompt")?.text ?? step.prompt,
+        ].join(" ");
         const fitting = fittingKnowledge(
           tx,
           run.project,
           words,
           memories?.entries.map(({ id }) => id),
         );
-        mark(tx, execution.id, { memories, fittingKnowledge: fitting?.fittingKnowledge, knowledgeNotes: fitting?.knowledgeNotes });
-        if (memories?.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED)) tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
+        mark(tx, execution.id, {
+          memories,
+          fittingKnowledge: fitting?.fittingKnowledge,
+          knowledgeNotes: fitting?.knowledgeNotes,
+        });
+        if (memories?.entries.length && !tx.table("settings").get(SHARED_SKILLS_USED))
+          tx.table("settings").add({ id: SHARED_SKILLS_USED, value: true });
       });
     spec.value.secrets = secrets;
     const saved = store.read((tx) => {
@@ -337,7 +518,17 @@ export function makeWork(ports: Ports, all: () => Services) {
     });
     if (run.trust !== "untrusted" && selected)
       spec.value.tools = selected.flatMap(({ tool, id, folder, host, definition }) =>
-        folder || definition ? [{ tool, ...(id && { id }), ...(folder && { folder }), ...(host && { host }), ...(definition && { definition }) }] : [],
+        folder || definition
+          ? [
+              {
+                tool,
+                ...(id && { id }),
+                ...(folder && { folder }),
+                ...(host && { host }),
+                ...(definition && { definition }),
+              },
+            ]
+          : [],
       );
     if (saved.footer && spec.value.tools.length) spec.value.footer = saved.footer;
     if (run.trust !== "untrusted" && saved.login) spec.value.login = saved.login;
@@ -345,17 +536,24 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (run.trust !== "untrusted" && saved.memories) spec.value.memories = saved.memories;
     if (spec.value.agent && saved.index) spec.value.agent.memoryIndex = saved.index;
     if (spec.value.agent && step?.type === "agent") {
-      spec.value.agent.knowledge = step.knowledge === "off" ? "off" : saved.remember ? "suggest" : "read";
+      spec.value.agent.knowledge =
+        step.knowledge === "off" ? "off" : saved.remember ? "suggest" : "read";
       if (saved.remember) spec.value.agent.remember = saved.remember;
       if (saved.notes) spec.value.agent.knowledgeNotes = saved.notes;
     }
-    if (run.trust === "run_as_trusted" && store.read((tx) => approvalLoginChanged(tx, run))) return refused("This agent login needs approval.", false);
-    if (spec.value.reuse) spec.value.reuse.candidates = store.change((tx) => pinReuse(tx, run, attempt, execution.id));
+    if (run.trust === "run_as_trusted" && store.read((tx) => approvalLoginChanged(tx, run)))
+      return refused("This agent login needs approval.", false);
+    if (spec.value.reuse)
+      spec.value.reuse.candidates = store.change((tx) => pinReuse(tx, run, attempt, execution.id));
     reached("server.launch_saved");
     const answer = await backend.launch(spec.value);
     reached("server.launch_sent");
     if (!answer.admitted) {
-      if (answer.why === "update" || answer.why === "tool_busy" || answer.why === "tool_image_pending") {
+      if (
+        answer.why === "update" ||
+        answer.why === "tool_busy" ||
+        answer.why === "tool_image_pending"
+      ) {
         return task.again(SOON, (tx) => {
           if (answer.why === "tool_busy") waitForTool(tx, clock, execution.id, answer.holder);
           mark(tx, execution.id, {
@@ -375,11 +573,15 @@ export function makeWork(ports: Ports, all: () => Services) {
           startWaiting(tx);
         });
       }
-      if (answer.why === "old_epoch" && stillWanted()) await all().system.lock("The runner knows a newer round of a step than the database.");
-      if (answer.why === "other_run" && stillWanted()) await all().system.lock("The runner knows the start of a run as another run.");
+      if (answer.why === "old_epoch" && stillWanted())
+        await all().system.lock("The runner knows a newer round of a step than the database.");
+      if (answer.why === "other_run" && stillWanted())
+        await all().system.lock("The runner knows the start of a run as another run.");
       if (answer.why === "disk_full" && clock.now() - lastDiskTidyAt >= DISK_TIDY_EVERY) {
         lastDiskTidyAt = clock.now();
-        store.change((tx) => tx.jobs.add({ key: "tidy_up_now", notBefore: clock.now(), job: { do: "tidy_up" } }));
+        store.change((tx) =>
+          tx.jobs.add({ key: "tidy_up_now", notBefore: clock.now(), job: { do: "tidy_up" } }),
+        );
       }
       return refused(REFUSED[answer.why], answer.again);
     }
@@ -387,9 +589,12 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   function waitReason(tx: ReadTx, { agent }: Row<"executions">): string {
-    if (agent === undefined) return `Waiting for a free script slot (${scriptLimit(tx)} run at a time).`;
+    if (agent === undefined)
+      return `Waiting for a free script slot (${scriptLimit(tx)} run at a time).`;
     const name = ports.agents?.facts(agent).name ?? agent;
-    return readyLogin(tx, agent) ? `Waiting for other steps with ${name} (${agentLimit(tx)} run at a time).` : `Sign in to ${name}. Then this step starts.`;
+    return readyLogin(tx, agent)
+      ? `Waiting for other steps with ${name} (${agentLimit(tx)} run at a time).`
+      : `Sign in to ${name}. Then this step starts.`;
   }
 
   async function stop({ run, attempt, execution }: Step, task: Task) {
@@ -399,16 +604,23 @@ export function makeWork(ports: Ports, all: () => Services) {
       const current = tx.table("executions").get(execution.id);
       const waitingForSlot = current && current.slotAt === undefined && current.facts === undefined;
       for (const { check } of current?.tools ?? []) if (check) endToolCheck(tx, check);
-      mark(tx, execution.id, { stopReason: "stopped", ...(waitingForSlot && { waitReason: undefined, slotAt: undefined }) });
+      mark(tx, execution.id, {
+        stopReason: "stopped",
+        ...(waitingForSlot && { waitReason: undefined, slotAt: undefined }),
+      });
       apply(tx, clock, run.id, { is: "stop_confirmed", attempt: attempt.id });
     });
     void follow(execution.id);
   }
 
-  /** From here on nothing of an earlier round of this step can start, and what runs is told to stop. */
+  /**
+   * From here on nothing of an earlier round of this step can start, and what runs is told to stop.
+   */
   async function endOldRounds({ run, attempt }: Step) {
     await backend.raise_epoch({ owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch });
-    const old = store.read((tx) => tx.table("executions").find({ run: run.id, step: attempt.step })).filter((entry) => !entry.explanation && entry.epoch < attempt.epoch && !entry.logOver);
+    const old = store
+      .read((tx) => tx.table("executions").find({ run: run.id, step: attempt.step }))
+      .filter((entry) => !entry.explanation && entry.epoch < attempt.epoch && !entry.logOver);
     for (const { id } of old) await backend.stop(id, "restarted");
     return old;
   }
@@ -437,7 +649,8 @@ export function makeWork(ports: Ports, all: () => Services) {
         }
       }
       try {
-        if ((await files.save(id, pieces())).size === size) return { text: small && new TextDecoder().decode(small) };
+        if ((await files.save(id, pieces())).size === size)
+          return { text: small && new TextDecoder().decode(small) };
       } catch (error) {
         if (!life.ready || life.connection !== connection) throw error;
       }
@@ -449,14 +662,28 @@ export function makeWork(ports: Ports, all: () => Services) {
     if (!execution.logOver) return task.again(SOON);
     const found = await backend.collect(execution.id);
     const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
-    const artifacts = found.ok ? found.value.artifacts.map((artifact) => ({ ...artifact, name: mask.text(artifact.name) })) : [];
+    const artifacts = found.ok
+      ? found.value.artifacts.map((artifact) => ({ ...artifact, name: mask.text(artifact.name) }))
+      : [];
     const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-    const reuseWithResults = run.trust !== "untrusted" && step?.type === "script" && step.reuse && found.ok && (found.value.output || artifacts.length);
-    let problem = mask === HIDE_ALL ? UNREADABLE : found.ok ? undefined : mask.text(found.problems[0]?.text ?? "The result can't be read.");
-    if (!problem && reuseWithResults) problem = "A step with reuse cannot write output or artifacts.";
+    const reuseWithResults =
+      run.trust !== "untrusted" &&
+      step?.type === "script" &&
+      step.reuse &&
+      found.ok &&
+      (found.value.output || artifacts.length);
+    let problem =
+      mask === HIDE_ALL
+        ? UNREADABLE
+        : found.ok
+          ? undefined
+          : mask.text(found.problems[0]?.text ?? "The result can't be read.");
+    if (!problem && reuseWithResults)
+      problem = "A step with reuse cannot write output or artifacts.";
     const fits = checkOutput(run, attempt, attempt.output ?? "");
     if (!problem && !fits.ok) problem = fits.problems[0]?.text;
-    const forIdea = run.trust !== "untrusted" && store.read((tx) => !!tx.table("idea_runs").get(run.id));
+    const forIdea =
+      run.trust !== "untrusted" && store.read((tx) => !!tx.table("idea_runs").get(run.id));
     const addresses = new Map<FileId, string>();
     for (const artifact of artifacts) {
       if (problem) break;
@@ -471,12 +698,34 @@ export function makeWork(ports: Ports, all: () => Services) {
     task.done((tx) => {
       const about = { run: run.id, step: attempt.step, execution: execution.id, at: clock.now() };
       if (problem) {
-        // Failed collection: note artifacts as removed and schedule tidy_up so both copies are deleted.
-        for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about, removedAt: about.at, ...(forIdea && { published: false }) });
-        if (artifacts.length > 0) tx.jobs.add({ key: "tidy_up_now", notBefore: about.at, job: { do: "tidy_up" } });
-        return void apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: problem });
+        // Failed collection: note artifacts as removed and schedule tidy_up so both copies are
+        // deleted.
+        for (const { id, name, size } of artifacts)
+          tx.table("artifacts").add({
+            id,
+            name,
+            size,
+            ...about,
+            removedAt: about.at,
+            ...(forIdea && { published: false }),
+          });
+        if (artifacts.length > 0)
+          tx.jobs.add({ key: "tidy_up_now", notBefore: about.at, job: { do: "tidy_up" } });
+        return void apply(tx, clock, run.id, {
+          is: "not_saved",
+          attempt: attempt.id,
+          reason: problem,
+        });
       }
-      for (const { id, name, size } of artifacts) tx.table("artifacts").add({ id, name, size, ...about, changeRef: addresses.get(id), ...(forIdea && { published: false }) });
+      for (const { id, name, size } of artifacts)
+        tx.table("artifacts").add({
+          id,
+          name,
+          size,
+          ...about,
+          changeRef: addresses.get(id),
+          ...(forIdea && { published: false }),
+        });
       apply(tx, clock, run.id, { is: "publishing", attempt: attempt.id });
       const file = tx
         .table("runs")
@@ -500,20 +749,38 @@ export function makeWork(ports: Ports, all: () => Services) {
     attempt: Attempt,
     file: FileId,
     execution: ExecutionId,
-    reuse: NonNullable<Extract<Awaited<ReturnType<typeof backend.publish>>, { ok: true }>["value"]["reuse"]>,
+    reuse: NonNullable<
+      Extract<Awaited<ReturnType<typeof backend.publish>>, { ok: true }>["value"]["reuse"]
+    >,
   ) {
     const at = clock.now();
     const table = tx.table("generations");
     if ("from" in reuse) {
       const source = table.get(reuse.from);
-      if (!source?.reuse || source.state !== "published") throw new Error("The reused workspace has no published record.");
+      if (!source?.reuse || source.state !== "published")
+        throw new Error("The reused workspace has no published record.");
       const { usedBy, savedAt } = source.reuse;
-      table.replace(source, { ...source, reuse: { ...source.reuse, lastUsed: at, usedBy: [...new Set([...usedBy, run.id])].slice(0, 3) } });
+      table.replace(source, {
+        ...source,
+        reuse: {
+          ...source.reuse,
+          lastUsed: at,
+          usedBy: [...new Set([...usedBy, run.id])].slice(0, 3),
+        },
+      });
       markFiles(tx, file, { layer: source.id });
-      return reuse.installed ? undefined : `Reused from ${source.run}, ${new Date(savedAt).toISOString()}`;
+      return reuse.installed
+        ? undefined
+        : `Reused from ${source.run}, ${new Date(savedAt).toISOString()}`;
     }
-    const existing = table.find({ step: attempt.step, state: "published" }).find(({ reuse: saved }) => saved?.project === run.project && saved.key === reuse.key && !saved.retired);
-    if (existing?.reuse) table.replace(existing, { ...existing, reuse: { ...existing.reuse, retired: true } });
+    const existing = table
+      .find({ step: attempt.step, state: "published" })
+      .find(
+        ({ reuse: saved }) =>
+          saved?.project === run.project && saved.key === reuse.key && !saved.retired,
+      );
+    if (existing?.reuse)
+      table.replace(existing, { ...existing, reuse: { ...existing.reuse, retired: true } });
     const layer = id<"file">().parse(execution);
     table.add({
       id: layer,
@@ -522,15 +789,32 @@ export function makeWork(ports: Ports, all: () => Services) {
       execution,
       state: "published",
       at,
-      reuse: { key: reuse.key, bytes: reuse.bytes, project: run.project, pipeline: run.pipeline, savedAt: at, lastUsed: at, usedBy: [run.id] },
+      reuse: {
+        key: reuse.key,
+        bytes: reuse.bytes,
+        project: run.project,
+        pipeline: run.pipeline,
+        savedAt: at,
+        lastUsed: at,
+        usedBy: [run.id],
+      },
     });
     markFiles(tx, file, { layer });
   }
 
   async function publish(step: Step, task: Task, tries: number) {
     const { run, attempt } = step;
-    const definition = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-    if (run.trust === "untrusted" || definition?.type !== "script" || !definition.reuse || attempt.state === "failed" || attempt.failedAfterPublish || !step.execution) {
+    const definition = run.facts.compiled.steps.find(
+      (entry) => entry.step.id === attempt.step,
+    )?.step;
+    if (
+      run.trust === "untrusted" ||
+      definition?.type !== "script" ||
+      !definition.reuse ||
+      attempt.state === "failed" ||
+      attempt.failedAfterPublish ||
+      !step.execution
+    ) {
       return publishFiles(step, task, tries);
     }
     const key = `${run.project}/${attempt.step}`;
@@ -547,7 +831,14 @@ export function makeWork(ports: Ports, all: () => Services) {
     }
   }
 
-  function recordPublishedChanges(tx: Tx, run: Row<"runs">, attempt: Attempt, execution: ExecutionId, mask?: Mask, output?: string) {
+  function recordPublishedChanges(
+    tx: Tx,
+    run: Row<"runs">,
+    attempt: Attempt,
+    execution: ExecutionId,
+    mask?: Mask,
+    output?: string,
+  ) {
     if (!tx.table("idea_runs").get(run.id)) return;
     const current = tx
       .table("runs")
@@ -555,7 +846,10 @@ export function makeWork(ports: Ports, all: () => Services) {
       ?.facts.attempts.find(({ id }) => id === attempt.id);
     if (current?.publication !== "publishing") return;
     if (run.trust === "untrusted") return;
-    const refs = mask && output ? [...outputAddresses(output)].map((text) => publicChange(tx, mask, text)) : [];
+    const refs =
+      mask && output
+        ? [...outputAddresses(output)].map((text) => publicChange(tx, mask, text))
+        : [];
     const artifacts = tx.table("artifacts");
     for (const file of artifacts.find({ run: run.id, execution })) {
       if (file.removedAt !== undefined) continue;
@@ -565,20 +859,52 @@ export function makeWork(ports: Ports, all: () => Services) {
     savePublishedChanges(tx, run.id, refs);
   }
 
-  async function publishFiles({ run, attempt, execution }: Step, task: Task, tries: number, reusable = false) {
+  async function publishFiles(
+    { run, attempt, execution }: Step,
+    task: Task,
+    tries: number,
+    reusable = false,
+  ) {
     if (attempt.publication !== "publishing") return task.done();
-    if (!execution) return task.done((tx) => void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files are missing." }));
+    if (!execution)
+      return task.done(
+        (tx) =>
+          void apply(tx, clock, run.id, {
+            is: "publish_failed",
+            attempt: attempt.id,
+            reason: "The step's files are missing.",
+          }),
+      );
     if (!execution.logOver) return task.again(SOON);
     const file = attempt.publicationFile;
     const epoch = { owner: `${run.id}/${attempt.step}`, epoch: attempt.epoch };
-    const candidates = reusable && file ? store.change((tx) => pinReuse(tx, run, attempt, execution.id)) : undefined;
-    const moved = !file ? undefined : candidates ? await backend.publish(execution.id, file, epoch, candidates) : await backend.publish(execution.id, file, epoch);
-    if (moved?.ok === false && moved.problems.some(({ code }) => code === "unavailable") && tries < 3) return task.again(5_000);
+    const candidates =
+      reusable && file ? store.change((tx) => pinReuse(tx, run, attempt, execution.id)) : undefined;
+    const moved = !file
+      ? undefined
+      : candidates
+        ? await backend.publish(execution.id, file, epoch, candidates)
+        : await backend.publish(execution.id, file, epoch);
+    if (
+      moved?.ok === false &&
+      moved.problems.some(({ code }) => code === "unavailable") &&
+      tries < 3
+    )
+      return task.again(5_000);
     reached("server.published");
     if (attempt.state === "failed") {
       task.done((tx) => {
-        if (!moved?.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: "The step's files can't be saved." });
-        markFiles(tx, file, { state: "published", hash: moved.value.hash, lower: moved.value.lower });
+        if (!moved?.ok)
+          return void apply(tx, clock, run.id, {
+            is: "publish_failed",
+            attempt: attempt.id,
+            reason: "The step's files can't be saved.",
+          });
+        markFiles(tx, file, {
+          state: "published",
+          hash: moved.value.hash,
+          lower: moved.value.lower,
+        });
         recordPublishedChanges(tx, run, attempt, execution.id);
         apply(tx, clock, run.id, { is: "saved", attempt: attempt.id, output: "", files: file });
       });
@@ -588,13 +914,36 @@ export function makeWork(ports: Ports, all: () => Services) {
     const result = moved?.ok === false ? moved : await backend.collect(execution.id);
     const mask = store.read((tx) => maskFor(tx, ports.vault, run.id));
     task.done((tx) => {
-      if (mask === HIDE_ALL) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: UNREADABLE });
-      if (!result.ok) return void apply(tx, clock, run.id, { is: "publish_failed", attempt: attempt.id, reason: mask.text(result.problems[0]?.text ?? "The files can't be saved.") });
-      markFiles(tx, file, { state: "published", ...(moved?.ok && { hash: moved.value.hash, lower: moved.value.lower }) });
+      if (mask === HIDE_ALL)
+        return void apply(tx, clock, run.id, {
+          is: "publish_failed",
+          attempt: attempt.id,
+          reason: UNREADABLE,
+        });
+      if (!result.ok)
+        return void apply(tx, clock, run.id, {
+          is: "publish_failed",
+          attempt: attempt.id,
+          reason: mask.text(result.problems[0]?.text ?? "The files can't be saved."),
+        });
+      markFiles(tx, file, {
+        state: "published",
+        ...(moved?.ok && { hash: moved.value.hash, lower: moved.value.lower }),
+      });
       const reuse = moved?.ok && moved.value.reuse;
-      const note = file && reusable && reuse ? recordReuse(tx, run, attempt, file, execution.id, reuse) : undefined;
+      const note =
+        file && reusable && reuse
+          ? recordReuse(tx, run, attempt, file, execution.id, reuse)
+          : undefined;
       const output = attempt.agent ? (attempt.output ?? "") : mask.text(result.value.output);
-      recordPublishedChanges(tx, run, attempt, execution.id, mask, attempt.agent ? attempt.output : result.value.output);
+      recordPublishedChanges(
+        tx,
+        run,
+        attempt,
+        execution.id,
+        mask,
+        attempt.agent ? attempt.output : result.value.output,
+      );
       apply(tx, clock, run.id, {
         is: "saved",
         attempt: attempt.id,
@@ -613,17 +962,32 @@ export function makeWork(ports: Ports, all: () => Services) {
     const file = attempt.publicationFile;
     const back = file && execution ? await backend.take_back(file, execution.id) : undefined;
     // Until the files are back nothing can go on with them.
-    if (back?.ok === false && !(attempt.state === "failed" && back.problems[0]?.code === "not_found")) throw new Error("the files can't be taken back");
+    if (
+      back?.ok === false &&
+      !(attempt.state === "failed" && back.problems[0]?.code === "not_found")
+    )
+      throw new Error("the files can't be taken back");
     task.done((tx) => {
       markFiles(tx, file, { state: "taken_back" });
-      apply(tx, clock, run.id, { is: "not_saved", attempt: attempt.id, reason: attempt.reason ?? "The files can't be saved." });
+      apply(tx, clock, run.id, {
+        is: "not_saved",
+        attempt: attempt.id,
+        reason: attempt.reason ?? "The files can't be saved.",
+      });
     });
   }
 
-  /** Container and network go at once, the step's own files only when Resume can't need them any more. `release_files` comes back here. */
+  /**
+   * Container and network go at once, the step's own files only when Resume can't need them any
+   * more. `release_files` comes back here.
+   */
   async function cleanUp({ run, attempt, execution }: Step, task: Task) {
-    const wanted = !attempt.filesReleased && (attempt.resumeUntil !== undefined || run.facts.attempts.some((entry) => entry.resumeFrom === attempt.id));
-    if (run.facts.spaceReleasedAt === undefined || wanted) return cleanExecution({ run, attempt, execution }, task, wanted);
+    const wanted =
+      !attempt.filesReleased &&
+      (attempt.resumeUntil !== undefined ||
+        run.facts.attempts.some((entry) => entry.resumeFrom === attempt.id));
+    if (run.facts.spaceReleasedAt === undefined || wanted)
+      return cleanExecution({ run, attempt, execution }, task, wanted);
     if (isBackupHoldActive()) return task.again(SOON);
     const release = beginRetentionHold();
     try {
@@ -636,7 +1000,12 @@ export function makeWork(ports: Ports, all: () => Services) {
   async function cleanExecution({ run, attempt, execution }: Step, task: Task, wanted: boolean) {
     if (attempt.agent) return cleanUpAgent({ run, attempt, execution }, task, wanted);
     if (!execution || execution.filesGone || (execution.cleaned && wanted)) return task.done();
-    if (!wanted && run.facts.spaceReleasedAt !== undefined && store.read((tx) => isPinned(tx, execution.id))) return task.again(RECONCILE);
+    if (
+      !wanted &&
+      run.facts.spaceReleasedAt !== undefined &&
+      store.read((tx) => isPinned(tx, execution.id))
+    )
+      return task.again(RECONCILE);
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     if (execution.facts || execution.stopReason) {
       if (!execution.logOver) return task.again(SOON);
@@ -644,23 +1013,41 @@ export function makeWork(ports: Ports, all: () => Services) {
       await backend.cleanup(execution.id, disposition, wanted ? "files" : "nothing");
     }
     task.done((tx) => {
-      mark(tx, execution.id, { cleaned: true, filesGone: !wanted, disposition, slotAt: undefined, waitReason: undefined });
+      mark(tx, execution.id, {
+        cleaned: true,
+        filesGone: !wanted,
+        disposition,
+        slotAt: undefined,
+        waitReason: undefined,
+      });
       const updated = tx.table("runs").get(run.id);
       if (updated) syncPins(tx, updated);
     });
   }
 
-  /** An agent step has an execution for each time it went on. The newest has the files and the conversation, the ones before are used up. */
+  /**
+   * An agent step has an execution for each time it went on. The newest has the files and the
+   * conversation, the ones before are used up.
+   */
   async function cleanUpAgent({ run, attempt }: Step, task: Task, wanted: boolean) {
-    const goesOn = ["pending", "starting", "running", "waiting_input", "collecting"].includes(attempt.state);
-    const { rows, newest } = store.read((tx) => ({ rows: tx.table("executions").find({ attempt: attempt.id, logOver: true }), newest: lastThatRan(tx, attempt.id)?.id }));
+    const goesOn = ["pending", "starting", "running", "waiting_input", "collecting"].includes(
+      attempt.state,
+    );
+    const { rows, newest } = store.read((tx) => ({
+      rows: tx.table("executions").find({ attempt: attempt.id, logOver: true }),
+      newest: lastThatRan(tx, attempt.id)?.id,
+    }));
     const disposition = attempt.state === "replaced" ? "dropped" : "saved";
     const done: { id: ExecutionId; keep: boolean }[] = [];
     let pinned = false;
     for (const row of rows.sort((a, b) => b.generation - a.generation)) {
       const keep = row.id === newest && (wanted || goesOn);
       if (row.filesGone || (row.cleaned && keep)) continue;
-      if (!keep && run.facts.spaceReleasedAt !== undefined && store.read((tx) => isPinned(tx, row.id))) {
+      if (
+        !keep &&
+        run.facts.spaceReleasedAt !== undefined &&
+        store.read((tx) => isPinned(tx, row.id))
+      ) {
         pinned = true;
         continue;
       }
@@ -671,7 +1058,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       done.push({ id: row.id, keep });
     }
     const save = (tx: Tx) => {
-      for (const { id, keep } of done) mark(tx, id, { cleaned: true, filesGone: !keep, disposition });
+      for (const { id, keep } of done)
+        mark(tx, id, { cleaned: true, filesGone: !keep, disposition });
       if (run.facts.spaceReleasedAt !== undefined) {
         const updated = tx.table("runs").get(run.id);
         if (updated) syncPins(tx, updated);
@@ -683,49 +1071,89 @@ export function makeWork(ports: Ports, all: () => Services) {
 
   const checkOutput = (run: Row<"runs">, attempt: Attempt, text: string) => {
     const step = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
-    return step?.type === "agent" && step.output_schema ? outputFits(text, step.output_schema) : ok(null);
+    return step?.type === "agent" && step.output_schema
+      ? outputFits(text, step.output_schema)
+      : ok(null);
   };
 
   /** Whether the agent still waits for exactly this. */
   function isWanted({ agent }: Attempt, command: AgentCommand): boolean {
     if (agent?.box !== "ready") return false;
-    return command.do === "decide" ? agent.waits.some((wait) => wait.ask === command.ask && wait.decision?.until !== undefined) : agent.command?.wire.id === command.id;
+    return command.do === "decide"
+      ? agent.waits.some((wait) => wait.ask === command.ask && wait.decision?.until !== undefined)
+      : agent.command?.wire.id === command.id;
   }
 
   async function agentWork(job: AgentWork, { run, attempt }: Step, task: Task) {
-    const tell = (tx: Tx, event: Extract<AgentEvent, { is: "command_refused" | "output_checked" }>) =>
-      void apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, launchVersion: job.launchVersion, event });
+    const tell = (
+      tx: Tx,
+      event: Extract<AgentEvent, { is: "command_refused" | "output_checked" }>,
+    ) =>
+      void apply(tx, clock, run.id, {
+        is: "agent",
+        attempt: attempt.id,
+        launchVersion: job.launchVersion,
+        event,
+      });
     if (job.do === "agent_time")
       return task.done((tx) => {
         apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "time" } });
         // A step that is over doesn't expire any more, but nobody may answer its questions either.
-        for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" })) if (ask.until !== undefined && ask.until <= clock.now()) all().inbox.close(tx, ask.id, "expired");
+        for (const ask of tx.table("asks").find({ attempt: attempt.id, state: "open" }))
+          if (ask.until !== undefined && ask.until <= clock.now())
+            all().inbox.close(tx, ask.id, "expired");
       });
-    if (job.do === "agent_check_output") return task.done((tx) => tell(tx, { is: "output_checked", turn: job.turn, valid: checkOutput(run, attempt, job.text).ok }));
-    const execution = store.read((tx) => tx.table("executions").find({ attempt: attempt.id, launchVersion: job.launchVersion }, { limit: 1 })[0]);
-    if (!execution || attempt.launchVersion !== job.launchVersion || attempt.quiet) return task.done();
+    if (job.do === "agent_check_output")
+      return task.done((tx) =>
+        tell(tx, {
+          is: "output_checked",
+          turn: job.turn,
+          valid: checkOutput(run, attempt, job.text).ok,
+        }),
+      );
+    const execution = store.read(
+      (tx) =>
+        tx
+          .table("executions")
+          .find({ attempt: attempt.id, launchVersion: job.launchVersion }, { limit: 1 })[0],
+    );
+    if (!execution || attempt.launchVersion !== job.launchVersion || attempt.quiet)
+      return task.done();
     if (job.do === "agent_stop") {
       // Noted first, so that its end isn't taken for something that went wrong.
-      store.change((tx) => mark(tx, execution.id, { stopReason: "stopped", waitReason: undefined }));
+      store.change((tx) =>
+        mark(tx, execution.id, { stopReason: "stopped", waitReason: undefined }),
+      );
       await backend.stop(execution.id, "stopped");
       task.done();
       return void follow(execution.id);
     }
     // It is told to stop, so it can't take anything any more. What is due goes to the next one.
-    if (job.do !== "agent_command" || execution.stopReason || !isWanted(attempt, job.command)) return task.done();
+    if (job.do !== "agent_command" || execution.stopReason || !isWanted(attempt, job.command))
+      return task.done();
     const wire = job.command;
-    const answer = all().system.locked() === undefined ? await all().agents.send(execution.id, wire) : undefined;
+    const answer =
+      all().system.locked() === undefined ? await all().agents.send(execution.id, wire) : undefined;
     if (!answer) return task.again(SOON);
     const { command } = job;
     task.done((tx) => {
-      // A decision that came too late wasn't taken: its time limit goes on until the shim says that the request is over.
+      // A decision that came too late wasn't taken: its time limit goes on until the shim says that
+      // the request is over.
       if (command.do === "decide") {
-        if (answer.done) apply(tx, clock, run.id, { is: "agent", attempt: attempt.id, event: { is: "decision_taken", ask: command.ask } });
-      } else if (!answer.done && answer.why !== "no_picture" && answer.why !== "no_secret") tell(tx, { is: "command_refused", id: command.id, why: answer.why });
+        if (answer.done)
+          apply(tx, clock, run.id, {
+            is: "agent",
+            attempt: attempt.id,
+            event: { is: "decision_taken", ask: command.ask },
+          });
+      } else if (!answer.done && answer.why !== "no_picture" && answer.why !== "no_secret")
+        tell(tx, { is: "command_refused", id: command.id, why: answer.why });
     });
   }
 
-  const steps: { [J in StepJob]: (step: Step, task: Task, launchVersion?: number) => Promise<void> | void } = {
+  const steps: {
+    [J in StepJob]: (step: Step, task: Task, launchVersion?: number) => Promise<void> | void;
+  } = {
     launch,
     stop,
     raise_epoch: raiseEpoch,
@@ -735,21 +1163,41 @@ export function makeWork(ports: Ports, all: () => Services) {
     release_files: cleanUp,
   };
 
-  async function selectModel(runId: Row<"runs">["id"], job: Extract<RunJob, { do: "pick_model" }>, key: string, task: Task) {
+  async function selectModel(
+    runId: Row<"runs">["id"],
+    job: Extract<RunJob, { do: "pick_model" }>,
+    key: string,
+    task: Task,
+  ) {
     const pending = (tx: ReadTx) => {
       const run = tx.table("runs").get(runId);
       if (!run || run.facts.wantStop || run.queueState === "waiting") return;
       const attempt = run.facts.attempts.find(({ id }) => id === job.attempt);
-      if (!attempt || attempt.held || attempt.modelPickAt !== job.at || (attempt.state !== "pending" && attempt.state !== "waiting_input")) return;
-      if (run.facts.attempts.findLast(({ step }) => step === attempt.step)?.id !== attempt.id) return;
+      if (
+        !attempt ||
+        attempt.held ||
+        attempt.modelPickAt !== job.at ||
+        (attempt.state !== "pending" && attempt.state !== "waiting_input")
+      )
+        return;
+      if (run.facts.attempts.findLast(({ step }) => step === attempt.step)?.id !== attempt.id)
+        return;
       const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
       if (step?.type === "agent" && step.pick_from) return { run, attempt, step };
     };
     const current = store.read(pending);
     if (!current) return task.done();
-    const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
-    if (!allowed() || current.run.facts.restart || current.run.facts.restarting) return task.again(SOON);
-    await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending), quotaLogins(current.run, current.step.id, clock.now()));
+    const allowed = () =>
+      !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
+    if (!allowed() || current.run.facts.restart || current.run.facts.restarting)
+      return task.again(SOON);
+    await refreshPickUsage(
+      ports,
+      current.run,
+      current.step,
+      () => allowed() && !!store.read(pending),
+      quotaLogins(current.run, current.step.id, clock.now()),
+    );
     if (!allowed()) return task.again(SOON);
     task.done((tx) => {
       const fresh = pending(tx);
@@ -762,30 +1210,61 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   const telegramSending = new Set<string>();
-  async function selectAfterQuota(runId: Row<"runs">["id"], job: Extract<RunJob, { do: "quota_pick" }>, task: Task) {
+  async function selectAfterQuota(
+    runId: Row<"runs">["id"],
+    job: Extract<RunJob, { do: "quota_pick" }>,
+    task: Task,
+  ) {
     const pending = (tx: ReadTx) => {
       const run = tx.table("runs").get(runId);
       if (!run || run.facts.wantStop || run.queueState === "waiting") return;
       const attempt = run.facts.attempts.find(({ id }) => id === job.attempt);
-      if (!attempt?.quotaReached || attempt.quotaReached.offer || !canChangeModel(run.facts, attempt) || attempt.launchVersion !== job.launchVersion || attempt.quotaReached.until <= clock.now())
+      if (
+        !attempt?.quotaReached ||
+        attempt.quotaReached.offer ||
+        !canChangeModel(run.facts, attempt) ||
+        attempt.launchVersion !== job.launchVersion ||
+        attempt.quotaReached.until <= clock.now()
+      )
         return;
       const step = run.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
-      if (step?.type === "agent" && run.facts.attempts.findLast(({ step: id }) => id === step.id)?.id === attempt.id) return { run, attempt, step };
+      if (
+        step?.type === "agent" &&
+        run.facts.attempts.findLast(({ step: id }) => id === step.id)?.id === attempt.id
+      )
+        return { run, attempt, step };
     };
     const current = store.read(pending);
     if (!current) return task.done();
-    const allowed = () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
+    const allowed = () =>
+      !life.over && life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed()) return task.again(SOON);
     if (automaticQuotaPick(current.run.facts, current.attempt, clock.now()))
-      await refreshPickUsage(ports, current.run, current.step, () => allowed() && !!store.read(pending), quotaLogins(current.run, current.step.id, clock.now(), current.attempt));
+      await refreshPickUsage(
+        ports,
+        current.run,
+        current.step,
+        () => allowed() && !!store.read(pending),
+        quotaLogins(current.run, current.step.id, clock.now(), current.attempt),
+      );
     if (!allowed()) return task.again(SOON);
     let switched = false;
     task.done((tx) => {
       const fresh = pending(tx);
       if (!fresh) return;
       const { run, attempt } = fresh;
-      const { choices = [], nextReset, ...pick } = pickAfterQuota(tx, run, attempt, ports.agents, clock.now());
-      apply(tx, clock, run.id, { is: "quota_choices", attempt: attempt.id, pick, choices, nextReset });
+      const {
+        choices = [],
+        nextReset,
+        ...pick
+      } = pickAfterQuota(tx, run, attempt, ports.agents, clock.now());
+      apply(tx, clock, run.id, {
+        is: "quota_choices",
+        attempt: attempt.id,
+        pick,
+        choices,
+        nextReset,
+      });
       switched = !!tx
         .table("runs")
         .get(run.id)
@@ -804,9 +1283,19 @@ export function makeWork(ports: Ports, all: () => Services) {
         await backend.stop(job.execution, "stopped");
         return task.done();
       case "explain_failure":
-        return explain(job.execution, task, () => !life.over && life.ready && all().system.locked() === undefined && !all().system.standby());
+        return explain(
+          job.execution,
+          task,
+          () =>
+            !life.over &&
+            life.ready &&
+            all().system.locked() === undefined &&
+            !all().system.standby(),
+        );
       case "stop_explanation": {
-        const checkout = store.read((tx) => tx.table("executions").get(job.execution)?.explanation?.checkout);
+        const checkout = store.read(
+          (tx) => tx.table("executions").get(job.execution)?.explanation?.checkout,
+        );
         await backend.stop(job.execution, "stopped");
         if (checkout) await backend.stop(checkout.execution, "stopped");
         return task.done();
@@ -819,7 +1308,13 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (telegramSending.has(job.message)) return task.again(TICK);
         telegramSending.add(job.message);
         try {
-          return await sendTelegram(ports, job.message, task, () => life.over || all().system.locked() !== undefined, job.expire);
+          return await sendTelegram(
+            ports,
+            job.message,
+            task,
+            () => life.over || all().system.locked() !== undefined,
+            job.expire,
+          );
         } finally {
           telegramSending.delete(job.message);
         }
@@ -840,13 +1335,18 @@ export function makeWork(ports: Ports, all: () => Services) {
       case "look_again":
         return task.done((tx) => run && void apply(tx, clock, run, { is: "time" }));
       case "expire_resume":
-        return task.done((tx) => run && void apply(tx, clock, run, { is: "resume_expired", attempt: job.attempt }));
+        return task.done(
+          (tx) => run && void apply(tx, clock, run, { is: "resume_expired", attempt: job.attempt }),
+        );
       case "publish": {
         const step = run && find(run, job.attempt);
         return step ? publish(step, task, tries) : task.done();
       }
       case "expire_approval":
-        return task.done((tx) => run && void apply(tx, clock, run, { is: "approval_expired", attempt: job.attempt }));
+        return task.done(
+          (tx) =>
+            run && void apply(tx, clock, run, { is: "approval_expired", attempt: job.attempt }),
+        );
       case "agent_check_output":
       case "agent_command":
       case "agent_time":
@@ -861,7 +1361,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       case "end_tool_check": {
         await backend.stop(job.execution, "stopped");
         const facts = await backend.inspect(job.execution);
-        if (facts?.state === "running" || facts?.state === "possibly_started") return task.again(SOON);
+        if (facts?.state === "running" || facts?.state === "possibly_started")
+          return task.again(SOON);
         await backend.cleanup(job.execution, "dropped", "nothing");
         return task.done((tx) => {
           tx.table("settings").remove(toolImageCheckPrefix + job.execution);
@@ -958,9 +1459,21 @@ export function makeWork(ports: Ports, all: () => Services) {
             for (const { run: id, generations, executions } of cleanup) {
               const run = table.get(id);
               if (!run || run.spaceFreedAt !== undefined || run.spaceCleanupEnded) continue;
-              const deleted = generations.some((file) => tx.table("generations").get(file)?.state === "removed") || executions.some((execution) => tx.table("executions").get(execution)?.filesGone);
-              table.replace(run, deleted ? { ...run, spaceFreedAt: at } : { ...run, spaceCleanupEnded: true });
-              tx.events.add({ at, about: { run: id, project: run.project }, is: "run", data: null });
+              const deleted =
+                generations.some(
+                  (file) => tx.table("generations").get(file)?.state === "removed",
+                ) ||
+                executions.some((execution) => tx.table("executions").get(execution)?.filesGone);
+              table.replace(
+                run,
+                deleted ? { ...run, spaceFreedAt: at } : { ...run, spaceCleanupEnded: true },
+              );
+              tx.events.add({
+                at,
+                about: { run: id, project: run.project },
+                is: "run",
+                data: null,
+              });
             }
           });
         }
@@ -972,34 +1485,53 @@ export function makeWork(ports: Ports, all: () => Services) {
       }
       default: {
         const step = run && find(run, job.attempt);
-        return step ? steps[job.do](step, task, "launchVersion" in job ? job.launchVersion : undefined) : task.done();
+        return step
+          ? steps[job.do](step, task, "launchVersion" in job ? job.launchVersion : undefined)
+          : task.done();
       }
     }
   }
 
-  /** Tells the runner every Stop and new round that it hasn't confirmed. Their jobs note the answer. */
+  /**
+   * Tells the runner every Stop and new round that it hasn't confirmed. Their jobs note the answer.
+   */
   async function sendFences() {
     for (const row of store.read((tx) => tx.table("executions").find({ logOver: false }))) {
-      if (row.explanation && (row.stopReason || row.explanation.result)) await backend.stop(row.id, "explanation ended");
+      if (row.explanation && (row.stopReason || row.explanation.result))
+        await backend.stop(row.id, "explanation ended");
     }
     for (const run of store.read(unfinishedRuns)) {
       for (const attempt of run.facts.attempts) {
         if (attempt.epochConfirmed === false) await endOldRounds({ run, attempt });
-        const execution = attempt.stopRequested && !attempt.stopConfirmed && !attempt.quiet ? find(run.id, attempt.id)?.execution : undefined;
+        const execution =
+          attempt.stopRequested && !attempt.stopConfirmed && !attempt.quiet
+            ? find(run.id, attempt.id)?.execution
+            : undefined;
         if (execution) await backend.stop(execution.id, "stopped");
         if (attempt.quiet || !attempt.agent) continue;
         const ofAgent = find(run.id, attempt.id)?.execution;
-        if (ofAgent && (ofAgent.stopReason || attempt.agent.ending || attempt.agent.interrupting)) await backend.stop(ofAgent.id, "stopped");
+        if (ofAgent && (ofAgent.stopReason || attempt.agent.ending || attempt.agent.interrupting))
+          await backend.stop(ofAgent.id, "stopped");
       }
     }
   }
 
-  /** Once after a start: no kept log may know more lines than the database, whatever became of its step. */
+  /**
+   * Once after a start: no kept log may know more lines than the database, whatever became of its
+   * step.
+   */
   async function compareAllLogs(): Promise<void> {
     if (compared) return;
     const numbers = await ports.logs.numbers();
     // The rows are read after the numbers, so a line that is saved meanwhile is no difference.
-    const older = numbers.ok && store.read((tx) => [...numbers.value].some(([id, number]) => number > (tx.table("executions").get(id)?.position ?? -1)));
+    const older =
+      numbers.ok &&
+      store.read((tx) =>
+        [...numbers.value].some(
+          ([id, number]) => number > (tx.table("executions").get(id)?.position ?? -1),
+        ),
+      );
+    // biome-ignore format: tests/crash look for this exact text
     if (!numbers.ok || older) await all().system.lock(numbers.ok ? "The database is older than the log." : (numbers.problems[0]?.text ?? "A log is damaged."));
     compared = true;
   }
@@ -1017,20 +1549,32 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   async function tidySkills() {
-    if (tidyingSkills || !ports.agents || !store.read((tx) => tx.table("settings").get(SHARED_SKILLS_USED))) return;
+    if (
+      tidyingSkills ||
+      !ports.agents ||
+      !store.read((tx) => tx.table("settings").get(SHARED_SKILLS_USED))
+    )
+      return;
     tidyingSkills = true;
     try {
       const active = store.change((tx) => {
         const executions = activeSharedExecutions(tx);
         const skills = executions.flatMap(({ skills }) => (skills?.entries.length ? [skills] : []));
         pruneSkillRevisions(tx, skills);
-        return [...skills.map(({ hash }) => hash), ...executions.flatMap(({ memories }) => (memories ? [memories.hash] : []))];
+        return [
+          ...skills.map(({ hash }) => hash),
+          ...executions.flatMap(({ memories }) => (memories ? [memories.hash] : [])),
+        ];
       });
       // The runner also keeps sets in use by containers and launches admitted meanwhile.
       await backend.tidy_skills([...new Set(active)]);
       all().system.problem("shared_skills", undefined);
     } catch {
-      if (!life.over) all().system.problem("shared_skills", "Could not remove old shared skill copies. Runvo will try again.");
+      if (!life.over)
+        all().system.problem(
+          "shared_skills",
+          "Could not remove old shared skill copies. Runvo will try again.",
+        );
     } finally {
       tidyingSkills = false;
     }
@@ -1044,13 +1588,19 @@ export function makeWork(ports: Ports, all: () => Services) {
     try {
       await compareAllLogs();
       const usage = await backend.usage();
-      all().system.problem("disk", usage.disk ? "The disk is nearly full. No new steps start until there is room." : undefined);
+      all().system.problem(
+        "disk",
+        usage.disk ? "The disk is nearly full. No new steps start until there is room." : undefined,
+      );
       if (usage.locked !== undefined) {
         await all().system.lock(usage.locked);
         return;
       }
       if (usage.protocolVersion !== RUNNER_PROTOCOL_VERSION) {
-        all().system.problem("runner_version", "The parts of Runvo have different versions. Run ./setup, then ./start.");
+        all().system.problem(
+          "runner_version",
+          "The parts of Runvo have different versions. Run ./setup, then ./start.",
+        );
         if (life.connection === connection) life.ready = false;
         return;
       }
@@ -1059,7 +1609,9 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (life.connection === connection) life.ready = false;
         return;
       }
-      const rows = store.read((tx) => tx.table("executions").find({ logOver: false })).filter((row) => !row.explanation && (row.facts || row.stopReason));
+      const rows = store
+        .read((tx) => tx.table("executions").find({ logOver: false }))
+        .filter((row) => !row.explanation && (row.facts || row.stopReason));
       for (const row of rows) if (follows(row.id) || (await openLog(row))) open.push(row.id);
       const locked = all().system.locked();
       if (locked !== undefined) await backend.lock(locked);
@@ -1109,7 +1661,11 @@ export function makeWork(ports: Ports, all: () => Services) {
       };
       const task: Task = {
         done: (work) => end((tx) => void (tx.jobs.done(taken.id, taken.lease) && work?.(tx))),
-        again: (milliseconds, work) => end((tx) => void (tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds) && work?.(tx))),
+        again: (milliseconds, work) =>
+          end(
+            (tx) =>
+              void (tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds) && work?.(tx)),
+          ),
       };
       const needsPlace = !AT_ONCE.includes(taken.job.do);
       if (needsPlace && places === 0) await new Promise<void>((done) => waiting.push(done));
@@ -1118,7 +1674,10 @@ export function makeWork(ports: Ports, all: () => Services) {
         if (!life.over) await perform(taken, task);
       } catch (error) {
         // Most often the runner is away for a moment. The job stays until it works.
-        if (taken.tries === 5) console.error(`The job ${taken.job.do} doesn't work yet: ${error instanceof Error ? error.message : "unknown"}`);
+        if (taken.tries === 5)
+          console.error(
+            `The job ${taken.job.do} doesn't work yet: ${error instanceof Error ? error.message : "unknown"}`,
+          );
         try {
           task.again(Math.min(15_000, 250 * 2 ** taken.tries));
         } catch {
@@ -1135,7 +1694,8 @@ export function makeWork(ports: Ports, all: () => Services) {
       try {
         return store.change((tx) => tx.jobs.take(clock.now(), LEASE_SECONDS));
       } catch {
-        // The database can't be written just now, for example on a full disk. The next tick tries again.
+        // The database can't be written just now, for example on a full disk. The next tick tries
+        // again.
         return undefined;
       }
     }
@@ -1173,7 +1733,10 @@ export function makeWork(ports: Ports, all: () => Services) {
     nextReconcile = clock.after(RECONCILE, () => void compare());
     tick();
     return {
-      /** Doesn't wait for the runner: what isn't saved yet is simply done again after the next start. */
+      /**
+       * Doesn't wait for the runner: what isn't saved yet is simply done again after the next
+       * start.
+       */
       async stop() {
         life.over = true;
         all().agents.close();

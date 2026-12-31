@@ -1,7 +1,11 @@
 import { lookup } from "node:dns/promises";
 import { readFileSync } from "node:fs";
 
-export function funnel(path: string | undefined, hostname: string | undefined, changed: () => void) {
+export function funnel(
+  path: string | undefined,
+  hostname: string | undefined,
+  changed: () => void,
+) {
   let peers = new Set<string>();
   let validUntil = 0;
   function address() {
@@ -48,6 +52,7 @@ export function funnel(path: string | undefined, hostname: string | undefined, c
   return {
     address,
     // Only the hooks listener consults this peer list.
-    peer: (address: string) => Date.now() < validUntil && peers.has(address.replace(/^::ffff:/, "")),
+    peer: (address: string) =>
+      Date.now() < validUntil && peers.has(address.replace(/^::ffff:/, "")),
   };
 }

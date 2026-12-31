@@ -16,6 +16,7 @@ export const build = z.object({
   after: z.int().min(0).optional(),
   modified: z.literal(true).optional(),
 });
+
 export type Build = z.infer<typeof build>;
 
 export const runningBuild = build.extend({ updatedAt: z.int().min(0).max(8.64e15).optional() });

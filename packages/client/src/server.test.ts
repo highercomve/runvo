@@ -1,4 +1,5 @@
-// A small server that behaves as packages/api/src/web.ts says, for the tests of the client. `/test/*` steers it.
+// A small server that behaves as packages/api/src/web.ts says, for the tests of the client.
+// `/test/*` steers it.
 import { API, CSRF_HEADER, type ProjectView } from "@runvo/api";
 import { ok, refuse } from "@runvo/core";
 import { sampleId } from "@runvo/fakes";
@@ -14,7 +15,14 @@ export function testServer(pages: Record<string, Blob> = {}) {
     projects: [] as ProjectView[],
     events: [] as string[],
     answers: new Map<string, unknown>(),
-    seen: { writes: [] as object[], done: 0, reads: [] as string[], uploads: [] as string[], streams: [] as object[], keys: [] as [string, string | null][] },
+    seen: {
+      writes: [] as object[],
+      done: 0,
+      reads: [] as string[],
+      uploads: [] as string[],
+      streams: [] as object[],
+      keys: [] as [string, string | null][],
+    },
     lines: new Set<ReadableStreamDefaultController<string>>(),
   });
   let now = fresh();
@@ -24,7 +32,13 @@ export function testServer(pages: Record<string, Blob> = {}) {
   };
   const block = (data: string, n: number) => `id: ${n}\ndata: ${data}\n\n`;
   const add = () => {
-    const project = { id: sampleId<"project">(now.projects.length), name: "Site", paused: false, running: 0, asks: 0 };
+    const project = {
+      id: sampleId<"project">(now.projects.length),
+      name: "Site",
+      paused: false,
+      running: 0,
+      asks: 0,
+    };
     now.projects.push(project);
     return project;
   };
@@ -71,7 +85,9 @@ export function testServer(pages: Record<string, Blob> = {}) {
       },
       cancel: () => void now.lines.delete(mine),
     });
-    return new Response(stream.pipeThrough(new TextEncoderStream()), { headers: { "content-type": "text/event-stream" } });
+    return new Response(stream.pipeThrough(new TextEncoderStream()), {
+      headers: { "content-type": "text/event-stream" },
+    });
   };
 
   const answer = async (action: string, request: Request) => {
@@ -86,8 +102,14 @@ export function testServer(pages: Record<string, Blob> = {}) {
     }
     const write = request.method === "POST" ? await request.json() : undefined;
     if (write) {
-      now.seen.writes.push({ action, request: write.request, csrf: request.headers.get(CSRF_HEADER) === now.csrf, key: key !== null });
-      if (!key && action !== "person.sign_in" && request.headers.get(CSRF_HEADER) !== now.csrf) return refuse("not_allowed", "No CSRF value.");
+      now.seen.writes.push({
+        action,
+        request: write.request,
+        csrf: request.headers.get(CSRF_HEADER) === now.csrf,
+        key: key !== null,
+      });
+      if (!key && action !== "person.sign_in" && request.headers.get(CSRF_HEADER) !== now.csrf)
+        return refuse("not_allowed", "No CSRF value.");
       const before = now.answers.get(write.request);
       if (before) return before;
     } else now.seen.reads.push(action);
@@ -116,17 +138,29 @@ export function testServer(pages: Record<string, Blob> = {}) {
       const url = new URL(request.url);
       const [, first = "", second = "", third = ""] = url.pathname.split("/");
       if (first === "test") return steer(second, request);
-      if (first !== "api") return new Response(pages[url.pathname] ?? "<title>test</title>", { headers: { "content-type": pages[url.pathname] ? "text/javascript" : "text/html" } });
+      if (first !== "api")
+        return new Response(pages[url.pathname] ?? "<title>test</title>", {
+          headers: { "content-type": pages[url.pathname] ? "text/javascript" : "text/html" },
+        });
       if (second === "chat" && request.method === "PUT") {
         now.seen.uploads.push(url.pathname);
         const bytes = await request.text();
-        if (request.headers.get(CSRF_HEADER) !== now.csrf) return Response.json(refuse("not_allowed", "No CSRF value."), { status: 403 });
-        return url.pathname.endsWith("junk") ? new Response("<h1>Bad gateway</h1>", { status: 502 }) : Response.json(ok({ id: "1", name: bytes, size: bytes.length }));
+        if (request.headers.get(CSRF_HEADER) !== now.csrf)
+          return Response.json(refuse("not_allowed", "No CSRF value."), { status: 403 });
+        return url.pathname.endsWith("junk")
+          ? new Response("<h1>Bad gateway</h1>", { status: 502 })
+          : Response.json(ok({ id: "1", name: bytes, size: bytes.length }));
       }
-      if (second === "files") return third.endsWith("404") ? Response.json(refuse("not_found", "No such file."), { status: 404 }) : new Response(new Uint8Array([0, 255, 10, 128]));
+      if (second === "files")
+        return third.endsWith("404")
+          ? Response.json(refuse("not_found", "No such file."), { status: 404 })
+          : new Response(new Uint8Array([0, 255, 10, 128]));
       if (second === "moved") return Response.redirect("/api/system.status", 302);
       if (second === "live") return live(url);
-      if (second === "terminals") return server.upgrade(request, { data: { id: third } }) ? undefined : new Response("", { status: 400 });
+      if (second === "terminals")
+        return server.upgrade(request, { data: { id: third } })
+          ? undefined
+          : new Response("", { status: 400 });
       return Response.json(await answer(second, request));
     },
     websocket: {

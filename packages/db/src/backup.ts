@@ -40,7 +40,14 @@ const DEFAULT_MAX_FILE_BYTES = 16 * 1024 * 1024 * 1024;
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 const KNOWN_KINDS = new Set<BackupEntryKind>(["db", "file", "log", "log_position"]);
 const UNFINISHED_RUN_STATES = new Set(["queued", "running", "waiting"]);
-const UNFINISHED_ATTEMPT_STATES = new Set(["pending", "starting", "running", "waiting_input", "collecting", "lost"]);
+const UNFINISHED_ATTEMPT_STATES = new Set([
+  "pending",
+  "starting",
+  "running",
+  "waiting_input",
+  "collecting",
+  "lost",
+]);
 
 export type BackupEntryKind = "db" | "file" | "log" | "log_position";
 
@@ -163,8 +170,14 @@ const managedTemp = (installation?: string) =>
 export function cleanupBackupTemps(folder: string, managed?: { installation?: string }): void {
   if (!existsSync(folder)) return;
   const prefix = managed && managedTemp(managed.installation);
-  const snapshot = prefix ? new RegExp(`^\\.snapshot-${prefix}-[a-f0-9]{16}\\.db(?:-wal|-shm|-journal)?$`) : /^\.snapshot-[A-Za-z0-9-]+\.db(?:-wal|-shm|-journal|\.clean)?$/;
-  const archive = prefix ? new RegExp(`^\\.runvo-backup-(auto|manual)-[0-9TZ]+-[a-f0-9]{8}\\.rvb\\.${prefix}-[a-f0-9]{16}\\.tmp$`) : /^\.runvo-backup-[A-Za-z0-9.-]+\.tmp$/;
+  const snapshot = prefix
+    ? new RegExp(`^\\.snapshot-${prefix}-[a-f0-9]{16}\\.db(?:-wal|-shm|-journal)?$`)
+    : /^\.snapshot-[A-Za-z0-9-]+\.db(?:-wal|-shm|-journal|\.clean)?$/;
+  const archive = prefix
+    ? new RegExp(
+        `^\\.runvo-backup-(auto|manual)-[0-9TZ]+-[a-f0-9]{8}\\.rvb\\.${prefix}-[a-f0-9]{16}\\.tmp$`,
+      )
+    : /^\.runvo-backup-[A-Za-z0-9.-]+\.tmp$/;
   for (const name of readdirSync(folder)) {
     if (snapshot.test(name) || archive.test(name)) rmSync(join(folder, name), { force: true });
   }
@@ -173,7 +186,10 @@ export function cleanupBackupTemps(folder: string, managed?: { installation?: st
 function writeFileAtomic(target: string, data: Uint8Array, mode = 0o600): void {
   const folder = dirname(target);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const temp = join(folder, `.${target.split("/").pop() ?? "file"}.${randomBytes(8).toString("hex")}.tmp`);
+  const temp = join(
+    folder,
+    `.${target.split("/").pop() ?? "file"}.${randomBytes(8).toString("hex")}.tmp`,
+  );
   let fd: number | undefined;
   try {
     fd = openSync(temp, "wx", mode);
@@ -199,7 +215,8 @@ function writeFileAtomic(target: string, data: Uint8Array, mode = 0o600): void {
 
 function safeName(name: string): boolean {
   if (!SAFE_NAME.test(name)) return false;
-  if (name.includes("..") || name.includes("/") || name.includes("\\") || name.includes("\0")) return false;
+  if (name.includes("..") || name.includes("/") || name.includes("\\") || name.includes("\0"))
+    return false;
   return true;
 }
 
@@ -227,7 +244,11 @@ function computeSealHmac(manifest: Omit<BackupManifest, "hmac">, sealKey: Uint8A
 const COLLECT_AFTER_BYTES = 8 * 1024 * 1024;
 type ArchiveBudget = { left: number; processed: number };
 
-async function writeChunk(stream: NodeJS.WritableStream, chunk: Uint8Array, budget: ArchiveBudget): Promise<void> {
+async function writeChunk(
+  stream: NodeJS.WritableStream,
+  chunk: Uint8Array,
+  budget: ArchiveBudget,
+): Promise<void> {
   budget.left -= chunk.length;
   if (budget.left < 0) throw new Error("The backup would leave too little free disk space.");
   await new Promise<void>((resolveWrite, rejectWrite) => {
@@ -235,7 +256,11 @@ async function writeChunk(stream: NodeJS.WritableStream, chunk: Uint8Array, budg
   });
 }
 
-async function writeFrameHeader(stream: NodeJS.WritableStream, header: object, budget: ArchiveBudget): Promise<void> {
+async function writeFrameHeader(
+  stream: NodeJS.WritableStream,
+  header: object,
+  budget: ArchiveBudget,
+): Promise<void> {
   const json = Buffer.from(JSON.stringify(header), "utf8");
   const len = Buffer.alloc(4);
   len.writeUInt32BE(json.byteLength, 0);
@@ -265,7 +290,12 @@ function* partBytes(part: Part, buffer: Buffer): Generator<Uint8Array> {
   }
 }
 
-async function streamPart(out: NodeJS.WritableStream, part: Part, budget: ArchiveBudget, buffer: Buffer): Promise<BackupEntry> {
+async function streamPart(
+  out: NodeJS.WritableStream,
+  part: Part,
+  budget: ArchiveBudget,
+  buffer: Buffer,
+): Promise<BackupEntry> {
   const { kind, name, size } = part;
   await writeFrameHeader(out, { kind, name, size }, budget);
   const hash = createHash("sha256");
@@ -287,12 +317,33 @@ async function streamPart(out: NodeJS.WritableStream, part: Part, budget: Archiv
 
 function databaseFingerprint(db: Database): string {
   const hash = createHash("sha256");
-  const tables = db.query<{ name: string; sql: string }, []>("SELECT name, sql FROM sqlite_schema WHERE type = 'table' ORDER BY name").all();
+  const tables = db
+    .query<{ name: string; sql: string }, []>(
+      "SELECT name, sql FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+    )
+    .all();
   for (const { name, sql } of tables) {
-    if (["events", "jobs", "requests", "push_batches", "desktop_notifications", "sqlite_sequence"].includes(name)) continue;
+    if (
+      [
+        "events",
+        "jobs",
+        "requests",
+        "push_batches",
+        "desktop_notifications",
+        "sqlite_sequence",
+      ].includes(name)
+    )
+      continue;
     hash.update(JSON.stringify([name, sql]));
-    const filter = name === "audit" ? " WHERE json_extract(body, '$.action') NOT LIKE 'system.backup%' " : name === "settings" ? " WHERE id != 'desktop_notification_sequence' " : "";
-    const query = db.prepare<Record<string, string | number | bigint | Uint8Array | null>, []>(`SELECT * FROM "${name.replaceAll('"', '""')}"${filter} ORDER BY 1`);
+    const filter =
+      name === "audit"
+        ? " WHERE json_extract(body, '$.action') NOT LIKE 'system.backup%' "
+        : name === "settings"
+          ? " WHERE id != 'desktop_notification_sequence' "
+          : "";
+    const query = db.prepare<Record<string, string | number | bigint | Uint8Array | null>, []>(
+      `SELECT * FROM "${name.replaceAll('"', '""')}"${filter} ORDER BY 1`,
+    );
     try {
       for (const row of query.iterate()) {
         for (const value of Object.values(row)) {
@@ -351,7 +402,9 @@ function readAllJsonRows<T>(db: Database, table: string): T[] {
 }
 
 function tableExists(db: Database, name: string): boolean {
-  const stmt = db.prepare<{ name: string }, [string]>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?");
+  const stmt = db.prepare<{ name: string }, [string]>(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ?",
+  );
   try {
     return Boolean(stmt.get(name));
   } finally {
@@ -361,13 +414,20 @@ function tableExists(db: Database, name: string): boolean {
 
 function readSealKeyIfConfirmed(db: Database, keysDir?: string): Buffer | undefined {
   if (!keysDir) return undefined;
-  const recovery = readJsonRow<{ value?: { confirmedAt?: number } }>(db, "settings", "recovery")?.value;
+  const recovery = readJsonRow<{ value?: { confirmedAt?: number } }>(
+    db,
+    "settings",
+    "recovery",
+  )?.value;
   if (!recovery || typeof recovery.confirmedAt !== "number") return undefined;
   const sealPath = join(keysDir, "seal");
   if (!existsSync(sealPath)) return undefined;
   const key = readFileSync(sealPath);
   const hash = readJsonRow<{ value?: string }>(db, "settings", "seal_hash")?.value;
-  return key.byteLength === 32 && (hash === undefined || createHash("sha256").update(key).digest("hex") === hash) ? key : undefined;
+  return key.byteLength === 32 &&
+    (hash === undefined || createHash("sha256").update(key).digest("hex") === hash)
+    ? key
+    : undefined;
 }
 
 /**
@@ -379,9 +439,13 @@ function readSealKeyIfConfirmed(db: Database, keysDir?: string): Buffer | undefi
  *
  * Writes to a temp file beside `options.to` and atomically renames after fsync.
  */
-export function createBackup(options: CreateBackupOptions & { automatic?: undefined }): Promise<CreateBackupResult>;
+export function createBackup(
+  options: CreateBackupOptions & { automatic?: undefined },
+): Promise<CreateBackupResult>;
 export function createBackup(options: CreateBackupOptions): Promise<CreateBackupResult | undefined>;
-export async function createBackup(options: CreateBackupOptions): Promise<CreateBackupResult | undefined> {
+export async function createBackup(
+  options: CreateBackupOptions,
+): Promise<CreateBackupResult | undefined> {
   const target = resolve(options.to);
   const folder = dirname(target);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -408,10 +472,14 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       privateDb.run("PRAGMA journal_mode=OFF; PRAGMA secure_delete=ON; PRAGMA synchronous=OFF");
       privateDb.run("BEGIN");
       privateDb.run("DELETE FROM sessions");
-      if (tableExists(privateDb, "push_subscriptions")) privateDb.run("UPDATE push_subscriptions SET body = json_set(body, '$.session', '')");
-      for (const table of ["api_keys", "logins"]) if (tableExists(privateDb, table)) privateDb.run(`DELETE FROM ${table}`);
+      if (tableExists(privateDb, "push_subscriptions"))
+        privateDb.run("UPDATE push_subscriptions SET body = json_set(body, '$.session', '')");
+      for (const table of ["api_keys", "logins"])
+        if (tableExists(privateDb, table)) privateDb.run(`DELETE FROM ${table}`);
       if (tableExists(privateDb, "tool_logins"))
-        privateDb.run("UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))");
+        privateDb.run(
+          "UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))",
+        );
       privateDb.run("DELETE FROM settings WHERE id IN ('setup_code', 'backup_status')");
       privateDb.run("COMMIT");
     } finally {
@@ -433,7 +501,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
         originals.push(options.installation);
       }
       sealKey = readSealKeyIfConfirmed(snap, options.keysDir);
-      if (options.automatic && options.automatic.requireSeal !== false && !sealKey) throw new Error("Confirm a recovery key before making automatic backups.");
+      if (options.automatic && options.automatic.requireSeal !== false && !sealKey)
+        throw new Error("Confirm a recovery key before making automatic backups.");
       dbFingerprint = databaseFingerprint(snap);
       artifacts = readAllJsonRows(snap, "artifacts");
       generations = readAllJsonRows(snap, "generations");
@@ -508,10 +577,14 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     }
 
     if (options.automatic && options.automatic.requireSeal !== false && missing.length) {
-      throw new Error(`The backup is missing ${missing.length} files, including "${missing[0]}". Check the installation.`);
+      throw new Error(
+        `The backup is missing ${missing.length} files, including "${missing[0]}". Check the installation.`,
+      );
     }
     const fingerprintOf = (entries: BackupEntry[]) => {
-      const sorted = entries.toSorted((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+      const sorted = entries.toSorted(
+        (a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name),
+      );
       return createHash("sha256")
         .update(JSON.stringify([dbFingerprint, originals, options.hooksEnabled, sorted, missing]))
         .digest("hex");
@@ -524,13 +597,21 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
       for (const part of parts.slice(1)) {
         const hash = createHash("sha256");
         for (const bytes of partBytes(part, buffer)) hash.update(bytes);
-        entries.push({ kind: part.kind, name: part.name, size: part.size, sha256: hash.digest("hex") });
+        entries.push({
+          kind: part.kind,
+          name: part.name,
+          size: part.size,
+          sha256: hash.digest("hex"),
+        });
       }
       if (fingerprintOf(entries) === options.automatic.previous) return undefined;
     }
 
     const maxBytes = options.automatic?.maxBytes;
-    const budget = { left: typeof maxBytes === "function" ? maxBytes() : (maxBytes ?? Infinity), processed: 0 };
+    const budget = {
+      left: typeof maxBytes === "function" ? maxBytes() : (maxBytes ?? Infinity),
+      processed: 0,
+    };
     const out = createWriteStream(tmpArchive, { mode: options.archiveMode ?? 0o600, flags: "wx" });
     const outDone = finished(out);
     void outDone.catch(() => {});
@@ -587,7 +668,8 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     }
     const finalSize = lstatSync(tmpArchive).size;
     const checked = verifyBackup(tmpArchive, { allowUnsealed: true, sealKey });
-    if (!checked.ok) throw new Error(checked.problems[0]?.text ?? "The new backup could not be checked.");
+    if (!checked.ok)
+      throw new Error(checked.problems[0]?.text ?? "The new backup could not be checked.");
     await options.onPhase?.("rename");
     await options.beforePublish?.(finalSize);
     if (options.automatic) {
@@ -596,7 +678,13 @@ export async function createBackup(options: CreateBackupOptions): Promise<Create
     } else renameSync(tmpArchive, target);
     syncDir(folder);
 
-    return { path: target, size: finalSize, sealed: sealKey !== undefined, manifest, fingerprint: manifest.fingerprint };
+    return {
+      path: target,
+      size: finalSize,
+      sealed: sealKey !== undefined,
+      manifest,
+      fingerprint: manifest.fingerprint,
+    };
   } catch (error) {
     try {
       unlinkSync(tmpArchive);
@@ -624,7 +712,8 @@ class StreamReader {
     return this.pos;
   }
   seek(offset: number) {
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.totalSize) throw new Error("The backup has an invalid manifest position.");
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.totalSize)
+      throw new Error("The backup has an invalid manifest position.");
     this.pos = offset;
   }
 
@@ -657,7 +746,11 @@ class StreamReader {
     return buf.subarray(0, length);
   }
 
-  streamTo(length: number, destPath?: string, compressed = false): { sha256: string; size: number } {
+  streamTo(
+    length: number,
+    destPath?: string,
+    compressed = false,
+  ): { sha256: string; size: number } {
     if (!compressed && length > this.remaining) throw new Error("The backup file is truncated.");
     const hash = createHash("sha256");
     const outFd = destPath ? openSync(destPath, "wx", 0o600) : undefined;
@@ -669,9 +762,15 @@ class StreamReader {
         let slice: Buffer;
         if (compressed) {
           const packed = this.readExact(4).readUInt32BE();
-          if (packed === 0 || packed > BLOCK_BYTES + 1024) throw new Error("A compressed backup block has an invalid size.");
-          slice = zstdDecompressSync(this.readExact(packed, chunkBuf), { maxOutputLength: want, chunkSize: BLOCK_BYTES, params: { [zstd.ZSTD_d_windowLogMax]: 16 } });
-          if (slice.length === 0 || slice.length > want) throw new Error("The backup unpacks to more than its manifest says.");
+          if (packed === 0 || packed > BLOCK_BYTES + 1024)
+            throw new Error("A compressed backup block has an invalid size.");
+          slice = zstdDecompressSync(this.readExact(packed, chunkBuf), {
+            maxOutputLength: want,
+            chunkSize: BLOCK_BYTES,
+            params: { [zstd.ZSTD_d_windowLogMax]: 16 },
+          });
+          if (slice.length === 0 || slice.length > want)
+            throw new Error("The backup unpacks to more than its manifest says.");
           this.decompressed += slice.length;
           if (this.decompressed >= COLLECT_AFTER_BYTES) {
             Bun.gc(true);
@@ -709,14 +808,19 @@ function compressedManifest(reader: StreamReader): { offset: number; manifest: B
   if (offset < ZSTD_MAGIC.length) throw new Error("The backup has an invalid manifest position.");
   reader.seek(offset);
   const length = reader.readExact(4).readUInt32BE();
-  if (length > MAX_MANIFEST_BYTES || reader.remaining !== length + 44) throw new Error("The backup has an invalid manifest length.");
+  if (length > MAX_MANIFEST_BYTES || reader.remaining !== length + 44)
+    throw new Error("The backup has an invalid manifest length.");
   const text = reader.readExact(length);
-  if (reader.readExact(4).readUInt32BE() !== 0 || !timingSafeEqual(reader.readExact(32), createHash("sha256").update(text).digest())) {
+  if (
+    reader.readExact(4).readUInt32BE() !== 0 ||
+    !timingSafeEqual(reader.readExact(32), createHash("sha256").update(text).digest())
+  ) {
     throw new Error("The backup manifest was changed.");
   }
   const raw: unknown = JSON.parse(text.toString());
   const manifest = isRecord(raw) && parseManifest(raw);
-  if (!manifest || manifest.version !== BACKUP_FORMAT_VERSION) throw new Error("The backup manifest is invalid.");
+  if (!manifest || manifest.version !== BACKUP_FORMAT_VERSION)
+    throw new Error("The backup manifest is invalid.");
   reader.seek(ZSTD_MAGIC.length);
   return { offset, manifest };
 }
@@ -740,7 +844,10 @@ function destPathFor(extractTo: string, kind: BackupEntryKind, name: string): st
  * Optionally extracts verified entries into `options.extractTo/{app,files,logs}`.
  * If anything fails and `extractTo` was used, the caller should remove `extractTo`.
  */
-export function verifyBackup(backupPath: string, options: VerifyBackupOptions = {}): Result<VerifyBackupResult> {
+export function verifyBackup(
+  backupPath: string,
+  options: VerifyBackupOptions = {},
+): Result<VerifyBackupResult> {
   let recovery: Recovery | undefined;
   if (options.recoveryKey !== undefined && options.recoveryKey.trim() !== "") {
     const parsed = readRecoveryKey(options.recoveryKey);
@@ -753,10 +860,12 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
   let reader: StreamReader | undefined;
   try {
     reader = new StreamReader(backupPath);
-    if (reader.remaining < MAGIC_BYTES.byteLength) return refuse("invalid", "This is not a Runvo backup file.");
+    if (reader.remaining < MAGIC_BYTES.byteLength)
+      return refuse("invalid", "This is not a Runvo backup file.");
     const magic = reader.readExact(MAGIC_BYTES.byteLength);
     const compressed = magic.equals(ZSTD_MAGIC);
-    if (!compressed && !magic.equals(MAGIC_BYTES)) return refuse("invalid", "This backup format is not supported or the file is damaged.");
+    if (!compressed && !magic.equals(MAGIC_BYTES))
+      return refuse("invalid", "This backup format is not supported or the file is damaged.");
 
     const early = compressed ? compressedManifest(reader) : undefined;
     if (early) checkSeal(early.manifest, options, recovery);
@@ -774,10 +883,12 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
 
     for (;;) {
       if (reader.remaining < 4) return refuse("invalid", "The backup file is truncated.");
-      if (early && !manifest && reader.offset > early.offset) return refuse("invalid", "The backup unpacks to more than its manifest says.");
+      if (early && !manifest && reader.offset > early.offset)
+        return refuse("invalid", "The backup unpacks to more than its manifest says.");
       const headerLen = reader.readExact(4).readUInt32BE(0);
       if (headerLen === 0) break;
-      if (headerLen > MAX_MANIFEST_BYTES) return refuse("invalid", "The backup header is too large.");
+      if (headerLen > MAX_MANIFEST_BYTES)
+        return refuse("invalid", "The backup header is too large.");
       if (reader.remaining < headerLen) return refuse("invalid", "The backup file is truncated.");
       const rawHeader = reader.readExact(headerLen).toString("utf8");
       let parsedHeader: unknown;
@@ -791,32 +902,49 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
       }
 
       if (parsedHeader.kind === "manifest") {
-        if (early && reader.offset - headerLen - 4 !== early.offset) return refuse("invalid", "The backup has an invalid manifest position.");
-        if (manifest !== undefined) return refuse("invalid", "The backup contains more than one manifest.");
+        if (early && reader.offset - headerLen - 4 !== early.offset)
+          return refuse("invalid", "The backup has an invalid manifest position.");
+        if (manifest !== undefined)
+          return refuse("invalid", "The backup contains more than one manifest.");
         manifest = parseManifest(parsedHeader);
         if (!manifest) return refuse("invalid", "The backup manifest is invalid.");
         manifestText = rawHeader;
         continue;
       }
 
-      if (manifest !== undefined) return refuse("invalid", "The backup has data after the manifest.");
-      if (headerLen > MAX_HEADER_BYTES) return refuse("invalid", "A backup entry header is too large.");
+      if (manifest !== undefined)
+        return refuse("invalid", "The backup has data after the manifest.");
+      if (headerLen > MAX_HEADER_BYTES)
+        return refuse("invalid", "A backup entry header is too large.");
       const kind = parsedHeader.kind as BackupEntryKind;
-      if (!KNOWN_KINDS.has(kind)) return refuse("invalid", `Unknown backup part kind "${parsedHeader.kind}".`);
+      if (!KNOWN_KINDS.has(kind))
+        return refuse("invalid", `Unknown backup part kind "${parsedHeader.kind}".`);
       const name = parsedHeader.name;
       const size = parsedHeader.size;
-      if (typeof name !== "string" || !safeName(name)) return refuse("invalid", "The backup contains an unsafe file name.");
-      if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > maxFileBytes) {
+      if (typeof name !== "string" || !safeName(name))
+        return refuse("invalid", "The backup contains an unsafe file name.");
+      if (
+        typeof size !== "number" ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        size > maxFileBytes
+      ) {
         return refuse("invalid", `The backup entry "${name}" has an invalid size.`);
       }
       const key = `${kind}:${name}`;
-      if (seenKeys.has(key)) return refuse("invalid", `The backup contains a duplicate entry "${name}".`);
+      if (seenKeys.has(key))
+        return refuse("invalid", `The backup contains a duplicate entry "${name}".`);
       seenKeys.add(key);
 
       const dest = options.extractTo ? destPathFor(options.extractTo, kind, name) : undefined;
       if (early) {
         const expected = early.manifest.files[seenEntries.length];
-        if (!expected || kind !== expected.kind || name !== expected.name || size !== expected.size) {
+        if (
+          !expected ||
+          kind !== expected.kind ||
+          name !== expected.name ||
+          size !== expected.size
+        ) {
           return refuse("invalid", "The backup entry size or name does not match its manifest.");
         }
       }
@@ -824,13 +952,15 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
       seenEntries.push({ kind, name, size: measured.size, sha256: measured.sha256 });
     }
 
-    if (reader.remaining !== (compressed ? 40 : 32)) return refuse("invalid", "The backup file has an invalid manifest checksum.");
+    if (reader.remaining !== (compressed ? 40 : 32))
+      return refuse("invalid", "The backup file has an invalid manifest checksum.");
     if (!manifest) return refuse("invalid", "The backup file is missing its manifest.");
     const footer = reader.readExact(32);
     const expectedFooter = createHash("sha256")
       .update(manifestText ?? "")
       .digest();
-    if (!timingSafeEqual(footer, expectedFooter)) return refuse("invalid", "The backup manifest was changed.");
+    if (!timingSafeEqual(footer, expectedFooter))
+      return refuse("invalid", "The backup manifest was changed.");
     if (manifest.version > BACKUP_FORMAT_VERSION) {
       return refuse("invalid", "This backup was made by a newer version of Runvo.");
     }
@@ -845,8 +975,18 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
     for (let i = 0; i < seenEntries.length; i++) {
       const actual = seenEntries[i];
       const expected = manifest.files[i];
-      if (!actual || !expected || actual.kind !== expected.kind || actual.name !== expected.name || actual.size !== expected.size || actual.sha256 !== expected.sha256) {
-        return refuse("invalid", `The backup entry "${actual?.name ?? i}" does not match its checksum.`);
+      if (
+        !actual ||
+        !expected ||
+        actual.kind !== expected.kind ||
+        actual.name !== expected.name ||
+        actual.size !== expected.size ||
+        actual.sha256 !== expected.sha256
+      ) {
+        return refuse(
+          "invalid",
+          `The backup entry "${actual?.name ?? i}" does not match its checksum.`,
+        );
       }
     }
     if (!seenKeys.has("db:app.db")) {
@@ -854,9 +994,17 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
     }
 
     const { sealVerified, warning } = checkSeal(manifest, options, recovery);
-    return ok({ manifest, sealVerified, ...(warning ? { warning } : {}), ...(recovery ? { recovery } : {}) });
+    return ok({
+      manifest,
+      sealVerified,
+      ...(warning ? { warning } : {}),
+      ...(recovery ? { recovery } : {}),
+    });
   } catch (error) {
-    return refuse("invalid", error instanceof Error ? error.message : "Could not verify the backup.");
+    return refuse(
+      "invalid",
+      error instanceof Error ? error.message : "Could not verify the backup.",
+    );
   } finally {
     reader?.close();
   }
@@ -864,49 +1012,75 @@ export function verifyBackup(backupPath: string, options: VerifyBackupOptions = 
 
 function checkSeal(manifest: BackupManifest, options: VerifyBackupOptions, recovery?: Recovery) {
   const key = recovery?.seal ?? options.sealKey;
-  if (!manifest.sealed && key && (recovery || !options.acceptUnsealedWithSealKey)) throw new Error("This backup is not sealed. Its seal may have been removed.");
-  if (manifest.sealed && !manifest.hmac) throw new Error("The backup claims to be sealed but has no signature.");
+  if (!manifest.sealed && key && (recovery || !options.acceptUnsealedWithSealKey))
+    throw new Error("This backup is not sealed. Its seal may have been removed.");
+  if (manifest.sealed && !manifest.hmac)
+    throw new Error("The backup claims to be sealed but has no signature.");
   if (manifest.sealed && key) {
     const expected = Buffer.from(computeSealHmac(manifest, key), "hex");
     const actual = Buffer.from(manifest.hmac ?? "", "hex");
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-      throw new Error("The backup seal does not match this recovery key. It may have been changed or the key is wrong.");
+      throw new Error(
+        "The backup seal does not match this recovery key. It may have been changed or the key is wrong.",
+      );
     }
     return { sealVerified: true };
   }
-  const warning = manifest.sealed ? "Nobody can tell whether this backup was changed without the recovery key." : "This backup is not sealed. Nobody can tell whether it was changed.";
+  const warning = manifest.sealed
+    ? "Nobody can tell whether this backup was changed without the recovery key."
+    : "This backup is not sealed. Nobody can tell whether it was changed.";
   if (!options.allowUnsealed) throw new Error(warning);
   return { sealVerified: false, warning };
 }
 
 function parseManifest(raw: Record<string, unknown>): BackupManifest | undefined {
-  if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version) || raw.version < 1) return undefined;
-  if (typeof raw.createdAt !== "number" || !Number.isFinite(new Date(raw.createdAt).getTime())) return undefined;
+  if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version) || raw.version < 1)
+    return undefined;
+  if (typeof raw.createdAt !== "number" || !Number.isFinite(new Date(raw.createdAt).getTime()))
+    return undefined;
   if (raw.installation !== undefined && typeof raw.installation !== "string") return undefined;
   if (raw.hooksEnabled !== undefined && typeof raw.hooksEnabled !== "boolean") return undefined;
-  if (!Array.isArray(raw.originals) || !raw.originals.every((x) => typeof x === "string")) return undefined;
+  if (!Array.isArray(raw.originals) || !raw.originals.every((x) => typeof x === "string"))
+    return undefined;
   if (typeof raw.sealed !== "boolean") return undefined;
-  if (raw.fingerprint !== undefined && (typeof raw.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(raw.fingerprint))) return undefined;
+  if (
+    raw.fingerprint !== undefined &&
+    (typeof raw.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(raw.fingerprint))
+  )
+    return undefined;
   const automatic = raw.automatic;
   if (
     automatic !== undefined &&
     (!isRecord(automatic) ||
       typeof automatic.name !== "string" ||
       !safeName(automatic.name) ||
-      (automatic.slot !== undefined && (typeof automatic.slot !== "number" || !Number.isSafeInteger(automatic.slot))))
+      (automatic.slot !== undefined &&
+        (typeof automatic.slot !== "number" || !Number.isSafeInteger(automatic.slot))))
   )
     return undefined;
   if (raw.hmac !== undefined && typeof raw.hmac !== "string") return undefined;
   if (!Array.isArray(raw.files)) return undefined;
-  if (raw.missing !== undefined && (!Array.isArray(raw.missing) || !raw.missing.every((name) => typeof name === "string" && safeName(name)))) return undefined;
+  if (
+    raw.missing !== undefined &&
+    (!Array.isArray(raw.missing) ||
+      !raw.missing.every((name) => typeof name === "string" && safeName(name)))
+  )
+    return undefined;
   const files: BackupEntry[] = [];
   for (const entry of raw.files) {
     if (!isRecord(entry)) return undefined;
-    if (typeof entry.kind !== "string" || !KNOWN_KINDS.has(entry.kind as BackupEntryKind)) return undefined;
+    if (typeof entry.kind !== "string" || !KNOWN_KINDS.has(entry.kind as BackupEntryKind))
+      return undefined;
     if (typeof entry.name !== "string" || !safeName(entry.name)) return undefined;
-    if (typeof entry.size !== "number" || !Number.isSafeInteger(entry.size) || entry.size < 0) return undefined;
+    if (typeof entry.size !== "number" || !Number.isSafeInteger(entry.size) || entry.size < 0)
+      return undefined;
     if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256)) return undefined;
-    files.push({ kind: entry.kind as BackupEntryKind, name: entry.name, size: entry.size, sha256: entry.sha256 });
+    files.push({
+      kind: entry.kind as BackupEntryKind,
+      name: entry.name,
+      size: entry.size,
+      sha256: entry.sha256,
+    });
   }
   return {
     kind: "manifest",
@@ -919,7 +1093,13 @@ function parseManifest(raw: Record<string, unknown>): BackupManifest | undefined
     ...(Array.isArray(raw.missing) && raw.missing.length > 0 ? { missing: [...raw.missing] } : {}),
     sealed: raw.sealed,
     ...(typeof raw.fingerprint === "string" && { fingerprint: raw.fingerprint }),
-    ...(automatic && typeof automatic.name === "string" && { automatic: { name: automatic.name, ...(typeof automatic.slot === "number" && { slot: automatic.slot }) } }),
+    ...(automatic &&
+      typeof automatic.name === "string" && {
+        automatic: {
+          name: automatic.name,
+          ...(typeof automatic.slot === "number" && { slot: automatic.slot }),
+        },
+      }),
     ...(typeof raw.hmac === "string" ? { hmac: raw.hmac } : {}),
   };
 }
@@ -944,14 +1124,18 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
     if (ver === 0) return refuse("invalid", "The backup database has not been set up.");
   } catch (error) {
     probe?.close(false);
-    return refuse("invalid", error instanceof Error ? error.message : "Could not read the backup database.");
+    return refuse(
+      "invalid",
+      error instanceof Error ? error.message : "Could not read the backup database.",
+    );
   }
 
   // 2. Migrate older versions (refuses newer versions with "This database needs a newer version of Runvo.").
   try {
     migrateApp(database);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Could not migrate the backup database.";
+    const message =
+      error instanceof Error ? error.message : "Could not migrate the backup database.";
     return refuse("invalid", message);
   }
   options.onPhase?.("migrated");
@@ -959,7 +1143,9 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
   const db = new Database(database, { readwrite: true, create: false, strict: true });
   try {
     // 3. Determine master key outcome BEFORE the transaction writes rows.
-    const recoveryRow = readJsonRow<{ value?: { publicKey?: string; sealed?: SealedMaster; version?: number; confirmedAt?: number } }>(db, "settings", "recovery")?.value;
+    const recoveryRow = readJsonRow<{
+      value?: { publicKey?: string; sealed?: SealedMaster; version?: number; confirmedAt?: number };
+    }>(db, "settings", "recovery")?.value;
     let recoveredMaster: Buffer | undefined;
     let recoveredVersion = 1;
     if (recovery && recoveryRow?.sealed && typeof recoveryRow.version === "number") {
@@ -1027,7 +1213,11 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       if (tableExists(db, "telegram_updates")) db.run("DELETE FROM telegram_updates");
       if (tableExists(db, "telegram_questions")) db.run("DELETE FROM telegram_questions");
       if (tableExists(db, "telegram_bot")) {
-        const bot = readJsonRow<import("@runvo/ports").Row<"telegram_bot">>(db, "telegram_bot", "telegram");
+        const bot = readJsonRow<import("@runvo/ports").Row<"telegram_bot">>(
+          db,
+          "telegram_bot",
+          "telegram",
+        );
         if (bot) {
           const { id, generation, projects, notices, sealed } = bot;
           runSql(
@@ -1053,7 +1243,9 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       if (recoveryMissing) {
         db.run("DELETE FROM settings WHERE id = 'push_vapid'");
         // The new key is noted when it is opened for the first time.
-        runSql("DELETE FROM settings WHERE id IN ('keys', 'keys_check', 'recovery', 'recovery_pending', 'seal_hash')");
+        runSql(
+          "DELETE FROM settings WHERE id IN ('keys', 'keys_check', 'recovery', 'recovery_pending', 'seal_hash')",
+        );
       } else {
         putSetting("keys", { current: recoveredVersion });
       }
@@ -1081,11 +1273,19 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
             }[];
           };
         };
-        const isUnfinished = UNFINISHED_RUN_STATES.has(run.state) || UNFINISHED_RUN_STATES.has(run.facts.state);
+        const isUnfinished =
+          UNFINISHED_RUN_STATES.has(run.state) || UNFINISHED_RUN_STATES.has(run.facts.state);
         const attempts = run.facts.attempts.map((a) => {
           const { resumeUntil: _dropResume, ...rest } = a;
           if (UNFINISHED_ATTEMPT_STATES.has(a.state)) {
-            return { ...rest, state: "stopped", quiet: true, filesReleased: true, stopRequested: false, reason: a.reason ?? "Interrupted by restore." };
+            return {
+              ...rest,
+              state: "stopped",
+              quiet: true,
+              filesReleased: true,
+              stopRequested: false,
+              reason: a.reason ?? "Interrupted by restore.",
+            };
           }
           return { ...rest, quiet: true, filesReleased: true };
         });
@@ -1094,7 +1294,14 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
               ...run,
               state: "interrupted",
               end: run.end ?? now,
-              facts: { ...run.facts, state: "interrupted", wantStop: false, restartsExpired: true, endedAt: run.facts.endedAt ?? now, attempts },
+              facts: {
+                ...run.facts,
+                state: "interrupted",
+                wantStop: false,
+                restartsExpired: true,
+                endedAt: run.facts.endedAt ?? now,
+                attempts,
+              },
             }
           : {
               ...run,
@@ -1107,14 +1314,33 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       for (const row of allSql<{ id: string; body: string }>("SELECT id, body FROM executions")) {
         if (!missing.has(row.id)) continue;
         const execution = JSON.parse(row.body) as { id: string };
-        runSql("UPDATE executions SET body = ? WHERE id = ?", JSON.stringify({ ...execution, logOver: true, logMissing: "Missing from backup.", logDeleted: true }), row.id);
+        runSql(
+          "UPDATE executions SET body = ? WHERE id = ?",
+          JSON.stringify({
+            ...execution,
+            logOver: true,
+            logMissing: "Missing from backup.",
+            logDeleted: true,
+          }),
+          row.id,
+        );
       }
 
-      const savedFiles = new Set(manifest.files.filter((file) => file.kind === "file").map((file) => file.name));
+      const savedFiles = new Set(
+        manifest.files.filter((file) => file.kind === "file").map((file) => file.name),
+      );
       for (const id of missing) {
         if (savedFiles.has(id)) continue;
-        runSql("UPDATE artifacts SET body = json_set(body, '$.removedAt', ?, '$.deleted', json('true')) WHERE id = ?", now, id);
-        if (tableExists(db, "chat_files")) runSql("UPDATE chat_files SET body = json_set(body, '$.missing', json('true')) WHERE id = ?", id);
+        runSql(
+          "UPDATE artifacts SET body = json_set(body, '$.removedAt', ?, '$.deleted', json('true')) WHERE id = ?",
+          now,
+          id,
+        );
+        if (tableExists(db, "chat_files"))
+          runSql(
+            "UPDATE chat_files SET body = json_set(body, '$.missing', json('true')) WHERE id = ?",
+            id,
+          );
       }
 
       // The restored server has no live helper or login to rejoin.
@@ -1128,7 +1354,9 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         [now],
       );
 
-      db.run("DELETE FROM executions WHERE json_type(body, '$.explanation') = 'object' AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = json_extract(executions.body, '$.run'))");
+      db.run(
+        "DELETE FROM executions WHERE json_type(body, '$.explanation') = 'object' AND NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = json_extract(executions.body, '$.run'))",
+      );
 
       if (tableExists(db, "learning_sessions") && tableExists(db, "learners")) {
         db.run(`UPDATE learning_sessions SET body = json_set(
@@ -1144,9 +1372,15 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       }
 
       if (tableExists(db, "conversations") && tableExists(db, "chat_messages")) {
-        db.run("UPDATE conversations SET body = json_set(json_remove(body, '$.box', '$.resume', '$.sessions'), '$.restored', json('true'))");
-        db.run("UPDATE chat_messages SET body = json_set(body, '$.state', 'not_sent') WHERE json_extract(body, '$.state') = 'waiting'");
-        db.run("UPDATE chat_messages SET body = json_set(body, '$.state', 'interrupted', '$.problem', 'The turn was interrupted by restore.') WHERE json_extract(body, '$.state') = 'running'");
+        db.run(
+          "UPDATE conversations SET body = json_set(json_remove(body, '$.box', '$.resume', '$.sessions'), '$.restored', json('true'))",
+        );
+        db.run(
+          "UPDATE chat_messages SET body = json_set(body, '$.state', 'not_sent') WHERE json_extract(body, '$.state') = 'waiting'",
+        );
+        db.run(
+          "UPDATE chat_messages SET body = json_set(body, '$.state', 'interrupted', '$.problem', 'The turn was interrupted by restore.') WHERE json_extract(body, '$.state') = 'running'",
+        );
         db.run("DELETE FROM conversations WHERE json_extract(body, '$.deleted') = 1");
       }
 
@@ -1157,7 +1391,10 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
       db.run("DELETE FROM sessions");
       if (tableExists(db, "api_keys")) db.run("DELETE FROM api_keys");
       if (tableExists(db, "logins")) db.run("DELETE FROM logins");
-      if (tableExists(db, "tool_logins")) db.run("UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))");
+      if (tableExists(db, "tool_logins"))
+        db.run(
+          "UPDATE tool_logins SET body = json_set(json_remove(body, '$.folder', '$.madeBy', '$.signIn', '$.test', '$.problem'), '$.enabled', json('false'))",
+        );
       db.run("DELETE FROM requests");
       db.run("DELETE FROM settings WHERE id = 'setup_code'");
       db.run("DELETE FROM settings WHERE id = 'stop_all'");
@@ -1171,7 +1408,11 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         for (const row of askRows) {
           const ask = JSON.parse(row.body) as { state: string };
           if (ask.state === "open") {
-            runSql("UPDATE asks SET body = ? WHERE id = ?", JSON.stringify({ ...ask, state: "cancelled" }), row.id);
+            runSql(
+              "UPDATE asks SET body = ? WHERE id = ?",
+              JSON.stringify({ ...ask, state: "cancelled" }),
+              row.id,
+            );
           }
         }
       }
@@ -1189,7 +1430,9 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         );
       if (tableExists(db, "trigger_events")) runSql("DELETE FROM trigger_events");
       if (tableExists(db, "confirmed_texts")) runSql("DELETE FROM confirmed_texts");
-      runSql("UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL");
+      runSql(
+        "UPDATE start_requests SET body = json_remove(json_set(body, '$.inputs', json('{}')), '$.httpPaths') WHERE json_extract(body, '$.httpTrigger') IS NOT NULL",
+      );
 
       // Refuse open start requests
       const startRows = allSql<{ id: string; body: string }>("SELECT id, body FROM start_requests");
@@ -1215,12 +1458,16 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
         const rows = allSql<{ id: string; body: string }>(`SELECT id, body FROM ${tbl}`);
         for (const row of rows) {
           const item = JSON.parse(row.body) as { on?: boolean; problem?: string };
-          const nextItem = recoveryMissing ? { ...item, on: false, problem: "Enter it again." } : { ...item, on: false };
+          const nextItem = recoveryMissing
+            ? { ...item, on: false, problem: "Enter it again." }
+            : { ...item, on: false };
           runSql(`UPDATE ${tbl} SET body = ? WHERE id = ?`, JSON.stringify(nextItem), row.id);
         }
       }
 
-      for (const row of allSql<{ id: string; body: string }>("SELECT id, body FROM projects WHERE json_type(body, '$.webhooks') = 'array'")) {
+      for (const row of allSql<{ id: string; body: string }>(
+        "SELECT id, body FROM projects WHERE json_type(body, '$.webhooks') = 'array'",
+      )) {
         const project = JSON.parse(row.body) as import("@runvo/ports").Row<"projects">;
         const webhooks = project.webhooks?.map((address) => ({
           ...address,
@@ -1228,7 +1475,11 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
           last: address.last && { ...address.last, retryAt: undefined },
           ...(recoveryMissing && { sealed: "", signing: undefined }),
         }));
-        runSql("UPDATE projects SET body = ? WHERE id = ?", JSON.stringify({ ...project, webhooks }), row.id);
+        runSql(
+          "UPDATE projects SET body = ? WHERE id = ?",
+          JSON.stringify({ ...project, webhooks }),
+          row.id,
+        );
       }
 
       // Keep originals (first one first) and mark standby. Schedules' `on` switches stay as in the backup.
@@ -1251,7 +1502,10 @@ export function prepareRestoredStore(options: RestoreStoreOptions): Result<Resto
     options.onPhase?.("committed");
     return ok({ originals, recoveryMissing });
   } catch (error) {
-    return refuse("invalid", error instanceof Error ? error.message : "Could not prepare the restored database.");
+    return refuse(
+      "invalid",
+      error instanceof Error ? error.message : "Could not prepare the restored database.",
+    );
   } finally {
     db.close(true);
   }

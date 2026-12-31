@@ -18,8 +18,14 @@ const askF = "01900000-0000-7000-8000-000000000304";
 const login1 = "01900000-0000-7000-8000-000000000401";
 const login2 = "01900000-0000-7000-8000-000000000402";
 
-/** The same rules for the browser as from the real server. They have hidden the terminal's styles before. */
-const security = /"content-security-policy": "([^"]+)"/.exec(await Bun.file(join(import.meta.dir, "../../server/src/web.ts")).text())?.[1] ?? "";
+/**
+ * The same rules for the browser as from the real server. They have hidden the terminal's styles
+ * before.
+ */
+const security =
+  /"content-security-policy":\s*"([^"]+)"/.exec(
+    await Bun.file(join(import.meta.dir, "../../server/src/web.ts")).text(),
+  )?.[1] ?? "";
 
 const mime = (path: string) => {
   if (path.endsWith(".html")) return "text/html; charset=utf-8";
@@ -34,7 +40,8 @@ const mime = (path: string) => {
 
 async function assertNoOverlapOrOverflow(page: import("@playwright/test").Page, label: string) {
   const result = await page.evaluate(() => {
-    const overflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
+    const overflow =
+      document.documentElement.scrollWidth > document.documentElement.clientWidth + 1;
     const header = document.querySelector("header");
     const logo = header?.querySelector('button[aria-label="Runvo home"]')?.getBoundingClientRect();
     let headerOverlap = false;
@@ -45,13 +52,23 @@ async function assertNoOverlapOrOverflow(page: import("@playwright/test").Page, 
         if (el.getAttribute("aria-label") === "Runvo home") continue;
         const r = el.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
-        if (r.left < logo.right - 1 && r.right > logo.left + 1 && r.top < logo.bottom - 1 && r.bottom > logo.top + 1) {
+        if (
+          r.left < logo.right - 1 &&
+          r.right > logo.left + 1 &&
+          r.top < logo.bottom - 1 &&
+          r.bottom > logo.top + 1
+        ) {
           headerOverlap = true;
         }
         if (r.right > hRect.right + 1) headerOverlap = true;
       }
     }
-    return { overflow, headerOverlap, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth };
+    return {
+      overflow,
+      headerOverlap,
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    };
   });
   expect(result, `${label} overflow/header check`).toEqual({
     overflow: false,
@@ -81,19 +98,61 @@ async function assertActivityRowsTouch(page: import("@playwright/test").Page, la
 
 test("agent activity, inbox, unclear resume, agents, and terminal sign-in on wide and narrow screens", async () => {
   const ok = (value: unknown) => Response.json({ ok: true, value });
-  const refuse = (code: string, text: string, status = 400) => Response.json({ ok: false, problems: [{ code, text }] }, { status });
+  const refuse = (code: string, text: string, status = 400) =>
+    Response.json({ ok: false, problems: [{ code, text }] }, { status });
 
   const longUrl = `https://claude.ai/oauth/authorize?code_challenge=${"a".repeat(400)}`;
   expect(longUrl.length).toBeGreaterThan(440);
 
   let asks = [
-    { id: askQ, run: run1, step: "work", kind: "question", title: "Which target?", text: "Pick one.", choices: ["staging", "prod"], basis: "b1" },
-    { id: askP, run: run1, step: "work", kind: "permission", title: "Run npm test?", text: "Needs permission.", basis: "b2" },
-    { id: askW, run: run1, step: "work", kind: "work_limit", title: "Tool call limit reached", text: "Used 500 of 500.", basis: "b3" },
-    { id: askF, run: run1, step: "work", kind: "finish", title: "Ready to finish?", text: "Write again or finish.", basis: "b4" },
+    {
+      id: askQ,
+      run: run1,
+      step: "work",
+      kind: "question",
+      title: "Which target?",
+      text: "Pick one.",
+      choices: ["staging", "prod"],
+      basis: "b1",
+    },
+    {
+      id: askP,
+      run: run1,
+      step: "work",
+      kind: "permission",
+      title: "Run npm test?",
+      text: "Needs permission.",
+      basis: "b2",
+    },
+    {
+      id: askW,
+      run: run1,
+      step: "work",
+      kind: "work_limit",
+      title: "Tool call limit reached",
+      text: "Used 500 of 500.",
+      basis: "b3",
+    },
+    {
+      id: askF,
+      run: run1,
+      step: "work",
+      kind: "finish",
+      title: "Ready to finish?",
+      text: "Write again or finish.",
+      basis: "b4",
+    },
   ];
   let agents = [
-    { login: login1, agent: "claude", name: "Claude Code", account: "sam@example.com", state: "ready", slots: 4, working: 1 },
+    {
+      login: login1,
+      agent: "claude",
+      name: "Claude Code",
+      account: "sam@example.com",
+      state: "ready",
+      slots: 4,
+      working: 1,
+    },
     {
       login: login2,
       agent: "codex",
@@ -115,9 +174,17 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in on wid
       title: "Summary",
       begin: Date.now() - 8000,
       end: Date.now() - 7000,
-      result: "Done with **tests** and [docs](https://runvo.dev/docs), [mail](mailto:team@runvo.dev). ![x](https://evil.example/a.png)",
+      result:
+        "Done with **tests** and [docs](https://runvo.dev/docs), [mail](mailto:team@runvo.dev). ![x](https://evil.example/a.png)",
     },
-    { id: "a2", kind: "subagent", status: "done", title: "Check diff", begin: Date.now() - 6000, end: Date.now() - 4000 },
+    {
+      id: "a2",
+      kind: "subagent",
+      status: "done",
+      title: "Check diff",
+      begin: Date.now() - 6000,
+      end: Date.now() - 4000,
+    },
     {
       id: "a3",
       parent: "a2",
@@ -137,10 +204,29 @@ test("agent activity, inbox, unclear resume, agents, and terminal sign-in on wid
       title: "Edit app.ts",
       begin: Date.now() - 4400,
       end: Date.now() - 4100,
-      input: { path: "app.ts", old: "const a = 1;\nconst b = 2;", new: "const a = 2;\nconst b = 3;\nconst c = 4;" },
+      input: {
+        path: "app.ts",
+        old: "const a = 1;\nconst b = 2;",
+        new: "const a = 2;\nconst b = 3;\nconst c = 4;",
+      },
     },
-    { id: "a5", kind: "future_unknown", status: "done", title: "Unknown event", begin: Date.now() - 3000, end: Date.now() - 2900 },
-    { id: "a6", kind: "error", status: "failed", title: "Flaky call", begin: Date.now() - 2000, end: Date.now() - 1900, result: "timed out" },
+    {
+      id: "a5",
+      kind: "future_unknown",
+      status: "done",
+      title: "Unknown event",
+      begin: Date.now() - 3000,
+      end: Date.now() - 2900,
+    },
+    {
+      id: "a6",
+      kind: "error",
+      status: "failed",
+      title: "Flaky call",
+      begin: Date.now() - 2000,
+      end: Date.now() - 1900,
+      result: "timed out",
+    },
   ];
 
   const activities5k = Array.from({ length: 5000 }, (_, i) => ({
@@ -167,7 +253,11 @@ Final answer line.`;
     trust: "trusted",
     version: 1,
     compiled: {
-      pipeline: { version: 1, name: "Agent Run", steps: [{ id: "work", type: "agent", prompt: "Fix the bug" }] },
+      pipeline: {
+        version: 1,
+        name: "Agent Run",
+        steps: [{ id: "work", type: "agent", prompt: "Fix the bug" }],
+      },
       steps: [{ step: { id: "work", type: "agent", prompt: "Fix the bug" }, after: [] }],
     },
     inputs: {},
@@ -214,7 +304,9 @@ Final answer line.`;
             controller.enqueue(new TextEncoder().encode(": keepalive\n\n"));
           },
         });
-        return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
+        return new Response(stream, {
+          headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+        });
       }
       if (url.pathname.startsWith("/api/")) {
         const action = url.pathname.slice(5);
@@ -225,10 +317,35 @@ Final answer line.`;
         } else if (url.searchParams.get("input")) {
           input = JSON.parse(url.searchParams.get("input") ?? "{}");
         }
-        if (action === "system.status") return ok({ version: "0.1.0", api: 1, needsSetUp: false, signedIn: true, problems: [], recoveryConfirmed: true });
-        if (action === "person.me") return ok({ id: "01900000-0000-7000-8000-000000000999", name: "Sam", entry: "web", csrf: "csrf" });
-        if (action === "project.list") return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: asks.length }]);
-        if (action === "pipeline.get") return ok({ id: pipe1, project: p1, name: "Agent Run", on: true, version: 1, yaml: "", images: [], savedInputs: [] });
+        if (action === "system.status")
+          return ok({
+            version: "0.1.0",
+            api: 1,
+            needsSetUp: false,
+            signedIn: true,
+            problems: [],
+            recoveryConfirmed: true,
+          });
+        if (action === "person.me")
+          return ok({
+            id: "01900000-0000-7000-8000-000000000999",
+            name: "Sam",
+            entry: "web",
+            csrf: "csrf",
+          });
+        if (action === "project.list")
+          return ok([{ id: p1, name: "Website", paused: false, running: 1, asks: asks.length }]);
+        if (action === "pipeline.get")
+          return ok({
+            id: pipe1,
+            project: p1,
+            name: "Agent Run",
+            on: true,
+            version: 1,
+            yaml: "",
+            images: [],
+            savedInputs: [],
+          });
         if (action === "run.get") {
           const run = makeRunView(use5k ? attempt5k : attempt1);
           if (!quotaWait) return ok(run);
@@ -239,24 +356,43 @@ Final answer line.`;
               ...step,
               state: "waiting_input",
               ...((quotaWait === "retry" || quotaWait === "model") && { quotaUntil }),
-              ...(quotaWait === "model" && { modelPick: { reasons: ["Claude (opus): 95% used, left out"] } }),
+              ...(quotaWait === "model" && {
+                modelPick: { reasons: ["Claude (opus): 95% used, left out"] },
+              }),
               ...(quotaWait === "expire" && { quotaExpiresAt: quotaUntil }),
               ...(quotaWait === "question"
-                ? { waitsFor: [{ kind: "work_limit", ask: askW }], reason: "The usage limit was reached 5 times without a finished turn." }
+                ? {
+                    waitsFor: [{ kind: "work_limit", ask: askW }],
+                    reason: "The usage limit was reached 5 times without a finished turn.",
+                  }
                 : { reason: "The usage limit is reached. You've hit your 5-hour limit" }),
             })),
-            buttons: quotaWait === "question" ? [] : [{ name: "try_now", step: "work", runsAgain: [] }],
+            buttons:
+              quotaWait === "question" ? [] : [{ name: "try_now", step: "work", runsAgain: [] }],
             basis: "quota-1",
           });
         }
-        if (action === "run.given") return ok({ type: "agent", text: { state: "recorded", prompt: "Fix the bug", messages: [{ id: "answer", kind: "answer", text: answer, inDoubt: true }] } });
+        if (action === "run.given")
+          return ok({
+            type: "agent",
+            text: {
+              state: "recorded",
+              prompt: "Fix the bug",
+              messages: [{ id: "answer", kind: "answer", text: answer, inDoubt: true }],
+            },
+          });
         if (action === "run.files") return ok([]);
         if (action === "run.activity") {
           const attempt = (input as { attempt?: string }).attempt;
           return ok({ items: attempt === attempt5k ? activities5k : activities });
         }
         if (action === "inbox.list") return ok({ items: asks });
-        if (action === "inbox.answer" || action === "inbox.permit" || action === "inbox.allow_more_work" || action === "inbox.finish") {
+        if (
+          action === "inbox.answer" ||
+          action === "inbox.permit" ||
+          action === "inbox.allow_more_work" ||
+          action === "inbox.finish"
+        ) {
           const id = (input as { id?: string }).id;
           if (action === "inbox.allow_more_work" && id === askW) quotaAnswer = input;
           asks = asks.filter((a) => a.id !== id);
@@ -265,7 +401,11 @@ Final answer line.`;
         if (action === "run.press") {
           if (quotaWait) {
             quotaPress = input;
-            return refuse("changed_meanwhile", "The run changed. Check it again before choosing an action.", 409);
+            return refuse(
+              "changed_meanwhile",
+              "The run changed. Check it again before choosing an action.",
+              409,
+            );
           }
           return ok(makeRunView(attempt1));
         }
@@ -289,24 +429,51 @@ Final answer line.`;
         }
         if (action === "agent.choices") {
           return ok({
-            models: [{ id: "model-alpha", name: "Model Alpha", description: "Fast model", efforts: ["low", "high"] }],
+            models: [
+              {
+                id: "model-alpha",
+                name: "Model Alpha",
+                description: "Fast model",
+                efforts: ["low", "high"],
+              },
+            ],
             at: Date.now(),
           });
         }
         if (action === "agent.accept") {
-          const { login, candidate, accept } = input as { login: string; candidate: string; accept: boolean };
-          if (candidate !== "01900000-0000-7000-8000-000000000777") return refuse("changed_meanwhile", "This sign-in was replaced by a newer one.");
-          agents = agents.map((a) => (a.login === login ? { ...a, state: "ready", account: accept ? (a.newAccount ?? a.account) : a.account } : a));
+          const { login, candidate, accept } = input as {
+            login: string;
+            candidate: string;
+            accept: boolean;
+          };
+          if (candidate !== "01900000-0000-7000-8000-000000000777")
+            return refuse("changed_meanwhile", "This sign-in was replaced by a newer one.");
+          agents = agents.map((a) =>
+            a.login === login
+              ? { ...a, state: "ready", account: accept ? (a.newAccount ?? a.account) : a.account }
+              : a,
+          );
           return ok(null);
         }
         if (action === "agent.sign_in") return ok({ terminal: "term-1" });
         if (action === "agent.sign_out") return ok(null);
         return refuse("unavailable", `${action} not mocked`, 503);
       }
-      const filePath = url.pathname.startsWith("/assets/") || url.pathname.includes(".") ? join(distDir, url.pathname) : join(distDir, "index.html");
+      const filePath =
+        url.pathname.startsWith("/assets/") || url.pathname.includes(".")
+          ? join(distDir, url.pathname)
+          : join(distDir, "index.html");
       const file = Bun.file(filePath);
-      if (await file.exists()) return new Response(file, { headers: { "content-type": mime(filePath), "content-security-policy": security } });
-      return new Response(Bun.file(join(distDir, "index.html")), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": security } });
+      if (await file.exists())
+        return new Response(file, {
+          headers: { "content-type": mime(filePath), "content-security-policy": security },
+        });
+      return new Response(Bun.file(join(distDir, "index.html")), {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "content-security-policy": security,
+        },
+      });
     },
     websocket: {
       open(ws) {
@@ -380,7 +547,12 @@ Final answer line.`;
       }
 
       await page.getByLabel("Activity list").getByText("tests", { exact: true }).waitFor();
-      expect(await page.getByLabel("Activity list").getByRole("link", { name: "mail" }).getAttribute("href")).toBe("mailto:team@runvo.dev");
+      expect(
+        await page
+          .getByLabel("Activity list")
+          .getByRole("link", { name: "mail" })
+          .getAttribute("href"),
+      ).toBe("mailto:team@runvo.dev");
       await page.getByRole("button", { name: /asked 1 helper/i }).click();
       await page.getByRole("button", { name: /Check diff/ }).click();
       await page.getByRole("button", { name: /changed 1 file/ }).click();
@@ -388,14 +560,16 @@ Final answer line.`;
       await page.getByText("const c = 4;").waitFor();
       await page.waitForTimeout(80);
       await assertActivityRowsTouch(page, `run-opened-${width}`);
-      if (width !== 360) await page.screenshot({ path: join(shots, `a5-run-${width}.png`), fullPage: true });
+      if (width !== 360)
+        await page.screenshot({ path: join(shots, `a5-run-${width}.png`), fullPage: true });
 
       // 2. Inbox page
       await page.goto(`${server.url}inbox`);
       await page.getByRole("heading", { name: "Inbox" }).waitFor();
       await page.getByText("Which target?").waitFor();
       await assertNoOverlapOrOverflow(page, `inbox-${width}`);
-      if (width !== 360) await page.screenshot({ path: join(shots, `a5-inbox-${width}.png`), fullPage: true });
+      if (width !== 360)
+        await page.screenshot({ path: join(shots, `a5-inbox-${width}.png`), fullPage: true });
 
       // 3. Agents page
       await page.goto(`${server.url}agents`);
@@ -421,12 +595,18 @@ Final answer line.`;
           expect(await usage.getByRole("meter", { name: "Week" }).getAttribute("value")).toBe("90");
         }
       }
-      const askAgain = page.waitForRequest((request) => request.url().includes("/api/agent.refresh_usage") && request.method() === "POST" && request.postData()?.includes("now") === true);
+      const askAgain = page.waitForRequest(
+        (request) =>
+          request.url().includes("/api/agent.refresh_usage") &&
+          request.method() === "POST" &&
+          request.postData()?.includes("now") === true,
+      );
       await usage.getByRole("button", { name: "Ask again" }).click();
       await askAgain;
       expect(usageRefreshes).toContain("stale");
       await assertNoOverlapOrOverflow(page, `agents-${width}`);
-      if (width !== 360) await page.screenshot({ path: join(shots, `a5-agents-${width}.png`), fullPage: true });
+      if (width !== 360)
+        await page.screenshot({ path: join(shots, `a5-agents-${width}.png`), fullPage: true });
 
       // 4. Sign-in terminal page (450-char wrapped URL + ended button)
       if (width !== 360) {
@@ -438,7 +618,11 @@ Final answer line.`;
         await page.getByText("The sign-in terminal ended.").waitFor({ timeout: 5000 });
         const shown = await page.locator(".xterm-rows").evaluate((rows) => {
           const { color, fontFamily } = getComputedStyle(rows);
-          return { color, fontFamily, height: rows.firstElementChild?.getBoundingClientRect().height ?? 0 };
+          return {
+            color,
+            fontFamily,
+            height: rows.firstElementChild?.getBoundingClientRect().height ?? 0,
+          };
         });
         expect(security).toContain("default-src 'self'");
         expect(shown.color).toBe("rgb(255, 255, 255)");
@@ -452,14 +636,21 @@ Final answer line.`;
     }
 
     quotaWait = "retry";
-    const quotaContext = await browser.newContext({ timezoneId: "Asia/Kolkata", viewport: { width: 390, height: 900 } });
+    const quotaContext = await browser.newContext({
+      timezoneId: "Asia/Kolkata",
+      viewport: { width: 390, height: 900 },
+    });
     const quotaPage = await quotaContext.newPage();
     await quotaPage.clock.setFixedTime(new Date("2030-01-09T22:00:00Z"));
     await quotaPage.goto(`${server.url}runs/${run1}`);
-    await quotaPage.getByText("The usage limit is reached. You've hit your 5-hour limit", { exact: true }).waitFor();
+    await quotaPage
+      .getByText("The usage limit is reached. You've hit your 5-hour limit", { exact: true })
+      .waitFor();
     await quotaPage.getByText("Goes on at 14:30.", { exact: true }).waitFor();
     await quotaPage.getByRole("button", { name: "Try now", exact: true }).click();
-    await quotaPage.getByText("The run changed. Check it again before choosing an action.").waitFor();
+    await quotaPage
+      .getByText("The run changed. Check it again before choosing an action.")
+      .waitFor();
     expect(quotaPress).toEqual({ id: run1, step: "work", button: "try_now", basis: "quota-1" });
     await quotaPage.clock.setFixedTime(new Date("2030-01-09T15:00:00Z"));
     await quotaPage.reload();
@@ -468,21 +659,43 @@ Final answer line.`;
     quotaWait = "model";
     quotaPress = undefined;
     await quotaPage.reload();
-    await quotaPage.getByText("Checks usage again at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+    await quotaPage
+      .getByText("Checks usage again at 14:30 on 10 Jan 2030.", { exact: true })
+      .waitFor();
     await quotaPage.getByRole("button", { name: "Try again", exact: true }).press("Enter");
-    await quotaPage.getByText("The run changed. Check it again before choosing an action.").waitFor();
+    await quotaPage
+      .getByText("The run changed. Check it again before choosing an action.")
+      .waitFor();
     expect(quotaPress).toEqual({ id: run1, step: "work", button: "try_now", basis: "quota-1" });
 
     quotaWait = "expire";
     await quotaPage.reload();
-    await quotaPage.getByText("The quota wait expires at 14:30 on 10 Jan 2030.", { exact: true }).waitFor();
+    await quotaPage
+      .getByText("The quota wait expires at 14:30 on 10 Jan 2030.", { exact: true })
+      .waitFor();
     await quotaPage.getByRole("button", { name: "Try now", exact: true }).waitFor();
 
     quotaWait = "question";
     await quotaPage.reload();
-    const usageReason = quotaPage.getByText("The usage limit was reached 5 times without a finished turn.", { exact: true });
-    expect(await usageReason.evaluate((element) => getComputedStyle(element).color)).toBe(await usageReason.evaluate((element) => getComputedStyle(element.parentElement ?? element).color));
-    asks = asks.map((ask) => (ask.id === askW ? { ...ask, text: "The usage limit was reached 5 times without a finished turn.", choices: ["Try again", "Stop"], title: "work" } : ask));
+    const usageReason = quotaPage.getByText(
+      "The usage limit was reached 5 times without a finished turn.",
+      { exact: true },
+    );
+    expect(await usageReason.evaluate((element) => getComputedStyle(element).color)).toBe(
+      await usageReason.evaluate(
+        (element) => getComputedStyle(element.parentElement ?? element).color,
+      ),
+    );
+    asks = asks.map((ask) =>
+      ask.id === askW
+        ? {
+            ...ask,
+            text: "The usage limit was reached 5 times without a finished turn.",
+            choices: ["Try again", "Stop"],
+            title: "work",
+          }
+        : ask,
+    );
     await quotaPage.goto(`${server.url}inbox?ask=${askW}`);
     const usage = quotaPage.getByRole("region", { name: "Usage limit: work" });
     await usage.getByText("The usage limit was reached 5 times without a finished turn.").waitFor();

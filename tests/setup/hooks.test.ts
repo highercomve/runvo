@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -55,7 +63,15 @@ esac
     const address = join(root, "address");
     const run = (action: string, mode = "working") =>
       Bun.spawnSync(["bash", join(import.meta.dir, "../../hooks"), action], {
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNVO_ENV_FILE: config, RUNVO_STATE_DIR: state, FUNNEL_TEST_CALLS: calls, FUNNEL_TEST_MODE: mode, FUNNEL_TEST_ADDRESS: address },
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          RUNVO_ENV_FILE: config,
+          RUNVO_STATE_DIR: state,
+          FUNNEL_TEST_CALLS: calls,
+          FUNNEL_TEST_MODE: mode,
+          FUNNEL_TEST_ADDRESS: address,
+        },
       });
     expect(run("resume").exitCode).toBe(0);
     expect(existsSync(calls)).toBe(false);
@@ -83,7 +99,8 @@ esac
     expect(readFileSync(join(state, "hooks-on"), "utf8")).toBe("hooks-test\n");
     const enabled = readFileSync(calls, "utf8");
     expect(enabled).toContain("funnel --bg --yes --https=443 http://server:8082");
-    for (const path of ["/hooks/x", "/", "/api", "/api/person.me"]) expect(enabled).toContain(`https://runvo-hooks.example.ts.net${path}\n`);
+    for (const path of ["/hooks/x", "/", "/api", "/api/person.me"])
+      expect(enabled).toContain(`https://runvo-hooks.example.ts.net${path}\n`);
     expect(enabled).not.toContain("up -d --no-deps tailscale");
     expect(enabled).not.toContain("up -d --no-deps server");
 

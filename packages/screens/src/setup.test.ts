@@ -7,15 +7,30 @@ import { openSetup, setupWork } from "./setup";
 
 const project = sampleId<"project">(1);
 const repository = "https://github.com/team/site";
+
 const inventory: SetupState = {
   choices: { repository, baseBranch: "main", image: "node:24" },
-  options: { repositories: [repository], connections: [], credentials: [], modelLists: [], endings: setupEndings },
+  options: {
+    repositories: [repository],
+    connections: [],
+    credentials: [],
+    modelLists: [],
+    endings: setupEndings,
+  },
   needs: [],
   pipelines: {},
   triggers: {},
   provider: "GitHub pull requests.",
 };
-const answer: SetupSave = { choices: {}, changes: [{ part: "build", status: "unchanged" }], pipelines: {}, triggers: [], permissions: [] };
+
+const answer: SetupSave = {
+  choices: {},
+  changes: [{ part: "build", status: "unchanged" }],
+  pipelines: {},
+  triggers: [],
+  permissions: [],
+};
+
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 test("a skipped step and unfinished checks survive reopening, and inspection only runs on request", async () => {
@@ -38,7 +53,11 @@ test("a skipped step and unfinished checks survive reopening, and inspection onl
   await screen.go("checks");
   expect(client.asked.some(({ action }) => action === "project.setup_look")).toBe(false);
   await screen.look();
-  expect(screen.now().choices).toMatchObject({ image: "", install: "", checks: [{ name: "test", command: "npm test" }] });
+  expect(screen.now().choices).toMatchObject({
+    image: "",
+    install: "",
+    checks: [{ name: "test", command: "npm test" }],
+  });
   screen.edit({ checks: [{ name: "", command: "npm test" }] });
   await tick();
   screen.close();
@@ -57,20 +76,34 @@ test("preview and save leave inherited choices alone and return errors to their 
   const current: SetupState = {
     ...inventory,
     choices: { ...inventory.choices, credentials: credential, connection: "GitHub" },
-    options: { ...inventory.options, credentials: [credential], connections: [{ name: "GitHub", address: "https://github.com" }] },
-    needs: [{ part: "credentials", ready: true, detail: "Writing is available.", where: "Settings" }],
+    options: {
+      ...inventory.options,
+      credentials: [credential],
+      connections: [{ name: "GitHub", address: "https://github.com" }],
+    },
+    needs: [
+      { part: "credentials", ready: true, detail: "Writing is available.", where: "Settings" },
+    ],
   };
   const client = fakeClient({
     "project.setup": () => ok(current),
     "agent.model_lists": () => ok([]),
     "project.setup_preview": () => ok(answer),
-    "project.setup_save": () => (rejectSave ? refuse("invalid", "Enter a base branch such as main or release/stable.", { field: "baseBranch" }) : ok(answer)),
+    "project.setup_save": () =>
+      rejectSave
+        ? refuse("invalid", "Enter a base branch such as main or release/stable.", {
+            field: "baseBranch",
+          })
+        : ok(answer),
   });
   const screen = openSetup(client, project);
   await tick();
   await screen.go("summary");
   expect(screen.now().preview?.changes).toEqual(answer.changes);
-  expect(client.asked.find(({ action }) => action === "project.setup_preview")?.input).toEqual({ project, choices: {} });
+  expect(client.asked.find(({ action }) => action === "project.setup_preview")?.input).toEqual({
+    project,
+    choices: {},
+  });
   await screen.save();
   expect(screen.now().step).toBe("repository");
   expect(screen.now().problems).toEqual(["Enter a base branch such as main or release/stable."]);
@@ -95,7 +128,13 @@ test("a partial save keeps an unverified address and setup can be retried withou
       ok({
         ...answer,
         choices: { ...choices, pipelines: ["build"] },
-        changes: [{ part: "repository", status: "skipped", reason: "GitHub did not verify the repository." }],
+        changes: [
+          {
+            part: "repository",
+            status: "skipped",
+            reason: "GitHub did not verify the repository.",
+          },
+        ],
       }),
   });
   const keep = {
@@ -114,7 +153,9 @@ test("a partial save keeps an unverified address and setup can be retried withou
   expect(screen.now().choices.repository).toBe(privateRepo);
   await screen.go("summary");
   await screen.save();
-  expect(client.asked.filter(({ action }) => action === "project.setup_save").map(({ input }) => input)).toEqual([
+  expect(
+    client.asked.filter(({ action }) => action === "project.setup_save").map(({ input }) => input),
+  ).toEqual([
     { project, choices: { repository: privateRepo } },
     { project, choices: { repository: privateRepo } },
   ]);
@@ -126,13 +167,27 @@ test("a partial save keeps an unverified address and setup can be retried withou
 });
 
 test("a reopened summary follows its existing webhook and hides a disabled webhook", async () => {
-  const pending = { state: "pending" as const, address: "https://hooks.example/hooks/validation", events: ["pull_request"] };
-  let live: SetupState = { ...inventory, triggers: { validationTrigger: { id: sampleId(5), on: true, settings: {} } }, webhook: pending };
+  const pending = {
+    state: "pending" as const,
+    address: "https://hooks.example/hooks/validation",
+    events: ["pull_request"],
+  };
+  let live: SetupState = {
+    ...inventory,
+    triggers: { validationTrigger: { id: sampleId(5), on: true, settings: {} } },
+    webhook: pending,
+  };
   const client = fakeClient({
     "project.setup": () => ok(live),
     "agent.model_lists": () => ok([]),
-    "project.setup_preview": () => ok({ ...answer, changes: [{ part: "validationTrigger", status: "unchanged" }], webhook: pending }),
-    "project.setup_save": () => ok({ ...answer, changes: [{ part: "webhook", status: "skipped" }] }),
+    "project.setup_preview": () =>
+      ok({
+        ...answer,
+        changes: [{ part: "validationTrigger", status: "unchanged" }],
+        webhook: pending,
+      }),
+    "project.setup_save": () =>
+      ok({ ...answer, changes: [{ part: "webhook", status: "skipped" }] }),
   });
   const keep = { get: () => JSON.stringify({ step: "summary" }), set() {} };
   const screen = openSetup(client, project, keep);
@@ -163,9 +218,16 @@ test("repository and model edits keep explicit choices and route plain validatio
         { agent: "codex", model: "gpt" },
       ],
     },
-    options: { ...inventory.options, connections: ["First", "Second"].map((name) => ({ name, address: "https://github.com" })) },
+    options: {
+      ...inventory.options,
+      connections: ["First", "Second"].map((name) => ({ name, address: "https://github.com" })),
+    },
   };
-  const client = fakeClient({ "project.setup": () => ok(current), "agent.model_lists": () => ok([]), "project.setup_preview": () => ok(answer) });
+  const client = fakeClient({
+    "project.setup": () => ok(current),
+    "agent.model_lists": () => ok([]),
+    "project.setup_preview": () => ok(answer),
+  });
   const screen = openSetup(client, project);
   await tick();
   screen.edit({ repository: "" });
@@ -182,7 +244,15 @@ test("repository and model edits keep explicit choices and route plain validatio
   expect(screen.now().problems).toEqual(["Enter a name for commits."]);
   screen.edit({ commitName: "Runvo" });
   await screen.go("summary");
-  expect(client.asked.at(-1)?.input).toEqual({ project, choices: { ownerAccountId: null, modelList: "cheap", validationReviewers: null, commitName: "Runvo" } });
+  expect(client.asked.at(-1)?.input).toEqual({
+    project,
+    choices: {
+      ownerAccountId: null,
+      modelList: "cheap",
+      validationReviewers: null,
+      commitName: "Runvo",
+    },
+  });
   screen.close();
 });
 
@@ -194,14 +264,28 @@ test("writing readiness uses the server, and setup submits only screened command
   const current: SetupState = {
     ...inventory,
     choices: { ...inventory.choices, connection: "GitHub", credentials, pipelines: ["fix"] },
-    options: { ...inventory.options, credentials: [credentials], connections: [{ name: "GitHub", address: "https://github.com" }] },
-    needs: [{ part: "credentials", ready: false, detail: "Choose a credential for the owner account.", where: "Settings" }],
+    options: {
+      ...inventory.options,
+      credentials: [credentials],
+      connections: [{ name: "GitHub", address: "https://github.com" }],
+    },
+    needs: [
+      {
+        part: "credentials",
+        ready: false,
+        detail: "Choose a credential for the owner account.",
+        where: "Settings",
+      },
+    ],
     notificationsConfigured: true,
   };
   const client = fakeClient({
     "project.setup": () => ok(current),
     "agent.model_lists": () => ok([]),
-    "project.setup_preview": ({ draftCommands }) => (draftCommands?.includes(rejected) ? refuse("invalid", "Use credential names in setup choices.") : ok(answer)),
+    "project.setup_preview": ({ draftCommands }) =>
+      draftCommands?.includes(rejected)
+        ? refuse("invalid", "Use credential names in setup choices.")
+        : ok(answer),
   });
   const screen = openSetup(client, project, {
     get: () => stored,
@@ -222,7 +306,9 @@ test("writing readiness uses the server, and setup submits only screened command
   await tick();
   expect(stored).not.toContain(rejected);
   expect(screen.now().choices.install).toBe(rejected);
-  screen.edit({ checks: Array.from({ length: 12 }, (_, i) => ({ name: `check-${i}`, command: local })) });
+  screen.edit({
+    checks: Array.from({ length: 12 }, (_, i) => ({ name: `check-${i}`, command: local })),
+  });
   screen.addCheck("checks");
   expect(screen.now().choices.checks).toHaveLength(12);
   screen.close();
@@ -230,7 +316,18 @@ test("writing readiness uses the server, and setup submits only screened command
 
 test("setup shows whether push is enabled on the current device", async () => {
   const client = fakeClient({
-    "project.setup": () => ok({ ...inventory, needs: [{ part: "browser", ready: true, detail: "Browser notifications are enabled.", where: "Settings" }] }),
+    "project.setup": () =>
+      ok({
+        ...inventory,
+        needs: [
+          {
+            part: "browser",
+            ready: true,
+            detail: "Browser notifications are enabled.",
+            where: "Settings",
+          },
+        ],
+      }),
     "agent.model_lists": () => ok([]),
     "notification.status": ({ device }) => ok({ enabled: device === sampleId(11), standby: false }),
   });
@@ -245,7 +342,11 @@ test("setup shows whether push is enabled on the current device", async () => {
         blocked: () => undefined,
         subscribed: async () => true,
         askPermission: async () => true,
-        subscribe: async () => ({ endpoint: "https://fcm.googleapis.com/send", p256dh: "public", auth: "fixture" }),
+        subscribe: async () => ({
+          endpoint: "https://fcm.googleapis.com/send",
+          p256dh: "public",
+          auth: "fixture",
+        }),
         unsubscribe: async () => {},
       },
     };
@@ -287,7 +388,11 @@ test("commands that only mention secrets are kept with the draft", async () => {
     "npm test",
   ];
   const keep = draftStore();
-  const client = fakeClient({ "project.setup": () => ok(inventory), "agent.model_lists": () => ok([]), "project.setup_preview": () => ok(answer) });
+  const client = fakeClient({
+    "project.setup": () => ok(inventory),
+    "agent.model_lists": () => ok([]),
+    "project.setup_preview": () => ok(answer),
+  });
   const checks = commands.map((command, i) => ({ name: `check-${i}`, command }));
   for (const install of commands) {
     const screen = openSetup(client, project, keep);
@@ -297,7 +402,11 @@ test("commands that only mention secrets are kept with the draft", async () => {
     screen.close();
     const reopened = openSetup(client, project, keep);
     await tick();
-    expect(reopened.now().choices).toMatchObject({ install, checks, repository: "https://github.com/team/site#readme" });
+    expect(reopened.now().choices).toMatchObject({
+      install,
+      checks,
+      repository: "https://github.com/team/site#readme",
+    });
     await reopened.go("checks");
     expect(reopened.now().problems).toEqual([]);
     reopened.close();
@@ -322,7 +431,11 @@ test("a command with a secret is left out of the draft, and setup says so before
     "agent.model_lists": () => ok([]),
     "project.setup_preview": ({ draftCommands }) => {
       const at = draftCommands?.findIndex((text) => text.includes("hunter22")) ?? -1;
-      return at < 0 ? ok(answer) : refuse("invalid", "Use credential names in setup choices.", { field: `draftCommands.${at}` });
+      return at < 0
+        ? ok(answer)
+        : refuse("invalid", "Use credential names in setup choices.", {
+            field: `draftCommands.${at}`,
+          });
     },
   });
   for (const secret of secrets) {
@@ -370,7 +483,12 @@ test("leaving while the server still looks at a command keeps it, and the answer
     const server = fakeClient({
       "project.setup": () => ok(inventory),
       "agent.model_lists": () => ok([]),
-      "project.setup_preview": () => (secret ? refuse("invalid", "Use credential names in setup choices.", { field: "draftCommands.0" }) : ok(answer)),
+      "project.setup_preview": () =>
+        secret
+          ? refuse("invalid", "Use credential names in setup choices.", {
+              field: "draftCommands.0",
+            })
+          : ok(answer),
     });
     const call: typeof server.call = async (...asked) => {
       await waiting;
@@ -398,10 +516,12 @@ test("looking at a new repository puts it on the trusted list first, beside thos
   const old = "https://github.com/team/old";
   let refuses = true;
   const client = fakeClient({
-    "project.setup": () => ok({ ...inventory, options: { ...inventory.options, repositories: [old] } }),
+    "project.setup": () =>
+      ok({ ...inventory, options: { ...inventory.options, repositories: [old] } }),
     "agent.model_lists": () => ok([]),
     "project.trusted_repos.get": () => ok({ repos: [old] }),
-    "project.trusted_repos.set": () => (refuses ? refuse("invalid", "This address can't be used.") : ok({ repos: [old, repository] })),
+    "project.trusted_repos.set": () =>
+      refuses ? refuse("invalid", "This address can't be used.") : ok({ repos: [old, repository] }),
     "project.setup_look": () => ok({ image: "oven/bun:1" }),
   });
   const screen = openSetup(client, project);
@@ -412,13 +532,18 @@ test("looking at a new repository puts it on the trusted list first, beside thos
   expect(client.asked.some(({ action }) => action === "project.setup_look")).toBe(false);
   refuses = false;
   await screen.look();
-  expect(client.asked.findLast(({ action }) => action === "project.trusted_repos.set")?.input).toEqual({ project, repos: [old, repository] });
+  expect(
+    client.asked.findLast(({ action }) => action === "project.trusted_repos.set")?.input,
+  ).toEqual({ project, repos: [old, repository] });
   expect(screen.now().choices.image).toBe("oven/bun:1");
   screen.close();
 });
 
 test("a step nobody opened is still to do, one that was skipped is missing", async () => {
-  const screen = openSetup(fakeClient({ "project.setup": () => ok(inventory), "agent.model_lists": () => ok([]) }), project);
+  const screen = openSetup(
+    fakeClient({ "project.setup": () => ok(inventory), "agent.model_lists": () => ok([]) }),
+    project,
+  );
   await tick();
   const states = () => screen.now().steps.map(({ state }) => state);
   expect(states()).toEqual(["Now", "To do", "To do", "To do", "To do", "To do"]);

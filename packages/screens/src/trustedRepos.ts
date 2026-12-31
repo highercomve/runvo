@@ -18,7 +18,10 @@ export interface TrustedReposScreen extends Screen<TrustedReposState> {
   reload(): Promise<void>;
 }
 
-/** True when a start/refusal message is about the repository missing from the project's trusted list. */
+/**
+ * True when a start/refusal message is about the repository missing from the project's trusted
+ * list.
+ */
 export function isRepoListedError(text: string): boolean {
   return /trusted list/i.test(text);
 }
