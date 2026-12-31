@@ -1,4 +1,5 @@
 import type { EventProvider, WebhookEvent } from "@runvo/core";
+import { responseObject } from "@runvo/ports";
 
 export const MINUTE = 60_000;
 
@@ -44,4 +45,20 @@ export function retryTime(headers: Headers, now: number) {
   const after = retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
   const end = reset === null ? 0 : Number(reset) * 1000;
   return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
+}
+
+export const GITHUB_LIMIT = "GitHub’s request limit is reached. Runvo tries again by itself.";
+
+/** When GitHub answers again, if this answer says that a request limit is reached. It reads the body only of a 403 that says nothing else. */
+export async function githubLimitEnd(response: Response, now: number) {
+  if (response.status !== 403 && response.status !== 429) return undefined;
+  const { headers } = response;
+  const until = retryTime(headers, now);
+  if (until !== undefined) return until;
+  if (response.status === 403) {
+    const { message } = await responseObject(new Response(response.body)).catch(() => ({ message: undefined }));
+    return typeof message === "string" && /rate limit|abuse detection/i.test(message) ? now + MINUTE : undefined;
+  }
+  const reset = headers.has("x-ratelimit-remaining") ? 0 : Number(headers.get("x-ratelimit-reset")) * 1000;
+  return reset > now ? reset : now + MINUTE;
 }

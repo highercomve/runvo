@@ -35,22 +35,29 @@ export function githubApi(address: string) {
   return address === "https://github.com" ? "https://api.github.com" : `${address}/api/v3`;
 }
 
-export async function githubRepository(address: string, path: string, token?: string, limited?: (headers: Headers) => void) {
+/** What GitHub says about a repository. `failed` is its status when it gave no answer, and 0 when it could not be reached. */
+export async function askGithubRepository(address: string, path: string, token?: string): Promise<{ repo: Record<string, unknown> } | { failed: number; response?: Response }> {
   try {
     const response = await fetch(`${githubApi(address)}/repos${path}`, {
       headers: { Accept: "application/vnd.github+json", ...(token && { Authorization: `Bearer ${token}` }) },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
-    if (response.status === 429 || (response.status === 403 && (response.headers.has("retry-after") || response.headers.get("x-ratelimit-remaining") === "0"))) limited?.(response.headers);
-    return await responseObject(response, exactJson);
+    return response.ok ? { repo: await responseObject(response, exactJson) } : { failed: response.status, response };
   } catch {
-    return undefined;
+    return { failed: 0 };
   }
 }
 
-export async function githubRepositoryId(address: string, path: string, token?: string, limited?: (headers: Headers) => void) {
-  const repo = await githubRepository(address, path, token, limited);
+export async function githubRepository(address: string, path: string, token?: string) {
+  const answer = await askGithubRepository(address, path, token);
+  if ("repo" in answer) return answer.repo;
+  await answer.response?.body?.cancel();
+  return answer.failed ? {} : undefined;
+}
+
+export async function githubRepositoryId(address: string, path: string, token?: string) {
+  const repo = await githubRepository(address, path, token);
   return providerId(repo?.id) ? repo.id : undefined;
 }
 
@@ -84,7 +91,14 @@ function editorOf(node: Record<string, unknown>, item: EventText, version: numbe
   return { valid: inVersion(node.lastEditedAt) && !!node.editor, actor: node.editor, edit: date(node.lastEditedAt) };
 }
 
-export async function githubFacts(address: string, token: string, repository: string, delivery: RepositoryDelivery, unavailable: () => void, fresh = false): Promise<RepositoryFacts | undefined> {
+export async function githubFacts(
+  address: string,
+  token: string,
+  repository: string,
+  delivery: RepositoryDelivery,
+  unavailable: (response?: Response) => Promise<void>,
+  fresh = false,
+): Promise<RepositoryFacts | undefined> {
   const prefix = githubApi(address);
   const graphql = address === "https://github.com" ? `${prefix}/graphql` : `${address}/api/graphql`;
   const repoPath = `${prefix}/repos/${repository}`;
@@ -97,10 +111,11 @@ export async function githubFacts(address: string, token: string, repository: st
         signal,
         ...(body && { method: "POST", body: JSON.stringify(body) }),
       });
-      if (response.status >= 500 || response.status === 429) unavailable();
+      if (response.status >= 500) await unavailable();
+      if (response.status === 403 || response.status === 429) await unavailable(response.clone());
       return await responseObject(response, exactJson);
     } catch {
-      unavailable();
+      await unavailable();
       return {};
     }
   }
