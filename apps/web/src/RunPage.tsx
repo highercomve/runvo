@@ -9,6 +9,7 @@ import {
   explainButton,
   formatBytes,
   formatDuration,
+  localTimes,
   logLineTone,
   MAX_TEXT_PREVIEW_BYTES,
   openLog,
@@ -964,7 +965,7 @@ export function RunPage({
               </h1>
               <StateBadge state={run.ending === "couldnt_check" ? run.ending : run.state} />
             </div>
-            {run.stop ? <p className="text-sm">{showHiddenChars(run.stop)}</p> : null}
+            {run.stop ? <p className="text-sm">{showHiddenChars(localTimes(run.stop))}</p> : null}
             <p className="text-sm" style={{ color: "var(--muted)" }}>
               {run.title ? `${showHiddenChars(run.name)} · ` : ""}Started by{" "}
               {run.startedBy.startsWith("schedule ")
@@ -1307,7 +1308,7 @@ export function RunPage({
                     “{showHiddenChars(pickedStep.words)}”
                   </span>
                 ) : null}
-                {showHiddenChars(pickedStep.reason)}
+                {showHiddenChars(localTimes(pickedStep.reason))}
                 {pickedStep.retryAt !== undefined ? (
                   <span className="block">
                     Tries again at {new Date(pickedStep.retryAt).toLocaleTimeString()}.

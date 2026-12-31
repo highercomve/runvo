@@ -353,6 +353,7 @@ test.concurrent("start sent, Docker refused: removed, failed with Docker's messa
   expect(await over(runner, spec.execution)).toMatchObject({
     state: "over",
     why: "no space left on device",
+    final: true,
     ending: { known: true, success: false, reason: "no space left on device" },
   });
   expect(t.boxes.size).toBe(0);

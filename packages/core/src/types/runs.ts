@@ -221,6 +221,8 @@ export type RunEvent =
       attempt: AttemptId;
       ending: Ending;
       powerCut?: boolean;
+      /** Docker refused to start it, because something on the computer was missing. */
+      couldntCheck?: true;
       filesUnsafe?: true;
       words?: string;
     }

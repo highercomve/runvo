@@ -194,7 +194,8 @@ function scriptEnded(
     finish(facts, attempt, "stopped", "Stopped.", given, jobs, event.filesUnsafe);
   else if (
     !ending.success &&
-    (ending.reason === "exit code 75" ||
+    (event.couldntCheck ||
+      ending.reason === "exit code 75" ||
       ending.reason === "disk" ||
       ending.reason === "It ran out of memory.")
   ) {
@@ -204,7 +205,7 @@ function scriptEnded(
         ? (event.words ?? "The script reported that the check could not run.")
         : ending.reason === "disk"
           ? "The disk is full."
-          : ending.reason;
+          : (ending.reason ?? "The step could not start.");
     finish(facts, attempt, "failed", reason, given, jobs);
   } else if (!ending.success) {
     if (event.words) attempt.words = event.words;

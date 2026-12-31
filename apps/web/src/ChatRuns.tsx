@@ -1,7 +1,13 @@
 import type { Ask, ChatRun } from "@runvo/api";
 import type { Client } from "@runvo/client";
 import type { RunId } from "@runvo/core";
-import { chatRunStatus, type chatTranscript, showHiddenChars, words } from "@runvo/screens";
+import {
+  chatRunStatus,
+  type chatTranscript,
+  localTimes,
+  showHiddenChars,
+  words,
+} from "@runvo/screens";
 import { useEffect, useRef, useState } from "react";
 import { AskCard } from "./AskCard";
 import { browserDevice } from "./device";
@@ -89,7 +95,7 @@ export function ChatRunLine({
           </li>
         ))}
       </ul>
-      {run.stop ? <p className="chat-run-status">{showHiddenChars(run.stop)}</p> : null}
+      {run.stop ? <p className="chat-run-status">{showHiddenChars(localTimes(run.stop))}</p> : null}
       {asks.map((ask) => (
         <ChatRunAsk
           key={ask.id}

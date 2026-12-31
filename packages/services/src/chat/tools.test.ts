@@ -971,6 +971,7 @@ test("a restricted run can be stopped without exposing its title in the queue", 
     expect(
       (await w.status(w.conversation)).cards?.find(({ shown }) => shown?.includes("stop run")),
     ).toMatchObject({ state: "done" });
+    expect(w.facts(first).stoppedBy).toMatchObject({ source: "Chat" });
   } finally {
     await w.engine.stop();
   }

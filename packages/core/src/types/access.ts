@@ -208,6 +208,8 @@ export type Caller = {
   entry: Entry;
   key?: KeyScope;
   chatStart?: ConversationId;
+  /** The owner confirmed this in a chat. */
+  fromChat?: true;
   chatStops?: RunId[];
 };
 export type Verdict = "yes" | "needs_button" | "needs_button_in_app" | "no";

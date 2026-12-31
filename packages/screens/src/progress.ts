@@ -1,6 +1,7 @@
 import type * as api from "@runvo/api";
 import type * as c from "@runvo/core";
 import { failureText } from "@runvo/core";
+import { localTimes } from "./localTimes";
 
 type RunProgress = {
   /** From left to right; the steps of a group are in one column. */
@@ -55,7 +56,7 @@ const allowedFailures = (progress: api.StepLine[]) =>
 
 function noteOf(run: api.RunLine): string | undefined {
   const { state, progress } = run;
-  if (run.stop) return run.stop;
+  if (run.stop) return localTimes(run.stop);
   const issue = progress.find((step) => step.couldntCheck);
   if (run.ending === "couldnt_check" && issue)
     return `${issue.name}: ${issue.reason ?? "Couldn’t check."}`;

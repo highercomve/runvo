@@ -6,6 +6,7 @@ import {
   describeLive,
   formatDuration,
   liveRuns,
+  localTimes,
   runProgress,
   showHiddenChars,
   words,
@@ -181,7 +182,10 @@ function ActiveStep({
   const { sign, color } = look(step);
   const { text, silent } =
     step.reason || !doing
-      ? { text: step.reason ?? words.state(step.state).label, silent: false }
+      ? {
+          text: step.reason ? localTimes(step.reason) : words.state(step.state).label,
+          silent: false,
+        }
       : describeDoing(doing, now);
   const time = timeOf(step, now);
   return (

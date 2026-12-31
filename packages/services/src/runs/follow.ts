@@ -55,8 +55,9 @@ const attemptOf = (tx: ReadTx, { run, attempt }: Row<"executions">): Attempt | u
 const availabilityProblems = [
   /^disk$|^The image .* can't be fetched:|^This CLI image isn't available\./i,
   /timed? ?out|timeout|volumes? .*is in use|(?:scratch volumes|workspace) (?:are|is) still in use|address already in use|port is already allocated/i,
-  /no space left on device|disk quota exceeded|out of memory/i,
-  /connection (refused|reset)|network is unreachable|no route to host/i,
+  /no space left on device|disk quota exceeded|out of memory|cannot allocate memory/i,
+  /connection (refused|reset)|ECONN(REFUSED|RESET)|unable to connect|network is unreachable|no route to host/i,
+  /network \S+ not found|failed to set up container networking|Docker could not create the network|No execution network subnets available/i,
   /temporary failure in name resolution|runner (?:gave up on it|was restarted) before it could start/i,
 ];
 
@@ -64,11 +65,24 @@ const availabilityProblems = [
 const memoryLimit = "It ran out of memory.";
 const RUNNER_ENDS = ["log_limit", "disk", memoryLimit];
 
-function runnerAgentEnding(reason: string) {
+const isUnavailable = (reason: string) =>
+  availabilityProblems.some((problem) => problem.test(reason));
+
+/** Docker refused the start itself, for a reason that lies with the computer. */
+const refusedStart = ({ state, final, ending }: ExecutionFacts) =>
+  state === "over" &&
+  final &&
+  ending?.known &&
+  !ending.success &&
+  isUnavailable(ending.reason ?? "");
+
+function runnerAgentEnding(reason: string, refused = false) {
   return {
     state: "failed" as const,
     reason: reason === "disk" ? "The disk is full." : reason,
-    ...((reason === "disk" || reason === memoryLimit) && { couldntCheck: true as const }),
+    ...((refused || reason === "disk" || reason === memoryLimit) && {
+      couldntCheck: true as const,
+    }),
   };
 }
 
@@ -140,7 +154,10 @@ function gone(
     spool: read ? "read" : "unreadable",
     ...(unclear && { ending: { state: "lost", reason: "The step's result is unclear." } }),
     ...(byRunner && {
-      ending: runnerAgentEnding(ending.reason ?? "The runner stopped this step."),
+      ending: runnerAgentEnding(
+        ending.reason ?? "The runner stopped this step.",
+        refusedStart(facts),
+      ),
     }),
     ...(noted && { ending: runnerAgentEnding(noted) }),
     ...(facts.filesUnsafe && { filesUnsafe: true }),
@@ -371,7 +388,7 @@ export function makeFollow(
       facts.state === "never_started" &&
       facts.why &&
       !row.stopReason &&
-      (facts.couldntCheck || availabilityProblems.some((problem) => problem.test(facts.why ?? "")))
+      (facts.couldntCheck || isUnavailable(facts.why))
     ) {
       tell(
         {
@@ -465,6 +482,7 @@ export function makeFollow(
         attempt,
         ending: powerCut ? { known: false } : ending,
         powerCut,
+        ...(refusedStart(facts) && { couldntCheck: true as const }),
         ...(filesUnsafe && { filesUnsafe }),
         ...(words && { words }),
       },

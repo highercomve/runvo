@@ -606,16 +606,18 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             by: who.actor,
             stopSource: who.key
               ? `Key ${who.key.name}`
-              : {
-                  app: "App",
-                  public_app: "App",
-                  cli: "CLI",
-                  telegram: "Telegram",
-                  slack: "Slack",
-                  main_agent: "Chat",
-                  email_link: "Email",
-                  service: undefined,
-                }[who.entry],
+              : who.fromChat
+                ? "Chat"
+                : {
+                    app: "App",
+                    public_app: "App",
+                    cli: "CLI",
+                    telegram: "Telegram",
+                    slack: "Slack",
+                    main_agent: "Chat",
+                    email_link: "Email",
+                    service: undefined,
+                  }[who.entry],
             ...((button === "stop_run" || button === "stop_step") &&
               stopReason && {
                 stopReason: explainerMask(

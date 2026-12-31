@@ -598,7 +598,11 @@ export function chatTools(
       const restarting =
         operation === "run.press" && inputs["run.press"].parse(card.input).button === "restart_run";
       const starts = startsPipeline(operation) || restarting;
-      const caller = starts ? { ...who, chatStart: card.conversation, chatStops: card.stops } : who;
+      const caller = {
+        ...who,
+        fromChat: true as const,
+        ...(starts && { chatStart: card.conversation, chatStops: card.stops }),
+      };
       const done = await all().door.handle(
         { ...asVisitor(caller), chatApproved: true },
         operation,

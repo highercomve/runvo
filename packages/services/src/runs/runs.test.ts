@@ -1218,6 +1218,11 @@ test.each([
   ["Docker command over its deadline", "Docker command timed out after 12 seconds."],
   ["Docker scratch volumes in use", "The step's scratch volumes are still in use."],
   ["Docker workspace in use", "The step's workspace is still in use."],
+  [
+    "No answer from Docker",
+    "ECONNREFUSED: Unable to connect. Is the computer able to access the url?",
+  ],
+  ["No free network", "No execution network subnets available"],
 ])("%s shows the reason and needs no code explanation", async (_case, reason) => {
   const { world, run, view } = await start(pipeline(script("one")), undefined, (runner) => ({
     async launch(spec) {
@@ -1252,6 +1257,38 @@ test.each([
     ending: "couldnt_check",
     steps: [{ couldntCheck: true, reason, failureHelp: expect.stringContaining("computer") }],
   });
+});
+
+test.each([
+  ["no space left on device", "couldnt_check"],
+  ["failed to set up container networking: network runvo-1 not found", "couldnt_check"],
+  ["cannot allocate memory", "couldnt_check"],
+  ['exec: "missing": executable file not found in $PATH', "failed"],
+])("a start that Docker refuses with “%s” ends as %s", async (reason, ending) => {
+  const { world, run, view } = await start(pipeline(script("one")), undefined, (runner) => {
+    const facts = (execution: ExecutionId) => ({
+      execution,
+      state: "over" as const,
+      final: true as const,
+      why: reason,
+      ending: { known: true as const, success: false as const, endedBeforeSignal: false, reason },
+      log: "complete" as const,
+      result: "none" as const,
+      spool: "complete" as const,
+    });
+    const refused = new Set<ExecutionId>();
+    return {
+      async launch(spec) {
+        if (spec.kind !== "script") return runner.launch(spec);
+        refused.add(spec.execution);
+        return { admitted: true, facts: facts(spec.execution) };
+      },
+      inspect: async (execution) =>
+        refused.has(execution) ? facts(execution) : runner.inspect(execution),
+    };
+  });
+  expect(await world.pass(1600, () => world.facts(run).state === "failed")).toBe(true);
+  expect(await view()).toMatchObject({ ending, steps: [{ reason }] });
 });
 
 test("the runner's disk brake reports an unavailable check", async () => {

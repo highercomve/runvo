@@ -122,6 +122,7 @@ export function factsOf(row: Entry): ExecutionFacts {
     execution,
     state: "over",
     ...outcome,
+    ...(row.refused && { final: true as const }),
     log: row.logLost ? "lost" : outcome.log,
     spool: outcome.spool ?? "complete",
     logGap,
