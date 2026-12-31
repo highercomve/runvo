@@ -8,7 +8,9 @@ import {
   type WebhookView,
 } from "@runvo/core";
 import type { Clock, Job, Ports, ReadTx, Row, SavedWebhook, Tx } from "@runvo/ports";
+import { explainerMask, maskRunText } from "../connections";
 import type { Handles } from "../interfaces";
+import { causeOf, runStopText } from "../runs/ending";
 import type { PushTask } from "./index";
 
 type Delivery = Extract<Job["job"], { do: "webhook" }>;
@@ -101,6 +103,14 @@ export function runWebhook(
   if (paused(tx)) return;
   const project = projectOf(tx, run.project);
   if (!project?.webhooks?.length) return;
+  const reason =
+    run.trust === "trusted"
+      ? state === "stopped"
+        ? runStopText(tx, run)
+        : state === "couldnt_check"
+          ? causeOf(run, state)?.reason
+          : undefined
+      : undefined;
   const at = (state === "waiting" ? undefined : run.end) ?? clock.now();
   for (const address of project.webhooks) {
     if (!address.on || (address.pipelines !== "all" && !address.pipelines.includes(run.pipeline)))
@@ -114,6 +124,7 @@ export function runWebhook(
       project: project.name,
       state,
       at,
+      ...(reason && { reason }),
     });
   }
 }
@@ -375,11 +386,20 @@ export async function sendWebhook(
     if (webhooks && vault) {
       const url = parseAddress(vault.open(address.sealed, address.id, 1));
       const signing = address.signing && vault.open(address.signing, `${address.id}/signing`, 1);
+      const message = job.message;
+      let safe = message;
+      if ("run" in message && message.run && message.reason) {
+        const { run, reason } = message;
+        safe = store.read((tx) => ({
+          ...message,
+          reason: explainerMask(tx, vault)(maskRunText(tx, vault, run)(reason)),
+        }));
+      }
       if (url)
         status = await webhooks.send(
           url,
           address.ownNetwork,
-          job.message,
+          safe,
           job.project,
           signing,
           allowed,

@@ -65,10 +65,10 @@ export function closeApproval(
   const expired = attempt.approval.until !== undefined && given.now >= attempt.approval.until;
   if (expired) {
     if (step?.type === "approval" && step.on_expire === "continue") {
-      attempt.reason = "Expired.";
+      attempt.reason = "Nobody answered the approval in time.";
       attempt.output = JSON.stringify({ answer: "expired", at: given.now });
       attempt.state = "succeeded";
-    } else finish(facts, attempt, "failed", "Expired.", given, jobs);
+    } else finish(facts, attempt, "failed", "Nobody answered the approval in time.", given, jobs);
     return;
   }
   if (event.is === "approval_expired") return;

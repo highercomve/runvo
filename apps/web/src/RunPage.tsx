@@ -962,8 +962,9 @@ export function RunPage({
               <h1 className="text-2xl font-bold tracking-tight break-words min-w-0">
                 {breakableName(showHiddenChars(run.title ?? run.name))}
               </h1>
-              <StateBadge state={run.state} />
+              <StateBadge state={run.ending === "couldnt_check" ? run.ending : run.state} />
             </div>
+            {run.stop ? <p className="text-sm">{showHiddenChars(run.stop)}</p> : null}
             <p className="text-sm" style={{ color: "var(--muted)" }}>
               {run.title ? `${showHiddenChars(run.name)} · ` : ""}Started by{" "}
               {run.startedBy.startsWith("schedule ")
@@ -1131,7 +1132,11 @@ export function RunPage({
                 >
                   {pickedStep ? breakableName(showHiddenChars(pickedStep.name)) : "Log"}
                 </h2>
-                {pickedStep ? <StateBadge state={pickedStep.state} /> : null}
+                {pickedStep ? (
+                  <StateBadge
+                    state={pickedStep.couldntCheck ? "couldnt_check" : pickedStep.state}
+                  />
+                ) : null}
                 {pickedStep?.continuedAnyway ? <AskPill>Continued anyway</AskPill> : null}
               </div>
               {stepButtons.length > 0 ? (
@@ -1284,17 +1289,15 @@ export function RunPage({
                   .
                 </p>
               </div>
-            ) : pickedStep?.failureHelp ? (
-              <p className="text-sm" style={{ color: "var(--bad)" }}>
-                {showHiddenChars(pickedStep.failureHelp)}
-              </p>
             ) : pickedStep?.reason ? (
               <p
                 className="text-sm"
                 style={{
-                  color:
-                    pickedStep.state === "succeeded" ||
-                    pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit")
+                  color: pickedStep.couldntCheck
+                    ? "var(--asks-ink)"
+                    : pickedStep.state === "stopped" ||
+                        pickedStep.state === "succeeded" ||
+                        pickedStep.waitsFor?.some((wait) => wait.kind === "work_limit")
                       ? undefined
                       : "var(--bad)",
                 }}
@@ -1305,7 +1308,15 @@ export function RunPage({
                   </span>
                 ) : null}
                 {showHiddenChars(pickedStep.reason)}
+                {pickedStep.retryAt !== undefined ? (
+                  <span className="block">
+                    Tries again at {new Date(pickedStep.retryAt).toLocaleTimeString()}.
+                  </span>
+                ) : null}
               </p>
+            ) : null}
+            {pickedStep?.failureHelp ? (
+              <p className="text-sm">{showHiddenChars(pickedStep.failureHelp)}</p>
             ) : null}
             {pickedStep?.quotaChanges?.map(({ attempt, from, to, started }) => (
               <p key={attempt} className="text-sm break-words" role="status">

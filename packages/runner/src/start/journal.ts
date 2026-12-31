@@ -60,6 +60,7 @@ export type Entry = JournalRow & {
   ran?: boolean;
   /** Why it was fenced. */
   reason?: string;
+  couldntCheck?: true;
   /** Fenced because nobody knows whether it started. */
   doubt?: boolean;
   /** Docker answered the `start` with this reason. */
@@ -322,13 +323,14 @@ export function isWhole(
  * The row after somebody forbade it to start or to go on. What is over or was forbidden before
  * stays as it is.
  */
-export function fenced(row: Entry, reason: string): Entry {
+export function fenced(row: Entry, reason: string, couldntCheck?: true): Entry {
   if (row.outcome !== undefined || row.state === "fenced_started") return row;
   if (row.state === "start_sent") return { ...row, state: "fenced_started", reason };
   return {
     ...row,
     state: "fenced_never",
     reason,
+    couldntCheck,
     outcome: written({ why: reason, log: "complete", result: "none" }),
   };
 }

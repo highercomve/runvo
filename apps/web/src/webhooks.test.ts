@@ -97,7 +97,7 @@ test.each([360, 1400])("the project notification settings work at %i px", async 
       .fill("https://receiver.example/stream/1234");
     await settings.getByLabel("All pipelines").uncheck();
     await settings.getByLabel("Release", { exact: true }).check();
-    for (const ending of ["succeeded", "stopped", "unclear"])
+    for (const ending of ["succeeded", "stopped", "unclear", "Couldn’t check"])
       await settings.getByLabel(ending, { exact: true }).uncheck();
     await settings.getByLabel("Also when a run waits for you").check();
     expect(

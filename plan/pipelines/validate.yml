@@ -113,7 +113,10 @@ steps:
     reuse: { files: [bun.lock, package.json, "packages/*/package.json", "apps/*/package.json", tests/fakes/package.json] }
     run: |
       set -eu
-      npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+      npm install --loglevel error --prefix /tmp/bun bun@1.5.0 || {
+        echo "Bun could not be installed. Check access to the npm registry and available disk space." >&2
+        exit 75
+      }
       /tmp/bun/node_modules/.bin/bun install --frozen-lockfile --libc=glibc
   # Sees only the definition, never the code: requirements written after the code would describe the code.
   - id: requirements
@@ -272,7 +275,10 @@ steps:
         resources: { memory: 4g }
         run: |
           set -e
-          npm install --loglevel error --prefix /tmp/bun bun@1.5.0
+          npm install --loglevel error --prefix /tmp/bun bun@1.5.0 || {
+            echo "Bun could not be installed. Check access to the npm registry and available disk space." >&2
+            exit 75
+          }
           export PATH="/tmp/bun/node_modules/.bin:$PATH"
           export TMPDIR=/dev/shm
           bun test --timeout 120000 packages/core packages/db packages/screens packages/services plan/pipelines packages/agents tests/models apps/setup apps/cli apps/server apps/shim
@@ -308,6 +314,7 @@ steps:
     type: script
     image: "node:24-trixie-slim"
     timeout: 2m29s
+    retry: 2
     continue_on_error: true
     when: { steps.try-scope.output.required: true }
     network: [deb.debian.org, cdn.playwright.dev, storage.googleapis.com, playwright.download.prss.microsoft.com]
@@ -451,6 +458,7 @@ steps:
       CODEX: "${{ steps.codex.output }}"
       SETTLED: "${{ steps.settle.output }}"
       TRY_SCOPE: "${{ steps.try-scope.status }}"
+      TRY_BROWSER: "${{ steps.try-browser.status }}"
       TRY_REQUIRED: "${{ steps.try-scope.output.required }}"
       TRY_PHONE: "${{ steps.try-phone.output }}"
       TRY_MUCH: "${{ steps.try-much.output }}"
@@ -533,29 +541,42 @@ steps:
           for (const end = Date.now() + 30 * 60_000; ; ) {
             const mark = (await ask(`commits/${HEAD}/status`)).statuses.find((one) => one.context === "docker-tests");
             if (mark?.state === "success") return "passed";
+            if (mark?.state === "error") return "could not check";
             if (mark && mark.state !== "pending") return "failed";
             if (!wait || Date.now() + 20_000 >= end) return "not run";
             await new Promise((resolve) => setTimeout(resolve, 20_000));
           }
         };
         (async () => {
-          const broken = CHECKS.split(", ").some((check) => !check.endsWith(" succeeded"));
+          const checks = CHECKS.split(", ");
+          const unavailable = checks.filter((check) => check.endsWith(" couldnt_check"));
+          const checked = checks.filter((check) => !unavailable.includes(check));
+          const broken = checked.some((check) => !check.endsWith(" succeeded"));
           // Waiting makes sense only if everything would be proved with them.
           docker = "passed";
           const mainMoved = async () => (await ask("git/ref/heads/main")).object.sha !== MAIN;
-          const hopeful = !tryMissing && !tryFaults.length && !broken && STATE === "open" && MERGE === "true" && judge().length > 0 && judge().every(({ verdict }) => verdict === "met") && !(await mainMoved());
+          const hopeful = !unavailable.length && !tryMissing && !tryFaults.length && !broken && STATE === "open" && MERGE === "true" && judge().length > 0 && judge().every(({ verdict }) => verdict === "met") && !(await mainMoved());
           docker = await dockerTests(hopeful);
           const rows = judge();
           const of = (verdict) => rows.filter((row) => row.verdict === verdict);
           const bad = of("not_met").length > 0 || broken || docker === "failed" || tryFaults.length > 0;
-          const head = bad ? "Does not do what was asked" : (tryMissing || of("unclear").length) ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
+          const missingChecks = unavailable.map((check) => check.replace(/ couldnt_check$/, ""));
+          if (TRY_SCOPE === "couldnt_check") missingChecks.push("browser scope");
+          if (process.env.TRY_BROWSER === "couldnt_check") missingChecks.push("browser");
+          reviewers.forEach(([, step], index) => {
+            if (TRY_STATUS?.split(" ")[index] === "couldnt_check") missingChecks.push(step);
+          });
+          if (docker === "could not check") missingChecks.push("Docker tests");
+          const missing = missingChecks.length > 0;
+          const head = bad ? "Does not do what was asked" : (missing || tryMissing || of("unclear").length) ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
           const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
           const later = of("met").flatMap(({ id, found }) => found.flatMap(({ evidence }) => /\bLater: *(.+)/s.exec(evidence)?.slice(1).map((text) => `- **${clean(id)}** ${clean(text)}`) ?? []));
           const report = [
             `## Validation: ${head}`,
             // plan/pipelines/fix.yml takes only a report about the commit that the pull request has now.
             `<!-- validated ${HEAD} -->`,
-            `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${CHECKS}. Docker tests: ${docker}.`,
+            `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${checked.join(", ") || "none completed"}. Docker tests: ${docker}.`,
+            missing && "Couldn’t check: " + missingChecks.join(", ") + ".",
             tryTable,
             tryMissing && "Browser evidence is incomplete. A person must check before merging.",
             tryFaults.length && "### Browser faults\n" + tryFaults.map((fault, index) => "**T" + (index + 1) + "** " + reproduce(fault)).join("\n"),
@@ -570,6 +591,11 @@ steps:
           await ask(`issues/${PR}/comments`, "POST", { body: report });
           if (!rows.length) throw Error("The definition gave no requirement to check.");
           if (bad) throw Error(head);
+          if (missing) {
+            console.error("Couldn’t check " + missingChecks.join(", ") + ". See the validation report.");
+            process.exitCode = 75;
+            return;
+          }
           if (tryMissing || of("unclear").length || docker !== "passed" || MERGE !== "true" || STATE !== "open") return console.log("Not merged.");
           // Only what was tested goes in: this commit, on this main.
           if (await mainMoved()) throw Error("main moved during the validation. Start it again.");

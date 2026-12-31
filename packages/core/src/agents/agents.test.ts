@@ -977,3 +977,48 @@ test("what is left counts every container of the attempt, and starts anew with e
   expect(container(4, 2)).toMatchObject({ moreCalls: 3 });
   expect(agentLeft(a.facts, settings)).toEqual({ calls: 1, milliseconds: 20 });
 });
+
+test.each([75, undefined])(
+  "an expired tool-call limit says how many calls were available (%s)",
+  (callLimit) => {
+    const a = agent({ callLimit });
+    a.launch();
+    a.begin(1);
+    a.ended(1, "work_limit", callLimit ?? 500);
+    a.time(5001);
+    expect(a.facts.ending?.reason).toBe(
+      `Used all ${callLimit ?? 500} tool calls, and nobody allowed more in time.`,
+    );
+  },
+);
+
+test("an expired question keeps the question in the ending", () => {
+  const a = waiting("fail");
+  a.time(30 * minute);
+  expect(a.facts.ending?.reason).toBe("Nobody answered its question in time: Which way?");
+});
+
+test("a busy provider backs off twice in the same conversation", () => {
+  const a = agent();
+  a.launch();
+  const error = (turn: number) => {
+    a.begin(turn);
+    a.spool({
+      is: "turn_ended",
+      turn,
+      how: "error",
+      reason: "Codex is busy. Try again later.",
+      calls: { total: 0, open: [], failed: [] },
+    });
+  };
+  error(1);
+  expect(a.facts.tryAt).toBe(minute);
+  expect(a.facts.ending).toBeUndefined();
+  a.time(minute);
+  error(2);
+  expect(a.facts.tryAt).toBe(6 * minute);
+  expect(a.facts.session).toBe("session-1");
+  a.time(6 * minute);
+  error(3);
+  expect(a.facts.ending).toMatchObject({ state: "failed", couldntCheck: true });
+});

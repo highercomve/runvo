@@ -176,7 +176,7 @@ function conversation(options: StartOptions): AgentSession {
 
   function end(
     how: End["how"],
-    more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused"> = {},
+    more: Pick<End, "until" | "reason" | "text" | "cutOff" | "promptRefused" | "couldntCheck"> = {},
   ) {
     for (const [id, ask] of asks) if (!ask.answered?.allow) settle(id);
     // What you allowed and what never told its end isn't settled: its call is in `open`, and nobody
@@ -638,6 +638,9 @@ function conversation(options: StartOptions): AgentSession {
     if (problem)
       return end("error", {
         ...said,
+        ...(/\b(?:code (?:429|50[0234]|529)|UNAVAILABLE|DEADLINE_EXCEEDED|ECONNREFUSED|ECONNRESET|ETIMEDOUT)\b/i.test(
+          problem,
+        ) && { couldntCheck: true as const }),
         reason: /plan model not specified/.test(problem)
           ? "Antigravity got no models. Maybe there was no connection to the provider."
           : problem,

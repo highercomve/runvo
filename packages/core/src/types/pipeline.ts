@@ -266,7 +266,11 @@ export type Known = {
   inputs: Record<string, Value>;
   steps: Record<
     StepName,
-    { status: "succeeded" | "failed" | "lost" | "skipped"; output: string; tolerated: boolean }
+    {
+      status: "succeeded" | "failed" | "lost" | "skipped" | "couldnt_check";
+      output: string;
+      tolerated: boolean;
+    }
   >;
 };
 

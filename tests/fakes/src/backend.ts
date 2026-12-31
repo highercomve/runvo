@@ -34,7 +34,10 @@ export function fakeBackend(): Backend & {
   attached: Map<string, Uint8Array>;
   /** The script writes a line. */
   say(execution: ExecutionId, text: string, stream?: "out" | "err"): void;
-  end(execution: ExecutionId, how: { success: boolean; output?: string } | "unknown"): void;
+  end(
+    execution: ExecutionId,
+    how: { success: boolean; output?: string; reason?: string } | "unknown",
+  ): void;
   /** Saves the checkpoint event while leaving the container running until `end`. */
   holdCheckpointExit(execution: ExecutionId): void;
   /** The next answer to this request is lost: "before" it was done, or "after". */
@@ -339,7 +342,7 @@ export function fakeBackend(): Backend & {
       const e = find(id);
       e.log.push({ at: 0, stream, text, position: e.log.length });
     },
-    end(id: ExecutionId, how: { success: boolean; output?: string } | "unknown") {
+    end(id: ExecutionId, how: { success: boolean; output?: string; reason?: string } | "unknown") {
       const e = find(id);
       if (e.facts.state !== "running") throw new Error("it isn't running");
       if (how !== "unknown") e.output = how.output ?? "";
@@ -349,7 +352,12 @@ export function fakeBackend(): Backend & {
         e,
         how === "unknown"
           ? { known: false }
-          : { known: true, success: how.success, endedBeforeSignal: true },
+          : {
+              known: true,
+              success: how.success,
+              endedBeforeSignal: true,
+              ...(how.reason && { reason: how.reason }),
+            },
       );
     },
     holdCheckpointExit: (id: ExecutionId) => void heldCheckpoints.add(id),

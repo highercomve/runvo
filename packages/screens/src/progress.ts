@@ -51,10 +51,14 @@ const brokenOf = ({ state, progress }: api.RunLine) =>
     : undefined;
 
 const allowedFailures = (progress: api.StepLine[]) =>
-  progress.filter((step) => step.continuedAnyway && !step.fixResult);
+  progress.filter((step) => step.continuedAnyway && !step.fixResult && !step.couldntCheck);
 
 function noteOf(run: api.RunLine): string | undefined {
   const { state, progress } = run;
+  if (run.stop) return run.stop;
+  const issue = progress.find((step) => step.couldntCheck);
+  if (run.ending === "couldnt_check" && issue)
+    return `${issue.name}: ${issue.reason ?? "Couldn’t check."}`;
   const allowed = allowedFailures(progress).map(({ name, words }) =>
     words === undefined ? name : `${name} (${failureText({ words })})`,
   );

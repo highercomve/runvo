@@ -69,6 +69,7 @@ export const setupEndingLabels = {
   waiting: "Waiting for you",
   stopped: "Stopped",
   unclear: "Unclear",
+  couldnt_check: "Couldn’t check",
 };
 
 const triggers = ["validationTrigger", "fixTrigger"] as const;

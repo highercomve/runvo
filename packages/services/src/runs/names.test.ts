@@ -250,7 +250,7 @@ test("words that say timeout decide nothing", async () => {
 test("Runvo's own reasons win over the words", async () => {
   for (const reason of ["timeout", "It ran out of memory.", "log_limit", "disk"]) {
     const { attempt } = await fail(["main moved."], failing(reason));
-    expect(attempt.reason).toBe(reason);
+    expect(attempt.reason).toBe(reason === "disk" ? "The disk is full." : reason);
     expect(attempt.words).toBeUndefined();
   }
 });

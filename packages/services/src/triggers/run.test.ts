@@ -595,3 +595,26 @@ test("saving settings keeps the switched state and requires mappings for require
     await write["trigger.delete"](who, { id: saved.id }, request("delete removed")),
   ).toMatchObject(missing);
 });
+
+test("a check that could not run triggers only its own ending", async () => {
+  const { world, program, save, trigger, start, finish } = await setup((step) =>
+    step === "check"
+      ? {
+          known: true,
+          success: false,
+          endedBeforeSignal: true,
+          reason: "exit code 75",
+        }
+      : { success: true },
+  );
+  const source = await save("check");
+  const fixer = await save("fix");
+  const ownerNotice = await save("unavailable");
+  value(await trigger(source, fixer, { endings: ["failed"] }));
+  value(await trigger(source, ownerNotice, { endings: ["couldnt_check"] }));
+  await start(source);
+  world.boot(program);
+  await finish();
+  expect(world.launched("fix")).toHaveLength(0);
+  expect(world.launched("unavailable")).toHaveLength(1);
+});

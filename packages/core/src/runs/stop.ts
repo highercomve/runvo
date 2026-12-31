@@ -1,7 +1,7 @@
 // Stop, for the whole run or one step.
 // stop_run blocks all launches until a tap. stop_step holds the selected step and blocks its
 // dependents.
-import type { Attempt, Given, RunFacts, RunJob } from "../types";
+import type { Attempt, Given, RunFacts, RunJob, StopRecord } from "../types";
 import { stopAgent } from "./ending";
 import { keep } from "./files";
 import { active, affected, good, ready, restartRoots } from "./steps";
@@ -12,6 +12,7 @@ export function requestStop(
   target: Attempt | undefined,
   given: Given,
   jobs: RunJob[],
+  stoppedBy: StopRecord,
 ) {
   const { now } = given;
   if (!facts.restart && (target ? target.held : facts.wantStop)) return;
@@ -32,8 +33,10 @@ export function requestStop(
       jobs.push({ do: "expire_resume", attempt: attempt.id, at: now });
     }
   }
-  if (!target) facts.wantStop = true;
-  else if (canceled && good(target)) {
+  if (!target) {
+    facts.wantStop = true;
+    facts.stoppedBy = stoppedBy;
+  } else if (canceled && good(target)) {
     const following = affected(facts, steps, target.step).filter(
       (entry) => entry.step !== target?.step,
     );
@@ -49,6 +52,7 @@ export function requestStop(
   if (target && (active(target) || target.state === "pending" || target.quotaReached?.offer))
     target.held = true;
   for (const attempt of target ? [target] : steps) {
+    if (attempt.held || active(attempt)) attempt.stoppedBy ??= stoppedBy;
     delete attempt.modelPickAt;
     if (
       attempt.agent &&
@@ -56,8 +60,10 @@ export function requestStop(
         (attempt.state === "pending" && ready(facts, steps, attempt) && !facts.restarting)) &&
       attempt.state !== "collecting"
     ) {
+      attempt.stoppedBy ??= stoppedBy;
       stopAgent(facts, attempt, given, jobs);
     } else if (attempt.state === "pending" && ready(facts, steps, attempt) && !facts.restarting) {
+      attempt.stoppedBy ??= stoppedBy;
       attempt.state = "stopped";
       delete attempt.nextTryAt;
       if (attempt.resumeFrom) keep(attempt, now, jobs);

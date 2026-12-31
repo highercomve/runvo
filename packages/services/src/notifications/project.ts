@@ -1,5 +1,5 @@
 import type { SetupEnding, SetupNotices } from "@runvo/api";
-import type { ProjectId } from "@runvo/core";
+import type { ProjectId, RunTriggerEnding } from "@runvo/core";
 import type { ReadTx, Tx } from "@runvo/ports";
 
 const keyOf = (project: ProjectId, channel: keyof SetupNotices) =>
@@ -18,6 +18,7 @@ export function projectNotices(
         value === "failed" ||
         value === "succeeded" ||
         value === "unclear" ||
+        value === "couldnt_check" ||
         value === "stopped",
     );
 }
@@ -34,4 +35,11 @@ export function saveProjectNotices(
   const before = table.get(id);
   if (before) table.replace(before, row);
   else table.add(row);
+}
+
+export function wantsEnding(
+  chosen: readonly (RunTriggerEnding | "waiting")[],
+  ending: RunTriggerEnding,
+) {
+  return chosen.includes(ending) || (ending === "couldnt_check" && chosen.includes("failed"));
 }

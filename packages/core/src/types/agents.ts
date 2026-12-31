@@ -1,5 +1,5 @@
 import type { AskId, Given, Time } from "./base";
-import type { AttemptState } from "./runs";
+import type { AttemptState, StopRecord } from "./runs";
 
 export type ActivityKind =
   | "message"
@@ -63,6 +63,7 @@ export type AgentSpoolEvent = { number: number; at: Time } & (
       cutOff?: true;
       /** The CLI refused the prompt before it took it. */
       promptRefused?: true;
+      couldntCheck?: true;
       how: "normal" | "error" | "quota" | "sign_in" | "work_limit" | "timeout";
       until?: Time;
       reason?: string;
@@ -127,7 +128,9 @@ export type AgentEnding = {
   state: "failed" | "stopped" | "lost" | "replaced";
   reason: string;
   force?: true;
+  stoppedBy?: StopRecord;
   retry?: true;
+  couldntCheck?: true;
 };
 
 export type AgentFacts = {
@@ -169,6 +172,8 @@ export type AgentFacts = {
   outputCheck?: { turn: number; valid: boolean };
   corrected?: true;
   goingOn: number;
+  checkRetries?: number;
+  checkReason?: string;
   /**
    * A saved Try again resets the count and clears the deadline, even if the reset is still ahead.
    */
@@ -211,12 +216,13 @@ export type AgentEvent =
       ending?: AgentEnding;
       filesUnsafe?: true;
       again?: true;
+      checkReason?: string;
       history?: AgentHistory;
     }
   | { is: "end"; ending: AgentEnding }
   | { is: "answer"; ask: AskId; text: string }
   | { is: "permission"; ask: AskId; allow: boolean }
-  | { is: "work"; ask: AskId; goOn: boolean }
+  | { is: "work"; ask: AskId; goOn: boolean; stoppedBy?: StopRecord }
   | { is: "finish"; ask: AskId }
   /** The shim has answered `decide`: the CLI took it, or nobody waits for it any more. */
   | { is: "decision_taken"; ask: AskId }

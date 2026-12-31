@@ -237,7 +237,7 @@ export function RunTriggersSection({ client, project, pipeline, inputRules }: Pr
                     })
                   }
                 />
-                {one}
+                {one === "couldnt_check" ? "Couldn’t check" : one}
               </label>
             ))}
           </fieldset>

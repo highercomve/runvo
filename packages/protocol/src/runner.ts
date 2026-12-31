@@ -358,6 +358,8 @@ export type ExecutionFacts = {
   cleaned?: true;
   /** Set when `never_started` came from a final refusal (Docker refused it, unusable image). */
   final?: true;
+  /** The runner proved the program never started and recorded an availability problem. */
+  couldntCheck?: true;
   checkoutMissing?: true;
   /** True when the step's files couldn't be synced safely to disk. */
   filesUnsafe?: true;

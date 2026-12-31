@@ -70,7 +70,12 @@ function useDoing(client: Client, runs: RunLine[]): Map<c.AttemptId, Doing> {
  * A step's state without its colour: a sign beside the name, and a bar that is hollow until the
  * step has begun.
  */
-function look({ state, continuedAnyway }: StepLine): { sign: string; color: string; bar: string } {
+function look({ state, continuedAnyway, couldntCheck }: StepLine): {
+  sign: string;
+  color: string;
+  bar: string;
+} {
+  if (couldntCheck) return { sign: "?", color: "var(--asks-ink)", bar: "bar-asks" };
   if (continuedAnyway) return { sign: "!", color: "var(--bad)", bar: "bar-allowed" };
   if (state === "waiting") return { sign: "", color: "var(--muted)", bar: "bar-open" };
   if (state === "skipped") return { sign: "–", color: "var(--muted)", bar: "bar-open" };
@@ -111,7 +116,7 @@ function StepMap({ run, now, silent }: { run: RunLine; now?: number; silent?: Se
               return (
                 <div
                   key={step.name}
-                  title={`${showHiddenChars(step.name)}: ${step.continuedAnyway ? "Failed, and the run went on" : words.state(step.state).label}`}
+                  title={`${showHiddenChars(step.name)}: ${step.couldntCheck ? `Couldn’t check. ${step.reason ?? ""}` : step.continuedAnyway ? "Failed, and the run went on" : words.state(step.state).label}`}
                 >
                   <div
                     className={`bar ${silent?.has(step.name) ? "bar-full" : bar}`}
@@ -219,11 +224,13 @@ function StepList({ run, now, silent }: { run: RunLine; now: number; silent: Set
                   {sign || "○"} {showHiddenChars(step.name)}
                 </span>
                 <span className="shrink-0 tabular-nums" style={{ color: "var(--muted)" }}>
-                  {step.continuedAnyway
-                    ? "Failed, went on"
-                    : step.state === "waiting"
-                      ? "Not yet"
-                      : words.state(step.state).label}{" "}
+                  {step.couldntCheck
+                    ? "Couldn’t check"
+                    : step.continuedAnyway
+                      ? "Failed, went on"
+                      : step.state === "waiting"
+                        ? "Not yet"
+                        : words.state(step.state).label}{" "}
                   {timeOf(step, now)}
                   {silent.has(step.name) ? (
                     <span style={{ color: "var(--asks-ink)" }}>, no news</span>
@@ -275,6 +282,7 @@ function LiveCard({
   );
   const [showSteps, setShowSteps] = useState(false);
   const ask = asking[0]?.ask;
+  const issue = run.progress.find((step) => step.couldntCheck);
   const title = showHiddenChars(run.title ?? run.name);
   return (
     <div
@@ -335,6 +343,14 @@ function LiveCard({
             Review
           </span>
         </div>
+      ) : null}
+      {issue ? (
+        <p className="text-sm break-words" style={{ color: "var(--asks-ink)" }}>
+          {showHiddenChars(issue.name)} couldn’t check. {showHiddenChars(issue.reason ?? "")}
+          {issue.retryAt !== undefined
+            ? ` Tries again at ${new Date(issue.retryAt).toLocaleTimeString()}.`
+            : ""}
+        </p>
       ) : null}
       {active.length > asking.length ? (
         <div className="space-y-1 w-full">
@@ -467,6 +483,7 @@ export function InLine({ runs, projects, onOpenRun }: Omit<Shown, "client">) {
 /** How a run ended. One that went on without a failed step isn't as good as the others. */
 function EndBadge({ run }: { run: RunLine }) {
   const { broken } = runProgress(run);
+  if (run.ending === "couldnt_check") return <StateBadge state={run.ending} />;
   if (run.state !== "succeeded" || broken.length === 0) return <StateBadge state={run.state} />;
   return (
     <span
@@ -520,7 +537,11 @@ function RunRow({
             className="text-xs 2xl:text-sm break-words"
             style={{
               color:
-                run.state === "failed" || run.state === "interrupted" ? "var(--bad)" : "var(--ink)",
+                run.ending === "couldnt_check"
+                  ? "var(--asks-ink)"
+                  : run.state === "failed" || run.state === "interrupted"
+                    ? "var(--bad)"
+                    : "var(--ink)",
             }}
           >
             {showHiddenChars(note)}

@@ -77,12 +77,19 @@ export function ChatRunLine({
         {progress ? ` · ${progress}` : ""}
       </span>
       <ul id={`chat-steps-${run.id}`} className="chat-run-steps" hidden={!open}>
-        {run.steps.map(({ name, state }) => (
-          <li key={name}>
-            {showHiddenChars(name)} · {state === "pending" ? "Waiting" : words.state(state).label}
+        {run.steps.map(({ name, state, couldntCheck, reason }) => (
+          <li key={name} style={couldntCheck ? { color: "var(--asks-ink)" } : undefined}>
+            {showHiddenChars(name)} ·{" "}
+            {couldntCheck
+              ? "Couldn’t check"
+              : state === "pending"
+                ? "Waiting"
+                : words.state(state).label}
+            {reason ? ` · ${showHiddenChars(reason)}` : ""}
           </li>
         ))}
       </ul>
+      {run.stop ? <p className="chat-run-status">{showHiddenChars(run.stop)}</p> : null}
       {asks.map((ask) => (
         <ChatRunAsk
           key={ask.id}

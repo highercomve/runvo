@@ -3,7 +3,7 @@ import type * as c from "@runvo/core";
 import type { Words } from "./interfaces";
 
 const stateLabels: Record<
-  api.StepView["state"] | c.RunState,
+  api.StepView["state"] | c.RunState | "couldnt_check",
   { label: string; tone: "quiet" | "busy" | "good" | "bad" | "asks" }
 > = {
   queued: { label: "Queued", tone: "quiet" },
@@ -15,6 +15,7 @@ const stateLabels: Record<
   collecting: { label: "Saving", tone: "busy" },
   succeeded: { label: "Done", tone: "good" },
   failed: { label: "Failed", tone: "bad" },
+  couldnt_check: { label: "Couldn’t check", tone: "asks" },
   stopped: { label: "Stopped", tone: "quiet" },
   replaced: { label: "Replaced", tone: "quiet" },
   interrupted: { label: "Interrupted", tone: "bad" },

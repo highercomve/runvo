@@ -6,7 +6,7 @@ import {
   envFits,
   type FileId,
   fixAnswer,
-  type Known,
+  knownValues,
   ok,
   parseDuration,
   pipelineText,
@@ -31,22 +31,12 @@ export function memoryMb(text: string): number | undefined {
   return Number(count) * (unit?.toLowerCase() === "g" ? 1024 : 1) || undefined;
 }
 
-export function known(facts: RunFacts): Known {
-  const steps: Known["steps"] = {};
-  for (const { step, state, output = "", toleratedBy } of facts.attempts) {
-    if (state === "succeeded" || state === "failed" || state === "lost" || state === "skipped")
-      steps[step] = { status: state, output, tolerated: toleratedBy !== undefined };
-    else delete steps[step];
-  }
-  return { inputs: facts.inputs, steps };
-}
-
 function environment(
   step: ScriptStep | AgentStep,
   facts: RunFacts,
 ): Result<Record<string, string>> {
   const env: Record<string, string> = {};
-  const values = known(facts);
+  const values = knownValues(facts);
   for (const [name, text] of Object.entries(step.env ?? {})) {
     const filled = pipelineText.fill(text, values);
     if (!filled.ok)

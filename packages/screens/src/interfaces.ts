@@ -460,7 +460,7 @@ export interface SetupScreen extends Screen<SetupScreenState> {
 
 /** The words and colours for states, the same everywhere: "unclear", never "lost". */
 export interface Words {
-  state(state: api.StepView["state"] | c.RunState): {
+  state(state: api.StepView["state"] | c.RunState | "couldnt_check"): {
     label: string;
     tone: "quiet" | "busy" | "good" | "bad" | "asks";
   };

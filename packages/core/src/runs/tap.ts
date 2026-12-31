@@ -26,7 +26,12 @@ export function tap(
     ((event.button === "stop_run" && event.step === undefined) ||
       (event.button === "stop_step" && target))
   ) {
-    requestStop(facts, steps, target, given, jobs);
+    requestStop(facts, steps, target, given, jobs, {
+      by: event.by,
+      at: given.now,
+      source: event.stopSource,
+      reason: event.stopReason,
+    });
     return ok(null);
   }
   const button = buttons(facts).find(
@@ -89,5 +94,8 @@ export function tap(
       target.held = false;
     }
   }
+  if (!facts.wantStop)
+    for (const attempt of steps)
+      if (attempt.state === "pending" && !attempt.held) delete attempt.stoppedBy;
   return ok(null);
 }

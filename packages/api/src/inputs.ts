@@ -308,6 +308,7 @@ export const inputs = {
       })
       .optional(),
     nextModel: modelChoice.optional(),
+    stopReason: z.string().trim().max(200).optional(),
     failedAttempt: id<"attempt">().optional(),
     explanation: execution.optional(),
     step: stepName.optional(),

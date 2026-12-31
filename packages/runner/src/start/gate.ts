@@ -26,7 +26,7 @@ export function makeGate({ journal }: { journal: RunnerJournal }): Gate {
                 : { signInRestartedAt: row.signInRestartedAt ?? Date.now() }),
             });
           } else if (row.state === "unknown" || row.state === "created")
-            journal.write(fenced(row, "The runner was restarted before it could start."));
+            journal.write(fenced(row, "The runner was restarted before it could start.", true));
         }
       }),
   };

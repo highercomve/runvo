@@ -35,6 +35,7 @@ export type CliIo = {
   readKey(): Promise<string>;
   onInterrupt(handler: () => void): () => void;
   configDir?: string;
+  color?: boolean;
 };
 
 const HELP = `runvo — Runvo command line
@@ -51,7 +52,8 @@ Usage:
   runvo start <pipeline> [--input name=value]... [--watch]
   runvo runs [project]                       List the newest runs
   runvo watch <run>                          Follow steps and logs live (Ctrl+C only stops watching)
-  runvo stop|resume|restart <run>            Stop a run, or let it go on
+  runvo stop <run> [--reason "text"]         Stop a run
+  runvo resume|restart <run>                Let a run go on
   runvo version                              Show this program's version, and of everything on the server
   runvo --help                               Show this help
 
@@ -73,6 +75,7 @@ function parse(argv: string[]) {
     allowPositionals: true,
     options: {
       json: { type: "boolean" },
+      reason: { type: "string" },
       watch: { type: "boolean" },
       help: { type: "boolean", short: "h" },
       input: { type: "string", multiple: true },
@@ -86,6 +89,8 @@ function parse(argv: string[]) {
     throw new Error(`Unexpected: ${rest[0] ?? about}`);
   if (command !== "start" && (values.watch || values.input))
     throw new Error("--watch and --input belong to `runvo start`.");
+  if (values.reason !== undefined && (command !== "stop" || values.reason.trim().length > 200))
+    throw new Error("--reason is for stop and may have at most 200 characters.");
   const inputs = (values.input ?? []).map((pair): [string, string] => {
     const at = pair.indexOf("=");
     if (at < 1) throw new Error("Use --input name=value.");
@@ -98,6 +103,7 @@ function parse(argv: string[]) {
     inputs,
     json: values.json ?? false,
     watch: values.watch ?? false,
+    reason: values.reason,
     help: values.help ?? false,
   };
 }
@@ -203,7 +209,7 @@ async function startedRun(
   return refuse("unavailable", "This start waits for your approval in the app.");
 }
 
-async function press(client: Client, id: RunId, button: ButtonName) {
+async function press(client: Client, id: RunId, button: ButtonName, stopReason?: string) {
   const before = await client.call("run.get", { id });
   const inspected =
     !before.ok && button === "stop_run" ? await client.call("run.inspect", { id }) : undefined;
@@ -213,14 +219,24 @@ async function press(client: Client, id: RunId, button: ButtonName) {
       ? inspected.value.run.basis
       : undefined;
   if (basis === undefined) return before;
-  const pressed = await client.call("run.press", { id, button, basis });
+  const pressed = await client.call("run.press", {
+    id,
+    button,
+    basis,
+    ...(stopReason && { stopReason }),
+  });
   if (!pressed.ok || !pressed.value.checking) return pressed;
   const started = await startedRun(client, { checking: pressed.value.checking });
   return started.ok ? client.call("run.get", { id: started.value }) : started;
 }
 
 /** The step that ended the run badly, and what happened. */
-function whyFailed({ state, progress }: RunLine): string | undefined {
+function whyFailed({ state, progress, ending, stop }: RunLine): string | undefined {
+  if (stop) return stop;
+  if (ending === "couldnt_check") {
+    const issue = progress.find((step) => step.couldntCheck);
+    return issue?.reason;
+  }
   const step =
     state === "failed"
       ? progress.find(
@@ -232,6 +248,9 @@ function whyFailed({ state, progress }: RunLine): string | undefined {
 }
 
 /** 0 only if the run succeeded. */
+const couldNotCheck = (io: CliIo) =>
+  io.color ? "\x1b[33mcouldn’t check\x1b[0m" : "couldn’t check";
+
 async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): Promise<number> {
   const quit = new AbortController();
   const stopListening = io.onInterrupt(() => quit.abort());
@@ -262,13 +281,17 @@ async function watchRun(client: Client, run: RunId, io: CliIo, json: boolean): P
       } else if (json) await io.stdout(safeJson({ run, ...event }));
       else if (event.is === "step")
         await io.stdout(
-          `[step] ${safe(event.step)}: ${event.state === "lost" ? "unclear" : event.state}${event.reason ? ` (${safe([event.reason, event.words].filter(Boolean).join(": "))})` : ""}\n`,
+          `[step] ${safe(event.step)}: ${event.couldntCheck ? couldNotCheck(io) : event.state === "lost" ? "unclear" : event.state}${event.reason ? ` (${safe([event.reason, event.words].filter(Boolean).join(": "))})` : ""}${event.retryAt !== undefined ? ` Tries again at ${new Date(event.retryAt).toISOString()}.` : ""}\n`,
         );
       else if (event.is === "waiting")
         await io.stdout("[run] waiting for your decision in the app\n");
       else if (event.is === "gap") await io.stdout(`[log] ${safe(event.why)}\n`);
-      else await io.stdout(`[run] ${event.state}\n`);
-      if (event.is === "over") return event.state === "succeeded" ? 0 : 1;
+      else
+        await io.stdout(
+          `[run] ${event.ending === "couldnt_check" ? couldNotCheck(io) : event.state}${event.stop ? ` · ${safe(event.stop)}` : ""}\n`,
+        );
+      if (event.is === "over")
+        return event.ending === "couldnt_check" ? 75 : event.state === "succeeded" ? 0 : 1;
     }
   } finally {
     stopListening();
@@ -305,7 +328,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     );
     return 1;
   }
-  const { command, about, rest, inputs, json, watch, help } = parsed;
+  const { command, about, rest, inputs, json, watch, help, reason } = parsed;
   /** Prints an answer, as JSON or line by line. */
   async function show<T>(answer: Result<T>, lines: (value: T) => string[]): Promise<number> {
     if (!answer.ok) return fail(io, answer.problems, json);
@@ -493,7 +516,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       await io.stderr(`Only the newest ${page.value.items.length} runs are shown.\n`);
     return show(page.ok ? ok(page.value.items) : page, (runs) =>
       runs.map((run) =>
-        [run.id, run.state, run.title ?? run.name, whyFailed(run)].filter(Boolean).join("  "),
+        [
+          run.id,
+          run.ending === "couldnt_check" ? couldNotCheck(io) : run.state,
+          run.title ?? run.name,
+          whyFailed(run),
+        ]
+          .filter(Boolean)
+          .join("  "),
       ),
     );
   }
@@ -513,6 +543,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 
   const button = BUTTONS[command];
   if (button)
-    return show(await press(client, wanted as RunId, button), (run) => [`${run.id}  ${run.state}`]);
+    return show(await press(client, wanted as RunId, button, reason), (run) => [
+      `${run.id}  ${run.state}`,
+    ]);
   return watchRun(client, wanted as RunId, io, json);
 }

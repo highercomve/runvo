@@ -178,7 +178,11 @@ export function Badge({ tone, children }: { tone: keyof typeof toneStyles; child
   );
 }
 
-export function StateBadge({ state }: { state: api.StepView["state"] | c.RunState }) {
+export function StateBadge({
+  state,
+}: {
+  state: api.StepView["state"] | c.RunState | "couldnt_check";
+}) {
   const { tone, label } = words.state(state);
   return <Badge tone={tone}>{label}</Badge>;
 }
@@ -768,6 +772,7 @@ export function CheckingBanner({
 
 function StepCard({
   step,
+  couldntCheck,
   selected,
   interactive,
   continuedAnyway,
@@ -776,6 +781,7 @@ function StepCard({
   onPick,
 }: {
   step: Drawing["rows"][number]["steps"][number];
+  couldntCheck?: true;
   selected: boolean;
   interactive: boolean;
   continuedAnyway: boolean;
@@ -796,7 +802,7 @@ function StepCard({
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-        {step.state ? <StateBadge state={step.state} /> : null}
+        {step.state ? <StateBadge state={couldntCheck ? "couldnt_check" : step.state} /> : null}
         {continuedAnyway ? <AskPill>Continued anyway</AskPill> : null}
         {canContinueAnyway && !continuedAnyway ? <AskPill>Action needed</AskPill> : null}
       </div>
@@ -924,7 +930,9 @@ export function DrawingView({
                       </span>
                     ) : null}
                   </div>
-                  {summary ? <StateBadge state={summary.state} /> : null}
+                  {summary ? (
+                    <StateBadge state={summary.couldntCheck ? "couldnt_check" : summary.state} />
+                  ) : null}
                 </div>
 
                 <div className={`grid gap-2 ${groupCols}`}>
@@ -934,6 +942,7 @@ export function DrawingView({
                       <StepCard
                         key={step.name}
                         step={step}
+                        couldntCheck={stepView?.couldntCheck}
                         selected={step.name === picked}
                         interactive={interactive}
                         continuedAnyway={Boolean(stepView?.continuedAnyway)}
@@ -979,6 +988,7 @@ export function DrawingView({
                     <StepCard
                       key={step.name}
                       step={step}
+                      couldntCheck={stepView?.couldntCheck}
                       selected={step.name === picked}
                       interactive={interactive}
                       continuedAnyway={Boolean(stepView?.continuedAnyway)}

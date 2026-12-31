@@ -16,7 +16,7 @@ export function knownValues(facts: RunFacts): Known {
       old.state === "skipped"
     ) {
       known.steps[old.step] = {
-        status: old.state,
+        status: old.couldntCheck ? "couldnt_check" : old.state,
         output: old.output ?? "",
         tolerated: old.toleratedBy !== undefined,
       };
@@ -107,6 +107,25 @@ export function decideStepWhen(
     return false;
   }
   if (!match.value) {
+    const checks = entryOf(facts, attempt.step)?.fixResult && condition["@failed"];
+    const unavailable =
+      Array.isArray(checks) &&
+      checks.flatMap((history) => {
+        if (typeof history !== "string") return [];
+        const latest = history
+          .split("|")
+          .findLast(
+            (name) =>
+              known.steps[name]?.status !== undefined && known.steps[name]?.status !== "skipped",
+          );
+        return latest && known.steps[latest]?.status === "couldnt_check" ? [latest] : [];
+      })[0];
+    if (unavailable) {
+      attempt.state = "failed";
+      attempt.couldntCheck = true;
+      attempt.reason = current(facts).find(({ step }) => step === unavailable)?.reason;
+      return false;
+    }
     attempt.state = "skipped";
     return false;
   }

@@ -37,7 +37,7 @@ import { sendPush } from "../notifications";
 import { sendTelegram } from "../notifications/telegram/messages";
 import { handleTelegramUpdate } from "../notifications/telegram/updates";
 import { sendWebhook } from "../notifications/webhooks";
-import { sendAllowedImages } from "../pipelines";
+import { prepareImage, sendAllowedImages } from "../pipelines";
 import { syncHook } from "../projects/setup/webhook";
 import { DAY_MS, isPinned, syncPins, tidyUp } from "../retention";
 import {
@@ -232,11 +232,18 @@ export function makeWork(ports: Ports, all: () => Services) {
     const allowed = () =>
       life.ready && all().system.locked() === undefined && !all().system.standby();
     if (!allowed()) return task.again(SOON);
-    const spec = store.read((tx) => launchSpec(tx, run, attempt, execution, ports.agents));
-    if (spec === "wait") return task.again(SOON);
     const entry = run.facts.compiled.steps.find((entry) => entry.step.id === attempt.step);
     const step = entry?.step;
-    const refused = (reason: string, again: boolean) =>
+    if (step?.type === "script" && attempt.checkRetries) {
+      const version = `${run.pipeline}/${run.version}`;
+      const problem = store.read(
+        (tx) => tx.table("pipeline_versions").get(version)?.images[step.image]?.problem,
+      );
+      if (problem) await prepareImage(ports, version, step.image);
+    }
+    const spec = store.read((tx) => launchSpec(tx, run, attempt, execution, ports.agents));
+    if (spec === "wait") return task.again(SOON);
+    const refused = (reason: string, again: boolean, couldntCheck?: true) =>
       task.done((tx) => {
         mark(tx, execution.id, {
           logOver: true,
@@ -245,13 +252,14 @@ export function makeWork(ports: Ports, all: () => Services) {
           waitReason: undefined,
           reuseCandidates: undefined,
           notStarted: again ? reason : undefined,
-          ...(!again && { disposition: "dropped" }),
+          ...((!again || couldntCheck) && { disposition: "dropped" }),
         });
         apply(tx, clock, run.id, {
           is: "refused",
           attempt: attempt.id,
           reason,
           again,
+          couldntCheck,
           ...(launchVersion !== undefined && { launchVersion }),
         });
       });
@@ -306,7 +314,13 @@ export function makeWork(ports: Ports, all: () => Services) {
         },
       );
     };
-    if (!spec.ok) return refused(spec.problems[0]?.text ?? "This step can't start.", false);
+    if (!spec.ok) {
+      const reason = spec.problems[0]?.text ?? "This step can't start.";
+      const unavailable = /^The image .* can't be fetched:|^This CLI image isn't available/.test(
+        reason,
+      );
+      return refused(reason, unavailable, unavailable || undefined);
+    }
     // Save the full task before launch so a replacement conversation gets the same evidence.
     const prompt = attempt.agent?.messages.find(({ kind }) => kind === "prompt");
     if (entry?.repair && prompt && !prompt.text.endsWith(REPAIR_EVIDENCE_END)) {
@@ -586,7 +600,7 @@ export function makeWork(ports: Ports, all: () => Services) {
           tx.jobs.add({ key: "tidy_up_now", notBefore: clock.now(), job: { do: "tidy_up" } }),
         );
       }
-      return refused(REFUSED[answer.why], answer.again);
+      return refused(REFUSED[answer.why], answer.again, answer.why === "disk_full" || undefined);
     }
     return accepted(answer.facts);
   }

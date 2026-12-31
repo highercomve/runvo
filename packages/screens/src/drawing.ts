@@ -88,6 +88,7 @@ export function drawPipelineYaml(yaml: string): { drawing?: Drawing; problems: c
 export type GroupSummary = {
   state: api.StepView["state"];
   reason?: string;
+  couldntCheck?: true;
   failFast: boolean;
   barrier: "waiting" | "passed" | "blocked" | "skipped";
   barrierText: string;
@@ -110,7 +111,7 @@ export function summarizeGroup(
   memberNames: c.StepName[],
   stepMap: Map<c.StepName, api.StepView>,
   compiled: api.RunView["compiled"],
-  serverGroup?: { state: api.StepView["state"]; reason?: string },
+  serverGroup?: NonNullable<api.RunView["groups"]>[string],
 ): GroupSummary {
   const firstMember = memberNames[0];
   const failFast =
@@ -165,6 +166,7 @@ export function summarizeGroup(
   if (serverGroup) {
     return {
       state: serverGroup.state,
+      ...(serverGroup.couldntCheck && { couldntCheck: true }),
       ...(serverGroup.reason !== undefined && { reason: serverGroup.reason }),
       failFast,
       barrier,
@@ -182,7 +184,19 @@ export function summarizeGroup(
   else if (allSkipped) state = "skipped";
   else if (allCleared) state = "succeeded";
 
-  return { state, failFast, barrier, barrierText, blockedBy };
+  const failures = members.filter((m) => m.state === "failed" && blockedBy.includes(m.name));
+  return {
+    state,
+    failFast,
+    barrier,
+    barrierText,
+    blockedBy,
+    ...(state === "failed" &&
+      failures.length > 0 &&
+      failures.every((m) => m.couldntCheck) && {
+        couldntCheck: true,
+      }),
+  };
 }
 
 function findGroupName(

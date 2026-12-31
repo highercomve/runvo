@@ -614,7 +614,7 @@ test("stopping a chat run leaves unused repair steps out of its progress", async
       runs.replace(row, { ...row, facts: { ...row.facts, attempts } });
     });
     expect((await w.status(w.conversation)).runs?.[0]?.steps).toEqual([
-      { name: "one", state: "stopped" },
+      { name: "one", state: "stopped", reason: expect.stringContaining("Stopped by Owner · App") },
     ]);
   } finally {
     await w.engine.stop();

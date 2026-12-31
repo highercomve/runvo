@@ -159,15 +159,27 @@ function end({ facts, jobs }: Change, ending: NonNullable<AgentFacts["ending"]>)
   if (facts.box !== "off") jobs.push({ do: "agent_stop" });
 }
 
-function retry(change: Change, reason: string) {
+function retry(change: Change, reason: string, couldntCheck = false) {
   const { facts, given, jobs } = change;
   if (facts.tryAt !== undefined || facts.ending) return;
-  const delay = retryMinutes[facts.goingOn];
+  const checks = facts.checkRetries ?? 0;
+  const delay = couldntCheck
+    ? checks < 2 && !facts.inDoubt.length
+      ? retryMinutes[checks]
+      : undefined
+    : retryMinutes[facts.goingOn];
   if (delay === undefined) {
-    end(change, { state: "failed", reason, retry: true });
+    end(change, {
+      state: "failed",
+      reason,
+      ...(couldntCheck ? { couldntCheck: true } : { retry: true }),
+    });
     return;
   }
-  facts.goingOn++;
+  if (couldntCheck) {
+    facts.checkRetries = checks + 1;
+    facts.checkReason = reason;
+  } else facts.goingOn++;
   facts.tryAt = given.now + delay * minute;
   jobs.push({ do: "agent_time", at: facts.tryAt });
 }
@@ -540,6 +552,12 @@ function turnEnded(change: Change, event: TurnEnd) {
     facts.interrupting = true;
     change.jobs.push({ do: "agent_time", at: until }, { do: "agent_stop" });
   } else if (event.how === "quota") waitForQuota(change, event);
+  else if (
+    event.couldntCheck ||
+    event.reason === "Codex is busy. Try again later." ||
+    event.reason === "Codex couldn't reach its provider."
+  )
+    retry(change, event.reason ?? "The provider did not answer.", true);
   else retry(change, event.reason ?? "The agent could not go on.");
 }
 
@@ -707,6 +725,8 @@ function gone(change: Change, event: Extract<AgentEvent, { is: "gone" }>) {
     facts.result ??= { output: facts.lastText ?? "" };
   } else if (command?.saveFailed) {
     useRecord(change, event.history);
+  } else if (event.checkReason && !facts.ending) {
+    retry(change, event.checkReason, true);
   } else if (event.again && !facts.ending) {
     facts.tryAt = change.given.now + minute;
     change.jobs.push({ do: "agent_time", at: facts.tryAt });
@@ -763,7 +783,10 @@ function expire(change: Change) {
   const { facts, given, settings, jobs } = change;
   if (facts.waits.some((wait) => wait.for === "quota") && expireQuota(change)) return;
   if (facts.ending || facts.result) return;
-  if (facts.tryAt !== undefined && facts.tryAt <= given.now) delete facts.tryAt;
+  if (facts.tryAt !== undefined && facts.tryAt <= given.now) {
+    delete facts.tryAt;
+    delete facts.checkReason;
+  }
   for (const wait of facts.waits) {
     const until = wait.decision ? wait.decision.until : wait.until;
     if (until === undefined || until > given.now) continue;
@@ -786,7 +809,13 @@ function expire(change: Change) {
             ? "The usage limit wait expired."
             : wait.for === "sign_in"
               ? "The sign-in wait expired."
-              : "Expired.",
+              : wait.for === "work_limit"
+                ? `Used all ${facts.allowedCalls ?? settings.callLimit ?? CALLS} tool calls, and nobody allowed more in time.`
+                : wait.for === "question"
+                  ? `Nobody answered its question in time: ${wait.text}`
+                  : wait.for === "permission"
+                    ? "Nobody answered its permission request in time."
+                    : "Nobody answered its request in time.",
       });
     }
     if (facts.ending) return;
@@ -822,24 +851,30 @@ function owner(change: Change, event: Extract<AgentEvent, { ask: unknown }>) {
     close(change, wait, "answered");
     facts.finishAllowed = true;
   }
+  if (event.is === "work" && !event.goOn && (wait.for === "work_limit" || wait.for === "quota")) {
+    close(change, wait, "answered");
+    const reason =
+      wait.for === "quota" ? "Stopped at the usage limit." : "Stopped at the work limit.";
+    end(change, {
+      state: "stopped",
+      reason,
+      force: true,
+      ...(event.stoppedBy && { stoppedBy: { ...event.stoppedBy, reason } }),
+    });
+    return;
+  }
   if (event.is === "work" && wait.for === "work_limit") {
     close(change, wait, "answered");
-    if (event.goOn) {
-      facts.grant = true;
-      add(change, "continue", agentText("continue"));
-    } else end(change, { state: "stopped", reason: "Stopped at the work limit.", force: true });
+    facts.grant = true;
+    add(change, "continue", agentText("continue"));
   }
   if (event.is === "work" && wait.for === "quota") {
     close(change, wait, "answered");
-    if (!event.goOn)
-      end(change, { state: "stopped", reason: "Stopped at the usage limit.", force: true });
-    else {
-      facts.quota = { count: 0 };
-      delete facts.tryAt;
-      if (wait.resetAt !== undefined && wait.resetAt > change.given.now) {
-        facts.waits.push({ for: "quota", until: wait.resetAt, text: "" });
-        change.jobs.push({ do: "agent_time", at: wait.resetAt });
-      }
+    facts.quota = { count: 0 };
+    delete facts.tryAt;
+    if (wait.resetAt !== undefined && wait.resetAt > change.given.now) {
+      facts.waits.push({ for: "quota", until: wait.resetAt, text: "" });
+      change.jobs.push({ do: "agent_time", at: wait.resetAt });
     }
   }
 }

@@ -338,6 +338,8 @@ test("known failures have an action in plain text and call no AI", async () => {
     ["The usage limit wait expired.", "usage limit"],
     ["disk", "Free some disk space"],
     ["work_limit", "tool-call limit"],
+    ["Used all 75 tool calls, and nobody allowed more in time.", "max_tool_calls"],
+    ["Nobody answered its question in time: Which branch?", "when the owner can answer"],
     ["The image alpine can't be fetched: unavailable.", "image could not be used"],
   ]) {
     world.store.change((tx) => {

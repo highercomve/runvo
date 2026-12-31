@@ -287,7 +287,7 @@ test("an answer counts once: the second, a late one and one for another text are
     await inbox["inbox.permit"](who, { id: permission, allow: true, basis: "old" }, s.next()),
   ).toMatchObject({ problems: [{ code: "changed_meanwhile" }] });
   await s.becomes("failed");
-  expect(s.latest().reason).toBe("Expired.");
+  expect(s.latest().reason).toBe("Nobody answered its permission request in time.");
   expect(
     await inbox["inbox.permit"](
       who,
@@ -602,6 +602,9 @@ test.each(["Try again", "Stop"] as const)(
       ]);
     } else {
       await s.becomes("stopped");
+      const stopped = await s.view();
+      expect(stopped.stop).toMatch(/^Stopped by .+ · App · .+ · Stopped at the usage limit\.$/);
+      expect(stopped.steps[0]?.reason).toBe(stopped.stop);
       s.reach(reset);
       await s.world.pass(20, () => s.launches().length > 5);
       expect(s.launches()).toHaveLength(5);
@@ -1300,8 +1303,8 @@ test("a decision that came too late still has its time limit", async () => {
   expect(s.latest().reason).toBe("The agent did not take the permission decision.");
 });
 
-test("an idle agent that the runner ended for its log or the disk has failed, and its question is closed", async () => {
-  for (const why of ["log_limit", "disk"]) {
+test("a runner resource limit ends an idle agent and closes its question", async () => {
+  for (const why of ["log_limit", "disk", "It ran out of memory."]) {
     const s = await story([agent("one")], { think: asks("Which way?") });
     await s.becomes("waiting_input");
     const found = [...s.world.runner.executions.values()][0];
@@ -1309,7 +1312,8 @@ test("an idle agent that the runner ended for its log or the disk has failed, an
     s.world.runner.end(found.spec.execution, "unknown");
     found.facts = { ...found.facts, why };
     await s.becomes("failed");
-    expect(s.latest().reason).toBe(why);
+    expect(s.latest().reason).toBe(why === "disk" ? "The disk is full." : why);
+    expect(s.latest().couldntCheck === true).toBe(why !== "log_limit");
     expect(s.asks()).toEqual([]);
     expect(
       await s

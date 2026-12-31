@@ -343,7 +343,8 @@ function syncApprovals(tx: Tx, clock: Clock, run: Row<"runs">) {
         ...before,
         state: approval?.answer
           ? "answered"
-          : attempt.reason === "Expired."
+          : attempt.reason === "Nobody answered the approval in time." ||
+              attempt.reason === "Expired."
             ? "expired"
             : "cancelled",
         ...(approval?.answer && { answer: approval.answer }),

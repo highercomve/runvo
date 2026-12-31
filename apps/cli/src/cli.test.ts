@@ -362,3 +362,50 @@ test("version shows this program's version and everything on the server", async 
   expect(alone.err).toContain("Not connected");
   expect((await runvo(["version", "extra"])).code).toBe(1);
 });
+
+test("watch reports an unavailable check with its reason and returns 75", async () => {
+  server.answers["run.get"] = () => ({
+    id: RUN,
+    name: "Validate",
+    state: "failed",
+    ending: "couldnt_check",
+    steps: [
+      {
+        name: "check",
+        state: "failed",
+        couldntCheck: true,
+        reason: "Chromium is missing.",
+        executions: [],
+      },
+    ],
+    basis: "1",
+    buttons: [],
+  });
+  expect(await runvo(["watch", RUN])).toMatchObject({
+    code: 75,
+    out: "[step] check: couldn’t check (Chromium is missing.)\n[run] couldn’t check\n",
+  });
+});
+
+test("stop sends a reason and watch shows the recorded stop", async () => {
+  const stop = "Stopped by Owner · Key Laptop · 2026-12-31T12:00:00.000Z · Maintenance";
+  server.answers["run.get"] = () => ({
+    id: RUN,
+    name: "Validate",
+    state: "stopped",
+    ending: "stopped",
+    stop,
+    steps: [],
+    basis: "1",
+    buttons: [],
+  });
+  server.answers["run.press"] = (input) => {
+    expect(input).toMatchObject({ id: RUN, button: "stop_run", stopReason: "Maintenance" });
+    return { id: RUN, state: "stopped", stop };
+  };
+  expect((await runvo(["stop", RUN, "--reason", "Maintenance"])).code).toBe(0);
+  expect(await runvo(["watch", RUN])).toMatchObject({
+    code: 1,
+    out: `[run] stopped · ${stop}\n`,
+  });
+});

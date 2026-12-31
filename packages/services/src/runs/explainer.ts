@@ -9,6 +9,7 @@ import {
   failureAnswer,
   id,
   isCommitSha,
+  knownValues,
   ok,
   parseRepoUrl,
   pipelineText,
@@ -30,7 +31,6 @@ import { buildSpec, deleteCheckFile } from "../starts/check";
 import { changed as areaChanged } from "../system";
 import { executionOf, hasSlot, mark, readyLogin } from "./change";
 import { helperSpec, helperTurn, quiet, sendHelper } from "./helper";
-import { known } from "./launch";
 import { advanceQueue } from "./queue";
 
 type Run = Row<"runs">;
@@ -49,9 +49,16 @@ const LOGIN = "Sign in to Claude or Codex to explain this failure.";
 export function knownFailure(attempt: Attempt, execution?: Execution): string | undefined {
   const { reason = "", state } = attempt;
   if (state !== "failed" && state !== "stopped") return undefined;
+  if (reason.startsWith("Used all ") && reason.includes("tool calls,"))
+    return "Raise max_tool_calls or give the agent less work before trying again.";
+  if (reason.startsWith("Nobody answered its question in time"))
+    return "Try again when the owner can answer the question in the app or a connected channel.";
   if (reason === "Rejected.")
     return "Someone rejected the approval. Check what needs to change before trying again.";
-  if (reason === "Expired." && attempt.approval)
+  if (
+    attempt.approval &&
+    (reason === "Nobody answered the approval in time." || reason === "Expired.")
+  )
     return "The approval expired. Try again when someone can answer it.";
   if (reason === "Stopped." && state === "stopped")
     return "The step was stopped. Restart it if you want it to run again.";
@@ -91,6 +98,8 @@ export function knownFailure(attempt: Attempt, execution?: Execution): string | 
     )
   )
     return "The step's image could not be used. Check the image and try again.";
+  if (attempt.couldntCheck)
+    return "Check the computer, runner or service named in the reason before trying again.";
   if (
     attempt.approval ||
     execution?.facts?.state === "never_started" ||
@@ -391,7 +400,7 @@ export async function repairInput(
           ) ?? history;
       const attempt = facts.attempts.findLast((entry) => entry.step === name);
       const step = facts.compiled.steps.find((entry) => entry.step.id === name)?.step;
-      return attempt?.state === "failed" && step?.type === "script"
+      return attempt?.state === "failed" && !attempt.couldntCheck && step?.type === "script"
         ? [{ name, reason: attempt.reason, command: step.run, row: executionOf(tx, attempt.id) }]
         : [];
     }),
@@ -428,7 +437,7 @@ export async function repairInput(
       ...(note && { note }),
     });
   });
-  const instructions = pipelineText.fill(repair.prompt ?? "", known(facts));
+  const instructions = pipelineText.fill(repair.prompt ?? "", knownValues(facts));
   if (!instructions.ok) return instructions;
   const owner = [instructions.value, repair.note].filter(Boolean).join("\n\n");
   return ok(

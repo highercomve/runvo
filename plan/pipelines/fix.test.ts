@@ -154,6 +154,7 @@ function fixture() {
         tests: done(""),
         laws: done(""),
         "try-scope": done({ required: false }),
+        "try-browser": { status: "skipped", output: "", tolerated: false },
         ...Object.fromEntries(["try-phone", "try-much", "try-interruptions", "try-access"].map((id) => [id, { status: "skipped" as const, output: "", tolerated: false }])),
       },
     }), checkout, validationSteps);
@@ -550,10 +551,12 @@ test("green checks cannot publish a browser repair without a red-then-green regr
   const regressions = steps.find(({ step }) => step.id === "regressions")?.step;
   if (regressions?.type !== "script") throw Error("Expected the regression checks.");
   // The ordinary checks and the Bun install have already succeeded.
+  mkdirSync(join(workspace, "bin"));
+  writeFileSync(join(workspace, "bin", "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
   const run = () =>
-    Bun.spawnSync(["sh", "-e", "-c", regressions.run.split("\n").filter((line) => !line.includes("npm install")).join("\n").replace("/tmp/bun/node_modules/.bin/bun", "bun")], {
+    Bun.spawnSync(["sh", "-e", "-c", regressions.run.replace("/tmp/bun/node_modules/.bin/bun", "bun")], {
       cwd: workspace,
-      env: { ...process.env, FIXED: "T1: Repaired the value." },
+      env: { ...process.env, PATH: `${join(workspace, "bin")}:${process.env.PATH}`, FIXED: "T1: Repaired the value." },
     });
   const absent = run();
   expect(absent.exitCode).toBe(1);
