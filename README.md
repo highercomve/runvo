@@ -384,7 +384,7 @@ Set it up once:
 
 1. In the installation folder, run `bun install --frozen-lockfile`. Keep that folder clean: no changed files.
 2. In Runvo, save `plan/pipelines/deploy.yml` as a pipeline. Add `https://github.com/highercomve/runvo` under **Repositories Runvo may use**.
-3. Under **Connections and secrets**, save two secrets for that project: `GITHUB_TOKEN`, which can read the repository, and `DEPLOY_STATUS_PUBLISHER`, the GitHub name that `gh` uses on this computer. `gh auth status` shows it, and that account must be allowed to write commit statuses.
+3. Under **Connections and secrets**, save the secret `GITHUB_TOKEN` for that project. It must be able to read the repository. In the pipeline, `DEPLOY_STATUS_PUBLISHER` is the GitHub name that `gh` uses on this computer. `gh auth status` shows it, and that account must be allowed to write commit statuses. Change it if yours is another one. Don’t save it as a secret: Runvo would then hide that word everywhere.
 4. Under **Keys**, create a key with **Read only** for that project, with **Propose pipelines** off.
 5. Run `loginctl enable-linger`, so that the program also runs while you are signed out. Then run `./deployer on` in the installation folder. It asks for the key and for the pipeline's id, which is the last part of the pipeline page's address.
 

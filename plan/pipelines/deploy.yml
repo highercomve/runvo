@@ -45,9 +45,11 @@ steps:
     workspace: none
     timeout: 41m
     network: [api.github.com]
-    secrets: [GITHUB_TOKEN, DEPLOY_STATUS_PUBLISHER]
+    secrets: [GITHUB_TOKEN]
     env:
       NODE_USE_ENV_PROXY: "1"
+      # The GitHub name that gh uses on the computer with the deployer. Not a secret: it is in the address above.
+      DEPLOY_STATUS_PUBLISHER: "highercomve"
       COMMIT: "${{ steps.fetch.output.commit }}"
       RUNVO_RUN_BEGIN: ""
       RUNVO_RUN_ID: ""
