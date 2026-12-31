@@ -3,6 +3,7 @@ import type * as c from "@runvo/core";
 import { ok, pipelineText } from "@runvo/core";
 import { box } from "./box";
 import type { OpenScreen, PipelineScreen } from "./interfaces";
+import { withWaitingConfirmation } from "./starts";
 
 const starterYaml = `version: 1
 name: Hello Runvo
@@ -112,6 +113,8 @@ function checkLocal(yaml: string): { parsed?: c.Pipeline; problems: c.Problem[] 
 }
 
 export type PipelineHooks = {
+  confirmWaiting?: () => boolean;
+  onStarted?: (run: c.RunId) => void;
   onChecking?: (id: string) => void;
 };
 
@@ -342,7 +345,8 @@ export function openPipelineView(
       }
     },
     async start() {
-      if (!pipelineId || yaml !== savedYaml) {
+      const id = pipelineId;
+      if (!id || yaml !== savedYaml) {
         return { ok: false, problems: [{ code: "invalid", text: "Save your changes first." }] };
       }
       starting = true;
@@ -356,19 +360,25 @@ export function openPipelineView(
           return built;
         }
 
-        const result = await client.call("start.now", {
-          pipeline: pipelineId,
-          ...(version !== undefined && { version }),
-          inputs: built.value,
-        });
+        const result = await withWaitingConfirmation(
+          (confirmWaiting) =>
+            client.call("start.now", {
+              pipeline: id,
+              ...(version !== undefined && { version }),
+              inputs: built.value,
+              ...(confirmWaiting !== undefined && { confirmWaiting }),
+            }),
+          hooks?.confirmWaiting,
+          () => closed,
+        );
+        if (!result) return ok({});
         if (!result.ok) {
           problems = result.problems;
           changedMeanwhile = result.problems.some((p) => p.code === "changed_meanwhile");
           return result;
         }
-        if (result.value.checking) {
-          hooks?.onChecking?.(result.value.checking);
-        }
+        if (!closed && result.value.checking) hooks?.onChecking?.(result.value.checking);
+        if (!closed && result.value.run) hooks?.onStarted?.(result.value.run);
         if (result.value.waitsFor && !result.value.run) {
           waitsFor = result.value.waitsFor;
         }

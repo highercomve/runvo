@@ -1,17 +1,44 @@
-import { ok, reached, refuse } from "@runvo/core";
+import type { Operations, WaitingStart } from "@runvo/api";
+import { type Caller, ok, reached, refuse } from "@runvo/core";
+import type { ReadTx, Row } from "@runvo/ports";
 import type { Make, Starts } from "../interfaces";
 import { telegramChange } from "../notifications/telegram/decisions";
+import { allowsPipeline, allowsProject } from "../people";
 import { savedInputsOf } from "../pipelines";
+import { formatStartedBy } from "../triggers";
 import { discardOrStart } from "../triggers/http";
-import { isTextReview } from "../triggers/text-review";
-import { checkStart } from "./check";
+import { canReadOutside, isTextReview } from "../triggers/text-review";
+import { checkStart, stopCheckingStart } from "./check";
 import { byOwner, startKeyOf, startRun } from "./request";
+
+const RECENT_MS = 5 * 60_000;
+
+function restartedRun(row: Row<"start_requests">) {
+  const again = row.outsideAgain;
+  return (
+    row.restartOf ??
+    (row.outsideApproved && again && !again.step && !again.button ? again.run : undefined)
+  );
+}
+
+function visible(tx: ReadTx, who: Caller, row: Row<"start_requests">) {
+  const restartOf = restartedRun(row);
+  return (
+    canReadOutside(who) ||
+    (!row.outside &&
+      !isTextReview(row) &&
+      !row.outsideEvent &&
+      !row.origin.text.length &&
+      (!restartOf || tx.table("runs").get(restartOf)?.trust === "trusted") &&
+      (!row.run || tx.table("runs").get(row.run)?.trust === "trusted"))
+  );
+}
 
 export const makeStarts: Make<Starts> = (ports, all) => ({
   request: (tx, start) => startRun(tx, ports.clock, all(), start),
   check: (start) => checkStart(ports, all(), start),
 
-  async "start.now"(who, { pipeline, inputs, saved, version }, request) {
+  async "start.now"(who, { pipeline, inputs, saved, version, confirmWaiting }, request) {
     const startKey = startKeyOf("page", who, request);
     const started = telegramChange(
       ports.store,
@@ -36,7 +63,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
           tx,
           ports.clock,
           all(),
-          { pipeline, inputs: resolvedInputs, startKey, ...byOwner(who) },
+          { pipeline, inputs: resolvedInputs, startKey, confirmWaiting, ...byOwner(who) },
           undefined,
           version,
         );
@@ -69,6 +96,80 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
     if (started.ok) reached("server.start_saved");
     return started;
   },
+  async "start.waiting"(who, { project, pipeline, restartOf, recent }) {
+    return ok(
+      ports.store.read((tx): Operations["start.waiting"]["out"] => {
+        const table = tx.table("start_requests");
+        const scope = pipeline ?? (restartOf && tx.table("runs").get(restartOf)?.pipeline);
+        if (restartOf && !scope) return { items: [], ...(recent && { recent: [] }) };
+        const find = (state: Row<"start_requests">["state"]) =>
+          table.find({ state, pipeline: scope });
+        const now = ports.clock.now();
+        const items: WaitingStart[] = [];
+        const finished: NonNullable<Operations["start.waiting"]["out"]["recent"]> = [];
+        const checking = [...find("checking"), ...find("pending")].sort((a, b) => b.at - a.at);
+        const rows = recent
+          ? [
+              ...checking,
+              ...[...find("started"), ...find("refused"), ...find("skipped")]
+                .filter(
+                  (row) => row.checkEndedAt !== undefined && row.checkEndedAt + RECENT_MS > now,
+                )
+                .sort((a, b) => (b.checkEndedAt ?? b.at) - (a.checkEndedAt ?? a.at)),
+            ]
+          : checking;
+        for (const row of rows) {
+          const pipe = tx.table("pipelines").get(row.pipeline);
+          const previous = restartedRun(row);
+          if (
+            !pipe ||
+            row.githubEvent === "Connection test" ||
+            row.textCheck ||
+            (restartOf && previous !== restartOf) ||
+            (project && pipe.project !== project) ||
+            !allowsProject(who, pipe.project) ||
+            !allowsPipeline(who, pipe.id) ||
+            !visible(tx, who, row)
+          )
+            continue;
+          const common = { id: row.id, name: pipe.name };
+          if (row.state === "checking" || row.state === "pending") {
+            items.push({
+              ...common,
+              project: pipe.project,
+              pipeline: pipe.id,
+              at: row.at,
+              startedBy: row.keyName ? `Key ${row.keyName}` : formatStartedBy(tx, row.by, row.at),
+              ...(previous && { restartOf: previous }),
+              reason: row.reason ?? "Checking the code.",
+              since: row.reasonSince ?? row.at,
+              ...(row.checkStopping && { stopping: true }),
+            });
+          } else if (finished.length < 5 && row.checkEndedAt !== undefined) {
+            const outcome = { ...common, expiresAt: row.checkEndedAt + RECENT_MS };
+            if (row.run) finished.push({ ...outcome, run: row.run });
+            else if (row.stoppedBy) finished.push({ ...outcome, stoppedBy: row.stoppedBy });
+            else if (row.problem) finished.push({ ...outcome, problem: row.problem });
+          } else break;
+        }
+        return { items, ...(recent && { recent: finished }) };
+      }),
+    );
+  },
+
+  async "start.stop"(who, { id }) {
+    return ports.store.change((tx) => {
+      const row = tx.table("start_requests").get(id);
+      if (!row || row.textCheck) return refuse("not_found", "There is no such start request.");
+      if (row.checkStopping) return ok(null);
+      if (row.state !== "checking" && row.state !== "pending")
+        return refuse("changed_meanwhile", "This start is no longer waiting.");
+      const name = formatStartedBy(tx, who.actor, ports.clock.now());
+      stopCheckingStart(tx, ports.clock, row, `Stopped by ${name}.`, name);
+      return ok(null);
+    });
+  },
+
   async "start.get"(who, { id }) {
     const { row, pipeline } = ports.store.read((tx) => {
       const row = tx.table("start_requests").get(id);
@@ -89,6 +190,7 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
     return ok({
       state,
       ...(row.problem && { problem: row.problem }),
+      ...(row.stoppedBy && { stoppedBy: row.stoppedBy }),
       ...(state === "refused" &&
         pipeline && { target: { project: pipeline.project, pipeline: pipeline.id } }),
       ...(state === "checking" && row.reason && { reason: row.reason }),

@@ -850,14 +850,11 @@ test("last P5 review items at 390 px: saved note across redirect, Save gating, a
     await page.getByRole("button", { name: "Start run" }).click();
     await page.getByText("Image alpine:does-not-exist could not be pulled.").waitFor();
 
-    // Item 12: Checking offline stays in checking state with Stop waiting
+    // Item 12: Checking offline stays in checking state.
     await page.getByRole("button", { name: "Start run" }).click();
     await page.getByText("Checking the code… Offline, still trying.").waitFor();
-    await page.getByRole("button", { name: "Stop waiting" }).click();
-    await page.getByText("Runvo keeps checking. The run may still start.").waitFor();
-    await page.getByRole("button", { name: "Look again" }).click();
+    await page.getByRole("button", { name: "Start run", exact: true }).waitFor();
     expect(startCalls).toBe(2);
-    await page.getByRole("button", { name: "Stop waiting" }).click();
 
     // Items 3, 6, 9 on RunPage: paused banner, hidden chars visible, Following hidden, step name
     // not uppercase, Project link
@@ -1065,11 +1062,6 @@ test("review additions at 390 px: start version conflict reload, checkout checki
 
     // 2. Start returns checking -> refused with Try again -> retry succeeds and navigates to run1
     await page.getByRole("button", { name: "Start run" }).click();
-    await page
-      .getByText(
-        "Checking the code… The disk is nearly full. No new steps start until there is room.",
-      )
-      .waitFor();
     await page.getByText("Checkout failed: branch not found.").waitFor();
     await page.getByRole("button", { name: "Try again" }).click();
     await page.getByRole("button", { name: "Start run" }).click();

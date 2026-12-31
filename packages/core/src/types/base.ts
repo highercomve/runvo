@@ -31,6 +31,7 @@ export const problem = z.object({
     "not_allowed",
     "signed_out",
     "changed_meanwhile",
+    "matching_start",
     "paused",
     "locked",
     "unavailable",

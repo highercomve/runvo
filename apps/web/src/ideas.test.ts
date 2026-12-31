@@ -23,6 +23,9 @@ test.each([360, 1400])(
     const started: Operations["knowledge.idea_start"]["in"][] = [];
     const streams = new Set<ReadableStreamDefaultController<string>>();
     let number = 0;
+    let finished = false;
+    const long = width === 360;
+    const polled = Promise.withResolvers<void>();
     let item: Idea = {
       id: entry,
       project: scope,
@@ -38,12 +41,10 @@ test.each([360, 1400])(
     };
     let answers: MemoryDetail["ideaAnswers"] = [];
     const out = (value: unknown) => Response.json({ ok: true, value });
-    function changed() {
+    function changed(what: "knowledge" | "triggers" = "knowledge") {
       number++;
       for (const send of streams)
-        send.enqueue(
-          `id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what: "knowledge" })}\n\n`,
-        );
+        send.enqueue(`id: ${number}\ndata: ${JSON.stringify({ number, is: "changed", what })}\n\n`);
     }
     const server = Bun.serve({
       port: 0,
@@ -135,8 +136,29 @@ test.each([360, 1400])(
               version: 1,
               yaml: "version: 1\nname: Build\ninputs: {title: {type: string}, text: {type: string}}\nsteps: [{id: build, type: script, image: 'alpine:3', run: echo}]",
             });
-          case "/api/knowledge.idea_start":
-            started.push(inputs["knowledge.idea_start"].parse((await request.json()).input));
+          case "/api/start.waiting":
+            return out({
+              items: [],
+              recent: finished
+                ? [{ id: "idea-check", name: "Build", run, expiresAt: Date.now() + 300_000 }]
+                : [],
+            });
+          case "/api/start.get":
+            polled.resolve();
+            return out(finished ? { state: "started", run } : { state: "checking" });
+          case "/api/knowledge.idea_start": {
+            const input = inputs["knowledge.idea_start"].parse((await request.json()).input);
+            if (input.confirmWaiting === false)
+              return Response.json(
+                {
+                  ok: false,
+                  problems: [
+                    { code: "matching_start", text: "A start with the same inputs is waiting." },
+                  ],
+                },
+                { status: 409 },
+              );
+            started.push(input);
             item = {
               ...item,
               column: "building",
@@ -153,7 +175,8 @@ test.each([360, 1400])(
               ],
             };
             changed();
-            return out({ run });
+            return out(long ? { checking: "idea-check" } : { run });
+          }
           case "/api/knowledge.idea_done": {
             const { done } = inputs["knowledge.idea_done"].parse((await request.json()).input);
             item = {
@@ -245,13 +268,30 @@ test.each([360, 1400])(
       await detail.getByLabel(/^title\b/).fill("Build with cache");
       expect(started).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await detail.getByRole("button", { name: "Start run", exact: true }).press("Enter");
-      await page.waitForURL(`**/runs/${run}`);
+      if (long) await page.clock.install();
+      const warning = page.waitForEvent("dialog");
+      const tap = detail.getByRole("button", { name: "Start run", exact: true }).press("Enter");
+      const dialog = await warning;
+      expect(dialog.message()).toContain("same inputs");
+      await dialog.accept();
+      await tap;
+      if (long) {
+        await polled.promise;
+        await page.clock.fastForward(31_000);
+        finished = true;
+        changed("triggers");
+        await page.clock.fastForward(2_000);
+        const link = detail.getByRole("link", { name: "Open run" });
+        await link.waitFor({ timeout: 3000 });
+        expect(await link.getAttribute("href")).toBe(`/runs/${run}`);
+        expect(new URL(page.url()).pathname).toBe(ideas);
+      } else await page.waitForURL(`**/runs/${run}`);
       expect(started).toEqual([
         {
           id: entry,
           pipeline,
           version: 1,
+          confirmWaiting: true,
           inputs: { title: "Build with cache", text: "Keep the package cache." },
         },
       ]);

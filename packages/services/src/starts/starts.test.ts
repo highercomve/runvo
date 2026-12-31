@@ -296,6 +296,13 @@ test("public repo start uses helper image, saves ids before launch, retries up t
   });
 
   const run = world.runs()[0];
+  expect(
+    await world.services.starts["start.waiting"](
+      who,
+      { pipeline: world.id, recent: true },
+      request("recent"),
+    ),
+  ).toMatchObject({ ok: true, value: { items: [], recent: [{ run: run?.id }] } });
   expect(run).toMatchObject({
     id: req?.run,
     commit: COMMIT,
@@ -587,6 +594,15 @@ test("restart_run on a checked pipeline returns checking id instead of not_found
   );
   expect(pressed.ok).toBe(true);
   if (pressed.ok) expect(pressed.value.checking).toBe("again:again1");
+  const list = world.services.starts["start.waiting"];
+  expect(await list(who, { restartOf: run.id }, request("restart list"))).toMatchObject({
+    ok: true,
+    value: { items: [{ id: "again:again1", restartOf: run.id }] },
+  });
+  await drainChecks(world, world.services, "again:again1");
+  expect(
+    await list(who, { restartOf: run.id, recent: true }, request("restart done")),
+  ).toMatchObject({ ok: true, value: { items: [], recent: [{ run: expect.any(String) }] } });
 });
 
 test("repo start with concurrency skip checks key after checkout, refuses via start.get, and deletes checkout file", async () => {
@@ -671,6 +687,13 @@ test("the ordinary repository check creates a run linked to the idea only when i
     value: { checking: "idea:build-it" },
   });
   expect(world.runs()).toEqual([]);
+  expect(
+    await knowledge["knowledge.idea_start"](
+      who,
+      { id: saved.value.id, pipeline: world.id, version: 1, inputs: {}, confirmWaiting: false },
+      request("build-it-again"),
+    ),
+  ).toMatchObject({ ok: false, problems: [{ code: "matching_start" }] });
   await drainChecks(world, world.services, "idea:build-it");
   const run = world.runs()[0];
   expect(run).toMatchObject({ commit: COMMIT, by: who.actor, trust: "trusted" });
@@ -740,4 +763,367 @@ test("a newer start replaces the older run once it is accepted, and one that is 
   });
   expect(await world.get("page:third")).toMatchObject({ value: { state: "started" } });
   expect(await older("replaced")).toEqual({ state: "stopped", replaced: true });
+});
+
+test("saving a normal start tells open pages before any check runs", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  const since = world.store.read((tx) => tx.events.last());
+  await world.now();
+  const events = world.store.read((tx) => tx.events.after(since, 10));
+  expect(events).toContainEqual(
+    expect.objectContaining({ is: "changed", data: { what: "triggers" } }),
+  );
+  expect(await world.get("page:one")).toEqual({ ok: true, value: { state: "checking" } });
+});
+
+test("a failed check is visible from another page and then expires", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  await world.now();
+  await world.services.starts.check("page:one");
+  const list = () =>
+    world.services.starts["start.waiting"](
+      who,
+      { pipeline: world.id, recent: true },
+      request("other page"),
+    );
+  expect(await list()).toMatchObject({
+    ok: true,
+    value: { items: [], recent: [{ id: "page:one", problem: expect.stringContaining("trusted") }] },
+  });
+  world.clock.pass(5 * 60_000);
+  expect(await list()).toEqual({ ok: true, value: { items: [], recent: [] } });
+});
+
+test("waiting starts show their reason and age without revealing inputs to a key", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  configureRepo(world.store, world.project, [REPO]);
+  addOwner(world);
+  const key = {
+    caller: {
+      ...who,
+      entry: "cli" as const,
+      key: { id: "read-mine", name: "Read mine", may: "read" as const, projects: [] },
+    },
+  };
+  const list = world.services.starts["start.waiting"];
+  const at = world.clock.now();
+  await world.now();
+  world.clock.pass(1700);
+  world.runner.launch = async () => ({ admitted: false, why: "disk_full", again: true });
+  await world.services.starts.check("page:one");
+  expect(await list(who, { pipeline: world.id }, request("pipeline"))).toMatchObject({
+    ok: true,
+    value: {
+      items: [
+        {
+          id: "page:one",
+          pipeline: world.id,
+          startedBy: expect.any(String),
+          at,
+          since: world.clock.now(),
+          reason: expect.stringContaining("disk"),
+        },
+      ],
+    },
+  });
+  const waiting = await list(who, { project: world.project }, request("project"));
+  expect(waiting.ok && waiting.value.items[0]).not.toHaveProperty("inputs");
+  expect(await list(key.caller, {}, request("key"))).toEqual({ ok: true, value: { items: [] } });
+});
+
+test.each(["request limit", "disk"])("Stop wakes one check that waits for %s", async (reason) => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  addOwner(world);
+  configureRepo(world.store, world.project, [REPO]);
+  await world.now("first");
+  await world.now("second");
+  const first = "page:first";
+  const second = "page:second";
+  if (reason === "request limit") {
+    world.store.change((tx) => {
+      const row = tx.table("start_requests").get(first);
+      if (row)
+        tx.table("start_requests").replace(row, {
+          ...row,
+          limitedUntil: world.clock.now() + 60_000,
+        });
+    });
+  } else world.runner.launch = async () => ({ admitted: false, why: "disk_full", again: true });
+  world.store.change((tx) => {
+    let taken = tx.jobs.take(world.clock.now(), 60);
+    while (taken) {
+      tx.jobs.done(taken.id, taken.lease);
+      taken = tx.jobs.take(world.clock.now(), 60);
+    }
+  });
+  await world.services.starts.check(first);
+  expect(await world.get(first)).toMatchObject({
+    ok: true,
+    value: { state: "checking", reason: expect.stringContaining(reason) },
+  });
+  const stop = world.services.starts["start.stop"];
+  const released = Promise.withResolvers<void>();
+  const stopping = Promise.withResolvers<void>();
+  const backendStop = world.runner.stop;
+  world.runner.stop = async (...args) => {
+    stopping.resolve();
+    await released.promise;
+    return backendStop(...args);
+  };
+  const pressed = performance.now();
+  expect(await stop(who, { id: first }, request("stop"))).toMatchObject({ ok: true });
+  const worker = world.services.runs.work();
+  try {
+    await stopping.promise;
+    expect(await world.get(first)).toMatchObject({
+      ok: true,
+      value: { state: "refused", problem: expect.stringMatching(/^Stopped by /) },
+    });
+    expect(performance.now() - pressed).toBeLessThan(2_000);
+    expect(await world.get(second)).toEqual({ ok: true, value: { state: "checking" } });
+    await world.services.system["system.stop_everything"](who, {}, request("stop all"));
+    const status = () => world.services.system["system.status"](who, {}, request("status"));
+    expect(await status()).toMatchObject({ ok: true, value: { stopping: { done: false } } });
+    released.resolve();
+    expect(await world.pass(12, () => world.requests().every((row) => !row.checkExecution))).toBe(
+      true,
+    );
+    expect(await status()).toMatchObject({ ok: true, value: { stopping: { done: true } } });
+  } finally {
+    released.resolve();
+    await worker.stop();
+  }
+});
+
+test("a key can start a check and sees only starts in its current scope", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  addOwner(world);
+  const caller = {
+    ...who,
+    entry: "cli" as const,
+    key: {
+      id: "program",
+      name: "Deploy",
+      may: "read_and_run" as const,
+      projects: [world.project],
+      pipelines: [world.id],
+    },
+  };
+  const ask = world.services.door.handle;
+  const visitor = { caller, listener: "private" as const, address: "https://runvo.example" };
+  const started = await ask(
+    visitor,
+    "start.now",
+    { pipeline: world.id, inputs: {} },
+    request("key-start"),
+  );
+  expect(started).toMatchObject({ ok: true, value: { checking: expect.any(String) } });
+  expect(await ask(visitor, "start.waiting", {})).toMatchObject({
+    ok: true,
+    value: { items: [{ startedBy: "Key Deploy" }] },
+  });
+  const scopedOut = { ...visitor, caller: { ...caller, key: { ...caller.key, pipelines: [] } } };
+  expect(await ask(scopedOut, "start.waiting", { project: world.project })).toEqual({
+    ok: true,
+    value: { items: [] },
+  });
+  expect(await ask(scopedOut, "start.waiting", { pipeline: world.id })).toMatchObject({
+    ok: false,
+    problems: [{ code: "not_found" }],
+  });
+  expect(
+    await ask(scopedOut, "start.waiting", { pipeline: world.id, restartOf: undefined }),
+  ).toMatchObject({ ok: false, problems: [{ code: "not_found" }] });
+  if (!started.ok || !started.value.checking) throw new Error("No waiting start.");
+  expect(
+    await ask(visitor, "start.stop", { id: started.value.checking }, request("stop-key")),
+  ).toMatchObject({ ok: false, problems: [{ code: "not_allowed" }] });
+});
+
+test("Start and Restart find matching inputs with defaults and still allow another start", async () => {
+  const yaml = `${pipeline(script("one"))}inputs:\n  branch: { type: string, default: main }\n`;
+  const world = await start(yaml);
+  const original = await world.now("original");
+  if (!original.ok || !original.value.run) throw new Error("No original run.");
+  const version = await world.services.pipelines["pipeline.save"](
+    who,
+    {
+      id: world.id,
+      project: world.project,
+      basedOn: 1,
+      yaml: `${yaml}workspace: { connection: public, repo: "${REPO}", ref: main }\n`,
+    },
+    request("new workspace"),
+  );
+  expect(version.ok).toBe(true);
+  const [run] = world.runs();
+  if (!run) throw new Error("No run to restart.");
+  world.store.change((tx) =>
+    tx.table("runs").replace(run, {
+      ...run,
+      state: "succeeded",
+      facts: { ...run.facts, state: "succeeded" },
+    }),
+  );
+  const begin = (name: string, confirmWaiting: boolean, inputs = {}) =>
+    world.services.starts["start.now"](
+      who,
+      { pipeline: world.id, inputs, confirmWaiting },
+      request(name),
+    );
+  const restart = (confirmWaiting: boolean) =>
+    world.services.runs["run.press"](
+      who,
+      { id: run.id, button: "restart_run", basis: String(run.facts.basis), confirmWaiting },
+      request("restart"),
+    );
+  const warning = { ok: false, problems: [{ code: "matching_start" }] };
+  const [first, second] = await Promise.all([begin("waiting", false), begin("another", false)]);
+  expect(first).toEqual({ ok: true, value: { checking: "page:waiting" } });
+  expect(second).toMatchObject(warning);
+  expect(await restart(false)).toMatchObject(warning);
+  expect(world.requests().map(({ id }) => id)).not.toContain("page:another");
+  expect(await begin("different", false, { branch: "other" })).toMatchObject({ ok: true });
+  expect(await restart(true)).toMatchObject({ ok: true, value: { id: expect.any(String) } });
+  expect(await begin("another", true)).toEqual({ ok: true, value: { checking: "page:another" } });
+  expect(await begin("another", false)).toEqual({ ok: true, value: { checking: "page:another" } });
+});
+
+test("a key and the main agent cannot see a restart of a private run", async () => {
+  const world = await start(pipeline(script("one")));
+  const original = await world.now();
+  if (!original.ok || !original.value.run) throw new Error("No run to restart.");
+  const id = original.value.run;
+  const saved = await world.services.pipelines["pipeline.save"](
+    who,
+    {
+      id: world.id,
+      project: world.project,
+      basedOn: 1,
+      yaml: `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`,
+    },
+    request("workspace"),
+  );
+  expect(saved.ok).toBe(true);
+  const [run] = world.runs();
+  if (!run) throw new Error("No run to change.");
+  world.store.change((tx) =>
+    tx.table("runs").replace(run, {
+      ...run,
+      trust: "run_as_trusted",
+      state: "succeeded",
+      facts: { ...run.facts, state: "succeeded" },
+    }),
+  );
+  await world.now("waiting");
+  // A restart keeps the original version, so give this fixture its checked version.
+  world.store.change((tx) => {
+    const row = tx.table("start_requests").get("page:waiting");
+    if (!row) throw new Error("No waiting start.");
+    tx.table("start_requests").replace(row, { ...row, restartOf: id });
+  });
+  const list = world.services.starts["start.waiting"];
+  expect(await list(who, {}, request("owner"))).toMatchObject({
+    ok: true,
+    value: { items: [{ restartOf: id }] },
+  });
+  const key = {
+    ...who,
+    entry: "cli" as const,
+    key: {
+      id: "key",
+      name: "Automation",
+      may: "use_everything" as const,
+      projects: "all" as const,
+    },
+  };
+  const agent = { ...who, entry: "main_agent" as const };
+  for (const caller of [key, agent])
+    expect(await list(caller, {}, request(caller.entry))).toEqual({
+      ok: true,
+      value: { items: [] },
+    });
+});
+
+test("a review-only code check is not a start and cannot be stopped as one", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  await world.now("review");
+  const id = "page:review";
+  world.store.change((tx) => {
+    const row = tx.table("start_requests").get(id);
+    if (!row) throw new Error("No check to change.");
+    tx.table("start_requests").replace(row, {
+      ...row,
+      textReview: true,
+      textCheck: { key: "review" },
+    });
+  });
+  expect(await world.services.starts["start.waiting"](who, {}, request("list"))).toEqual({
+    ok: true,
+    value: { items: [] },
+  });
+  expect(
+    await world.services.starts["start.stop"](who, { id }, request("stop review")),
+  ).toMatchObject({
+    ok: false,
+    problems: [{ code: "not_found" }],
+  });
+  expect(
+    await world.services.starts["start.now"](
+      who,
+      {
+        pipeline: world.id,
+        inputs: {},
+        confirmWaiting: false,
+      },
+      request("a real start"),
+    ),
+  ).toMatchObject({ ok: true, value: { checking: expect.any(String) } });
+});
+
+test("a runner reply that arrives after Stop leaves the server unlocked", async () => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  addOwner(world);
+  configureRepo(world.store, world.project, [REPO]);
+  const sent = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  world.runner.launch = async ({ execution }) => {
+    sent.resolve();
+    await reply.promise;
+    return {
+      admitted: true,
+      facts: {
+        execution,
+        state: "over",
+        cleaned: true,
+        log: "lost",
+        result: "lost",
+        spool: "lost",
+      },
+    };
+  };
+  const id = "page:one";
+  await world.now();
+  const slow = world.services.starts.check(id);
+  await sent.promise;
+  try {
+    expect(await world.services.starts["start.stop"](who, { id }, request("stop"))).toEqual({
+      ok: true,
+      value: null,
+    });
+    await world.services.starts.check(id);
+  } finally {
+    reply.resolve();
+    await slow;
+  }
+  expect(world.services.system.locked()).toBeUndefined();
+  expect(await world.get(id)).toMatchObject({ ok: true, value: { state: "refused" } });
+  expect(world.runs()).toHaveLength(0);
 });

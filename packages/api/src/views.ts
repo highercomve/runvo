@@ -514,7 +514,21 @@ export type Conversation = {
 export type KeyView = c.KeyScope & { lastUsed?: c.Time };
 export type Page<T> = { items: T[]; next?: string };
 
+export type WaitingStart = {
+  id: string;
+  project: c.ProjectId;
+  pipeline: c.PipelineId;
+  name: string;
+  startedBy: string;
+  at: c.Time;
+  restartOf?: c.RunId;
+  reason: string;
+  since: c.Time;
+  stopping?: true;
+};
+
 export type StartCheck = {
+  stoppedBy?: string;
   state: "checking" | "refused" | "started";
   problem?: string;
   reason?: string;
@@ -558,6 +572,15 @@ export interface Outputs {
   "pipeline.examples": PipelineExample[];
   "pipeline.save_inputs": PipelineView;
   "start.now": { run?: c.RunId; checking?: string; waitsFor?: c.AskId };
+  "start.waiting": {
+    items: WaitingStart[];
+    recent?: ({
+      id: string;
+      name: string;
+      expiresAt: c.Time;
+    } & ({ run: c.RunId } | { stoppedBy: string } | { problem: string }))[];
+  };
+  "start.stop": null;
   "start.get": StartCheck;
   "start.held": Page<{
     id: string;

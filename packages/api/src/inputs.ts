@@ -189,6 +189,13 @@ export const programTriggerSave = z
   .refine(hasTriggerSwitch, { path: ["on"] });
 
 /** The question of every operation. The server checks each request against it. */
+const confirmWaiting = z
+  .boolean()
+  .optional()
+  .describe(
+    "False asks for a warning if matching inputs are waiting. True confirms another start.",
+  );
+
 export const inputs = {
   "project.list": none,
   "project.setup": z.strictObject({ project }),
@@ -279,7 +286,15 @@ export const inputs = {
     inputs: values,
     saved: z.string().optional(),
     version: z.int().positive().optional(),
+    confirmWaiting,
   }),
+  "start.waiting": z.strictObject({
+    project: project.optional(),
+    pipeline: pipeline.optional(),
+    restartOf: run.optional().describe("Only starts that restart this run."),
+    recent: z.literal(true).optional().describe("Include recent outcomes."),
+  }),
+  "start.stop": z.strictObject({ id: z.string().min(1) }),
   "start.get": z.strictObject({ id: z.string().min(1) }),
   "start.held": z.strictObject({ ...perProject, recovered: z.literal(true).optional() }),
   "start.release": z.strictObject({
@@ -313,6 +328,7 @@ export const inputs = {
     explanation: execution.optional(),
     step: stepName.optional(),
     basis: z.string(),
+    confirmWaiting,
     /** Resume, when an answer is in doubt: give it to the agent again, or go on without it. */ sendAgain:
       z.boolean().optional(),
   }),
@@ -509,6 +525,7 @@ export const inputs = {
     pipeline,
     version: z.int().positive(),
     inputs: values,
+    confirmWaiting,
   }),
   "knowledge.idea_link": z.strictObject({
     id: knowledge,
@@ -791,7 +808,14 @@ export const fileId = file;
 
 // HTTP trigger creation returns a credential for the owner to copy.
 export const chatRunPress = inputs["run.press"]
-  .omit({ repair: true, nextModel: true, failedAttempt: true, explanation: true, sendAgain: true })
+  .omit({
+    repair: true,
+    nextModel: true,
+    failedAttempt: true,
+    explanation: true,
+    sendAgain: true,
+    confirmWaiting: true,
+  })
   .extend({
     button: buttonName.extract([
       "stop_run",

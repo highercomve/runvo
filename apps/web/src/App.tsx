@@ -821,6 +821,7 @@ function buildRouter(client: Client, device: Device) {
       });
       return (
         <PipelinePage
+          key={pipelineId}
           client={client}
           device={device}
           projectId={projectId as c.ProjectId}

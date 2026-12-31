@@ -106,7 +106,7 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = (
       );
     });
   },
-  async "knowledge.idea_start"(who, { id, pipeline, inputs, version }, request) {
+  async "knowledge.idea_start"(who, { id, pipeline, inputs, version, confirmWaiting }, request) {
     const started = store.change((tx) => {
       if (!allowed(tx, who, "knowledge.idea_start")) return denied();
       const startKey = startKeyOf("idea", who, request);
@@ -129,7 +129,7 @@ export const makeIdeas: Make<Pick<Handles<"knowledge">, IdeaActions>> = (
         tx,
         clock,
         all(),
-        { pipeline, inputs, startKey, idea: id, ...byOwner(who) },
+        { pipeline, inputs, startKey, idea: id, confirmWaiting, ...byOwner(who) },
         undefined,
         version,
       );

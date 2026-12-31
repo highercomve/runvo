@@ -261,6 +261,7 @@ test.each([false, true])(
         await link.press("Enter");
         const card = page.getByRole("region", { name: item.event });
         await card.getByText("Runvo is checking the repository.").waitFor();
+        expect(await card.getByRole("button", { name: "Try again" }).count()).toBe(0);
         finishCheck();
         await card.getByText("Runvo could not reach GitHub. Try again.").waitFor();
         expect(await card.evaluate((node) => document.activeElement === node)).toBe(true);

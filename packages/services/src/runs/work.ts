@@ -1684,10 +1684,15 @@ export function makeWork(ports: Ports, all: () => Services) {
               void (tx.jobs.again(taken.id, taken.lease, clock.now() + milliseconds) && work?.(tx)),
           ),
       };
-      const needsPlace = !AT_ONCE.includes(taken.job.do);
-      if (needsPlace && places === 0) await new Promise<void>((done) => waiting.push(done));
-      else if (needsPlace) places--;
+      let needsPlace = false;
       try {
+        const { job } = taken;
+        const stoppingCheck =
+          job.do === "check_start" &&
+          store.read((tx) => tx.table("start_requests").get(job.start)?.checkStopping);
+        needsPlace = !AT_ONCE.includes(job.do) && !stoppingCheck;
+        if (needsPlace && places === 0) await new Promise<void>((done) => waiting.push(done));
+        else if (needsPlace) places--;
         if (!life.over) await perform(taken, task);
       } catch (error) {
         // Most often the runner is away for a moment. The job stays until it works.

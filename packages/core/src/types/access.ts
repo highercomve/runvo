@@ -28,6 +28,8 @@ export type Action =
   | "pipeline.examples"
   | "pipeline.save_inputs"
   | "start.now"
+  | "start.waiting"
+  | "start.stop"
   | "start.get"
   | "start.held"
   | "start.release"

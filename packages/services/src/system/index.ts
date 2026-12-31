@@ -12,7 +12,7 @@ import {
   refuse,
   type Time,
 } from "@runvo/core";
-import type { Ports, ReadTx, Tx } from "@runvo/ports";
+import type { Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Make, System } from "../interfaces";
 import { resumeLearningSchedules, stopLearning } from "../knowledge/learner";
 import { NOBODY_LINKED, nobodyLinked } from "../notifications/telegram/settings";
@@ -103,10 +103,20 @@ function liveAttemptsSnapshot(tx: ReadTx): { run: string; attempt: string }[] {
   return tracked;
 }
 
+function liveCheck(req?: Row<"start_requests">): boolean {
+  return (
+    req?.state === "checking" ||
+    (req?.state === "refused" &&
+      !!req.stoppedBy &&
+      req.checkStopping === true &&
+      !!req.checkExecution)
+  );
+}
+
 function liveChecksSnapshot(tx: ReadTx): string[] {
   const checks: string[] = [];
   for (const req of tx.table("start_requests").find()) {
-    if (req.state === "checking") checks.push(req.id);
+    if (liveCheck(req)) checks.push(req.id);
   }
   return checks;
 }
@@ -149,11 +159,11 @@ function countStoppingStatus(
   const checks = record.checks;
   if (checks) {
     for (const id of checks) {
-      if (tx.table("start_requests").get(id)?.state === "checking") left++;
+      if (liveCheck(tx.table("start_requests").get(id))) left++;
     }
   } else {
     for (const req of tx.table("start_requests").find()) {
-      if (req.at <= record.at && req.state === "checking") left++;
+      if (req.at <= record.at && liveCheck(req)) left++;
     }
   }
   left += record.signIns?.length ?? 0;

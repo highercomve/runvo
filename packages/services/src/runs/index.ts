@@ -23,7 +23,13 @@ import { telegramChange } from "../notifications/telegram/decisions";
 import { allowsPipeline, ownerOf } from "../people";
 import { unfinished } from "../projects";
 import { queueKeyOf } from "../queue";
-import { byOwner, startKeyOf, startRun } from "../starts/request";
+import {
+  byOwner,
+  matchesWaitingStart,
+  matchingStart,
+  startKeyOf,
+  startRun,
+} from "../starts/request";
 import { changed } from "../system";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { scheduleOf } from "../triggers";
@@ -299,6 +305,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
         repair,
         nextModel,
         stopReason,
+        confirmWaiting,
       },
       request,
     ) {
@@ -503,6 +510,12 @@ export const makeRuns: Make<Runs> = (ports, all) => {
             source.at + eventLifetime <= clock.now()
           )
             return refuse("unavailable", "The original outside event expired.");
+          if (
+            button === "restart_run" &&
+            confirmWaiting === false &&
+            matchesWaitingStart(tx, row.pipeline, row.facts.inputs)
+          )
+            return matchingStart();
           const repeatStep = repeat ? step : undefined;
           const existing = requests
             .find({ httpTrigger: source.httpTrigger })
@@ -581,6 +594,7 @@ export const makeRuns: Make<Runs> = (ports, all) => {
               startKey: startKeyOf("again", who, request),
               endedStates,
               restartOf: id,
+              confirmWaiting,
               ...byOwner(who),
             },
             row.version,

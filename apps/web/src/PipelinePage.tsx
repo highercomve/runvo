@@ -24,6 +24,7 @@ import { RepositoryTriggerSection } from "./RepositoryTriggerSection";
 import { RunTriggersSection } from "./RunTriggersSection";
 import { SchedulesSection } from "./SchedulesSection";
 import { useScreen, useWatched } from "./useScreen";
+import { confirmWaitingStart, WaitingStarts } from "./WaitingStarts";
 import { WebCallsSection } from "./WebCallsSection";
 
 export function PipelinePage({
@@ -61,6 +62,7 @@ export function PipelinePage({
   const [saveAsName, setSaveAsName] = useState("");
   const [confirmDeletePreset, setConfirmDeletePreset] = useState<string | undefined>(undefined);
   const startProblemRef = useRef<HTMLDivElement>(null);
+  const startPressedAt = useRef(0);
   const onStartedRunRef = useRef(onStartedRun);
   onStartedRunRef.current = onStartedRun;
   const allowNextNavigateRef = useRef(false);
@@ -80,7 +82,9 @@ export function PipelinePage({
         device,
         { project: projectId, ...(pipelineId && { pipeline: pipelineId }) },
         {
-          onChecking: (id) => startCheck.start(id),
+          onChecking: (id) => startCheck.start(id, startPressedAt.current),
+          onStarted: (id) => startCheck.started(id, startPressedAt.current),
+          confirmWaiting: confirmWaitingStart,
         },
       ),
     [client, device, projectId, pipelineId, reloadKey],
@@ -88,7 +92,6 @@ export function PipelinePage({
   const liveState = useWatched(client.live.state);
   const offline = liveState !== "connected";
   const dirty = state?.dirty ?? false;
-  const checking = startCheck.checking;
 
   useBlocker({
     shouldBlockFn: () => {
@@ -223,18 +226,17 @@ export function PipelinePage({
   };
 
   const handleStart = async () => {
-    if (startCheck.waitingStopped) return startCheck.lookAgain();
-    if (!screen || checking) return;
+    if (!screen) return;
     startCheck.clearError();
     setCarriedSavedNote(undefined);
-    const result = await screen.start();
-    if (result.ok && result.value.run) onStartedRun(result.value.run);
+    startPressedAt.current = Date.now();
+    await screen.start();
   };
 
   const handleLoadNewVersion = () => {
     confirmLeave(() => {
       allowNextNavigateRef.current = false;
-      startCheck.stop();
+      startCheck.stopFollowing();
       startCheck.clearError();
       setCarriedSavedNote(undefined);
       setReloadKey((k) => k + 1);
@@ -354,11 +356,11 @@ export function PipelinePage({
           </div>
         ) : null}
 
+        {pipelineId ? <WaitingStarts client={client} pipeline={pipelineId} /> : null}
         <CheckingBanner
-          checking={checking}
+          run={startCheck.run}
+          checking={startCheck.checking && startCheck.offline}
           offline={startCheck.offline}
-          reason={startCheck.reason}
-          waitingStopped={startCheck.waitingStopped}
           error={startCheck.error}
           action={
             startCheck.error && isRepoListedError(startCheck.error) && onOpenTrustedRepos ? (
@@ -371,7 +373,6 @@ export function PipelinePage({
               </button>
             ) : undefined
           }
-          onStop={() => startCheck.stop()}
           onRetry={() => startCheck.clearError()}
         />
 
@@ -645,17 +646,9 @@ export function PipelinePage({
               type="button"
               className="btn btn-primary w-full"
               onClick={() => void handleStart()}
-              disabled={checking || (!startCheck.waitingStopped && !state.canStart)}
+              disabled={!state.canStart}
             >
-              {checking
-                ? "Checking the code…"
-                : startCheck.waitingStopped
-                  ? "Look again"
-                  : state.starting
-                    ? "Starting..."
-                    : state.dirty
-                      ? "Save first"
-                      : "Start run"}
+              {state.starting ? "Starting..." : state.dirty ? "Save first" : "Start run"}
             </button>
           </section>
         </div>

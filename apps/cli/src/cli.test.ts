@@ -424,3 +424,11 @@ test("stop sends a reason and watch shows the recorded stop", async () => {
     out: `[run] stopped · ${stop}\n`,
   });
 });
+
+test("runvo lists waiting starts with their reason", async () => {
+  const item = { id: "start-1", pipeline: RUN, name: "Build", reason: "Runvo is being updated." };
+  server.answers["start.waiting"] = () => ({ items: [item] });
+  const result = await runvo(["waiting-starts", "--json"]);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out)).toEqual([item]);
+});

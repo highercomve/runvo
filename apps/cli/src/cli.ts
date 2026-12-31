@@ -51,6 +51,7 @@ Usage:
   runvo check <file.yaml>                    Check a pipeline YAML file
   runvo start <pipeline> [--input name=value]... [--watch]
   runvo runs [project]                       List the newest runs
+  runvo waiting-starts [project]             List starts still being checked
   runvo watch <run>                          Follow steps and logs live (Ctrl+C only stops watching)
   runvo stop <run> [--reason "text"]         Stop a run
   runvo resume|restart <run>                Let a run go on
@@ -381,7 +382,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     resume: "<run>",
     restart: "<run>",
   }[command];
-  if (!needs && !["projects", "pipelines", "runs", "version"].includes(command))
+  if (!needs && !["projects", "pipelines", "runs", "waiting-starts", "version"].includes(command))
     return fail(io, [{ text: `There is no command "${command}". See runvo --help.` }], json);
   if (needs && !about) return fail(io, [{ text: `Usage: runvo ${command} ${needs}` }], json);
   const wanted = about ?? "";
@@ -509,6 +510,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const where = await projectOf(client, about);
     return show(where.ok ? await pipelinesOf(client, where.value) : where, (pipelines) =>
       pipelines.map((pipeline) => `${pipeline.id}  ${pipeline.name}`),
+    );
+  }
+
+  if (command === "waiting-starts") {
+    const where = await projectOf(client, about);
+    const list = where.ok ? await client.call("start.waiting", where.value) : where;
+    return show(list.ok ? ok(list.value.items) : list, (items) =>
+      items.map((start) => `${start.id}  ${start.name}  ${start.startedBy}  ${start.reason}`),
     );
   }
 

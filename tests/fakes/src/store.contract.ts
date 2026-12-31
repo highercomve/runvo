@@ -118,6 +118,21 @@ export function storeContract(name: string, open: () => Store): void {
     expect(store.change((tx) => tx.jobs.done(third.id, third.lease))).toBe(true);
     expect(take(1e9)).toBeUndefined();
   });
+  check("waking one delayed job leaves other jobs at their original time", (store) => {
+    store.change((tx) => {
+      tx.jobs.add({ key: "one", notBefore: 100, job: { do: "tidy_up" } });
+      tx.jobs.add({ key: "two", notBefore: 100, job: { do: "tidy_up" } });
+      tx.jobs.wake({ key: "one", notBefore: 10, job: { do: "tidy_up" } });
+    });
+    const take = (at: number) => store.change((tx) => tx.jobs.take(at, 10));
+    expect(take(9)).toBeUndefined();
+    const first = take(10);
+    expect(first?.key).toBe("one");
+    if (first) store.change((tx) => tx.jobs.done(first.id, first.lease));
+    expect(take(99)).toBeUndefined();
+    expect(take(100)?.key).toBe("two");
+    expect(take(100)).toBeUndefined();
+  });
   check("a job added while the same one is worked on is done again", (store) => {
     store.change((tx) => tx.jobs.add({ key: "a", job: { do: "tidy_up" } }));
     const first = store.change((tx) => tx.jobs.take(1, 10));

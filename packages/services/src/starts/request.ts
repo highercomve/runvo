@@ -1,7 +1,9 @@
 import {
   type Caller,
   type Compiled,
+  deepEqual,
   ok,
+  type PipelineId,
   parseRepoUrl,
   pipelineText,
   policyRules,
@@ -13,10 +15,11 @@ import {
   trustRules,
   type Value,
 } from "@runvo/core";
-import type { Clock, Row, Tx } from "@runvo/ports";
+import type { Clock, ReadTx, Row, Tx } from "@runvo/ports";
 import type { Services, StartRequest } from "../interfaces";
 import { latestCheckedStart, queueKeyOf, queueLine } from "../queue";
 import { memoryMb } from "../runs/launch";
+import { changed } from "../system";
 import { STANDBY_REFUSAL } from "../system/backup";
 import { checkTools } from "../tools";
 import { scheduleOf } from "../triggers";
@@ -41,7 +44,8 @@ export const byOwner = ({
   key,
   chatStart,
   chatStops,
-}: Caller): Pick<StartRequest, "by" | "origin" | "tapped" | "chatStops"> => ({
+}: Caller): Pick<StartRequest, "by" | "origin" | "tapped" | "chatStops" | "keyName"> => ({
+  keyName: key?.name,
   by:
     chatStart && "user" in actor
       ? { service: "main_agent", id: chatStart, setUpBy: actor.user }
@@ -50,6 +54,31 @@ export const byOwner = ({
   tapped: !key && !chatStart,
   chatStops,
 });
+
+export function matchesWaitingStart(
+  tx: ReadTx,
+  pipeline: PipelineId,
+  inputs: Record<string, Value>,
+) {
+  const starts = tx.table("start_requests");
+  if (
+    starts
+      .find({ pipeline, state: "checking" })
+      .some((row) => !row.checkStopping && !row.textCheck && deepEqual(row.inputs, inputs))
+  )
+    return true;
+  return starts.find({ pipeline, state: "pending" }).some((row) => {
+    // The provider still has to verify and map these deliveries.
+    if (row.githubEvent) return false;
+    const saved = tx.table("pipeline_versions").get(`${pipeline}/${row.version}`);
+    if (!saved) return false;
+    const normalized = pipelineText.inputs(saved.compiled.pipeline, row.inputs);
+    return normalized.ok && deepEqual(normalized.value, inputs);
+  });
+}
+
+export const matchingStart = () =>
+  refuse("matching_start", "A start with the same inputs is waiting. Start another?");
 
 export function recordTriggerTrust(
   tx: Tx,
@@ -152,6 +181,7 @@ export function startRun(
   const runTrust = outside ? "untrusted" : "trusted";
   const workspaceConfig = saved.compiled.pipeline.workspace;
   const keep = (row: Row<"start_requests">) => {
+    if (start.keyName) row.keyName = start.keyName;
     if (start.restartOf) row.restartOf = start.restartOf;
     if (start.idea) row.idea = start.idea;
     if (start.endedStates?.length) row.endedStates = start.endedStates;
@@ -159,6 +189,8 @@ export function startRun(
       tx.table("start_requests").replace(pending, {
         ...pending,
         untapped: undefined,
+        reason: undefined,
+        reasonSince: clock.now(),
         ...row,
         at: pending.at,
       });
@@ -178,6 +210,7 @@ export function startRun(
       reason: trust.because,
       at: clock.now(),
     });
+    changed(tx, clock.now(), "triggers");
     return ok({ checking: startKey });
   }
   if (
@@ -206,6 +239,8 @@ export function startRun(
     }
   const inputs = pipelineText.inputs(saved.compiled.pipeline, start.inputs);
   if (!inputs.ok) return inputs;
+  if (tapped && start.confirmWaiting === false && matchesWaitingStart(tx, id, inputs.value))
+    return matchingStart();
   const workspace = resolveWorkspace(saved.compiled, inputs.value);
   if (!workspace.ok) return workspace;
   const eventCheckout = start.eventCheckout;
@@ -281,6 +316,7 @@ export function startRun(
       at: clock.now(),
     });
     tx.jobs.add({ key: `check_start:${startKey}`, job: { do: "check_start", start: startKey } });
+    changed(tx, clock.now(), "triggers");
     return ok({ checking: startKey });
   }
 
@@ -334,6 +370,11 @@ export function startRun(
     if (row) tx.table("runs").replace(row, { ...row, commit: pending.commit });
   }
   const current = tx.table("start_requests").get(startKey) ?? request;
-  tx.table("start_requests").replace(current, { ...current, state: "started", run });
+  tx.table("start_requests").replace(current, {
+    ...current,
+    state: "started",
+    ...(pending && { checkEndedAt: clock.now() }),
+    run,
+  });
   return ok({ run });
 }

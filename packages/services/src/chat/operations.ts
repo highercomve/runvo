@@ -68,6 +68,7 @@ export const operations: Partial<Record<Action, string>> = {
   "pipeline.save": "Create a pipeline or save a new version of its YAML.",
   "pipeline.delete": "Delete a pipeline.",
   "start.now": "Start a pipeline using the given inputs.",
+  "start.waiting": "List starts still being checked.",
   "start.get": "Read the state of a start request.",
   "start.held": "List held starts with their text hidden.",
   "run.list": "List recent runs and see failed steps and their reasons.",

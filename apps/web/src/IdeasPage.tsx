@@ -25,6 +25,7 @@ import {
   openMemoryReview,
   safeHref,
   showHiddenChars,
+  withWaitingConfirmation,
 } from "@runvo/screens";
 import { useEffect, useId, useRef, useState } from "react";
 import {
@@ -36,6 +37,7 @@ import {
 } from "./components";
 import { EntryDetails, ideaAnswerLabels, MemoryFields, time } from "./MemoriesPage";
 import { useWatch, useWatched } from "./useScreen";
+import { confirmWaitingStart, WaitingStarts } from "./WaitingStarts";
 
 const columns = {
   suggested: "Suggested",
@@ -166,24 +168,38 @@ function StartInputs({
   const [busy, setBusy] = useState(false);
   const check = useStartChecking(client, onRun);
   const inputId = useId();
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   async function start() {
-    if (busy || check.checking) return;
-    if (check.waitingStopped) return check.lookAgain();
+    if (busy) return;
+    const pressedAt = Date.now();
     const inputs = collectInputValues(rules, values);
     if (!inputs.ok) return setProblems(inputs.problems);
     setBusy(true);
     setProblems([]);
     check.clearError();
     try {
-      const result = await client.call("knowledge.idea_start", {
-        id: idea.id,
-        pipeline,
-        inputs: inputs.value,
-        version,
-      });
+      const result = await withWaitingConfirmation(
+        (confirmWaiting) =>
+          client.call("knowledge.idea_start", {
+            id: idea.id,
+            pipeline,
+            inputs: inputs.value,
+            version,
+            ...(confirmWaiting !== undefined && { confirmWaiting }),
+          }),
+        confirmWaitingStart,
+        () => !active.current,
+      );
+      if (!active.current || !result) return;
       if (!result.ok) setProblems(result.problems);
-      else if (result.value.run) onRun(result.value.run);
-      else if (result.value.checking) check.start(result.value.checking);
+      else if (result.value.run) check.started(result.value.run, pressedAt);
+      else if (result.value.checking) check.start(result.value.checking, pressedAt);
     } finally {
       setBusy(false);
     }
@@ -226,21 +242,21 @@ function StartInputs({
       ))}
       {Object.keys(rules).length === 0 && <p>This pipeline has no inputs.</p>}
       {problems.length > 0 && <ProblemsList problems={problems} />}
+      <WaitingStarts client={client} pipeline={pipeline} />
       <CheckingBanner
-        checking={check.checking}
+        run={check.run}
+        checking={check.checking && check.offline}
         offline={check.offline}
-        reason={check.reason}
         error={check.error}
-        onStop={() => check.stop()}
         onRetry={() => check.clearError()}
       />
       <button
         type="button"
         className="btn btn-primary"
-        disabled={busy || check.checking}
+        disabled={busy}
         onClick={() => void start()}
       >
-        {check.waitingStopped ? "Look again" : "Start run"}
+        Start run
       </button>
     </div>
   );

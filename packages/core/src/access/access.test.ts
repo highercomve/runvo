@@ -108,6 +108,7 @@ test("a CLI key honours its read/run permission and chosen projects", () => {
     "project.list",
     "pipeline.list",
     "pipeline.examples",
+    "start.waiting",
     "run.list",
     "tool.names",
     "person.me",

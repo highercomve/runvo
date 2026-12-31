@@ -527,6 +527,10 @@ export interface Tables {
     limitedUntil?: Time;
     checkPublished?: boolean;
     checkStopping?: boolean;
+    reasonSince?: Time;
+    checkEndedAt?: Time;
+    stoppedBy?: string;
+    keyName?: string;
     chatStops?: RunId[];
     /** Asked by a key or a schedule: a pause also refuses it at the end of the check. */
     untapped?: true;

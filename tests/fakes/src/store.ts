@@ -112,6 +112,12 @@ export function fakeStore(): Store & { failNext(): void; everything(): Data } {
       },
     },
     jobs: {
+      wake(job) {
+        check();
+        const waiting = d.jobs.find((item) => item.key === job.key && !item.lease);
+        if (waiting) waiting.notBefore = Math.min(waiting.notBefore ?? 0, job.notBefore ?? 0);
+        else this.add(job);
+      },
       add(job) {
         check();
         if (!d.jobs.some((j) => j.key === job.key && !j.lease))

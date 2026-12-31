@@ -193,6 +193,8 @@ export interface Tx extends ReadTx {
   jobs: {
     /** A job with a key that is still waiting is the same job. */
     add(job: Job): void;
+    /** Bring a waiting job forward, or add it if it is absent or leased. */
+    wake(job: Job): void;
     take(now: Time, seconds: number): Taken | undefined;
     /** False if the lease is no longer ours: somebody else has the job now. */
     done(id: string, lease: string): boolean;

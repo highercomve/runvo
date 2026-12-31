@@ -874,11 +874,19 @@ function readTx(query: Query, check: () => void): ReadTx {
 }
 
 function jobs(query: Query): Tx["jobs"] {
+  const add: Tx["jobs"]["add"] = (job) => {
+    query(
+      "INSERT INTO jobs (key, body, due) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE key = ? AND lease IS NULL)",
+    ).run(job.key, JSON.stringify(job), job.notBefore ?? 0, job.key);
+  };
   return {
-    add(job) {
-      query(
-        "INSERT INTO jobs (key, body, due) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE key = ? AND lease IS NULL)",
-      ).run(job.key, JSON.stringify(job), job.notBefore ?? 0, job.key);
+    add,
+    wake(job) {
+      query("UPDATE jobs SET due = MIN(due, ?) WHERE key = ? AND lease IS NULL").run(
+        job.notBefore ?? 0,
+        job.key,
+      );
+      add(job);
     },
     take(now, seconds): Taken | undefined {
       const job = query<JobRow>(

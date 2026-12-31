@@ -1406,7 +1406,13 @@ test("GitHub checks repository ancestry before offering text approval and delete
         return result;
       };
       const off = await send(12);
+      f.clock.pass(1_000);
       await f.dispatch(off);
+      expect(f.row(off)).toMatchObject({
+        state: "checking",
+        reason: "Runvo is checking the repository.",
+        reasonSince: f.clock.now(),
+      });
       expect((await open(off)).basis).toBeUndefined();
       await f.services.starts.check(off);
       await f.services.starts.check(off);
@@ -3127,10 +3133,20 @@ test("restored recovery reads an old webhook without resending to its old addres
 test("outside forks stay isolated through provider checkout, a moved head, and run approval", () =>
   use(async (f) => {
     const originalFetch = fetch;
+    let limited = false;
+    let limitedCalls = 0;
+    let limitOnCheckout = false;
     const redirect = spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
-        (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-          originalFetch(String(input).replace(f.address, f.local), init),
+        (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          if (limited && String(input).endsWith("/repos/team/repo")) {
+            limitedCalls++;
+            return Promise.resolve(
+              new Response(null, { status: 429, headers: { "retry-after": "60" } }),
+            );
+          }
+          return originalFetch(String(input).replace(f.address, f.local), init);
+        },
         {
           preconnect: originalFetch.preconnect,
         },
@@ -3197,6 +3213,7 @@ test("outside forks stay isolated through provider checkout, a moved head, and r
           mapBranch = false;
           await f.save({ paths: { pull_request: "pr.number", revision: "branch" } }, t.id);
         }
+        if (spec.kind === "checkout" && limitOnCheckout) limited = true;
         backend.end(spec.execution, { success: true });
         return result;
       };
@@ -3240,8 +3257,26 @@ test("outside forks stay isolated through provider checkout, a moved head, and r
       expect(remapped.inputs).toEqual({ pull_request: 7, revision: "feature" });
       expect(remapped.basis).toBeDefined();
       expect(remapped.basis).not.toBe(latest.basis);
+      limitOnCheckout = true;
       value(await decide(remapped.basis));
       for (let n = 0; n < 4; n++) await f.services.starts.check(start);
+      expect(f.runs()).toHaveLength(0);
+      const waiting = f.row(start);
+      expect(waiting).toMatchObject({
+        state: "checking",
+        checkPublished: true,
+        reason: expect.stringContaining("request limit"),
+      });
+      const calls = limitedCalls;
+      expect(await open()).toMatchObject({
+        checking: true,
+        reason: expect.stringContaining("request limit"),
+      });
+      await f.services.starts.check(start);
+      expect(limitedCalls).toBe(calls);
+      limitOnCheckout = limited = false;
+      f.clock.pass(60_001);
+      await f.services.starts.check(start);
       const [run] = f.runs();
       if (!run) throw new Error("No run was started.");
       expect(run).toMatchObject({ trust: "untrusted", commit: expected });
@@ -3250,6 +3285,92 @@ test("outside forks stay isolated through provider checkout, a moved head, and r
       expect((await decide(updated.basis)).ok).toBe(false);
       expect(f.runs()).toHaveLength(1);
       expect(f.store.read((tx) => tx.table("confirmed_texts").find())).toEqual([]);
+      f.store.change((tx) =>
+        tx.table("runs").replace(run, {
+          ...run,
+          state: "succeeded",
+          facts: { ...run.facts, state: "succeeded" },
+        }),
+      );
+      const { review } = value(
+        await f.services.door.handle(
+          f.visitor,
+          "run.press",
+          {
+            id: run.id,
+            basis: String(run.facts.basis),
+            button: "restart_run",
+          },
+          f.req(),
+        ),
+      );
+      if (!review) throw new Error("No restart review.");
+      const card = value(
+        await f.services.door.handle(f.visitor, "trigger.text_review", { id: review }, f.req()),
+      );
+      expect(card.basis).toBeDefined();
+      value(
+        await f.services.door.handle(
+          f.visitor,
+          "trigger.decide_text",
+          { id: review, basis: card.basis },
+          f.req(),
+        ),
+      );
+      const waitingOnRun = () =>
+        f.services.door
+          .handle(
+            f.visitor,
+            "start.waiting",
+            {
+              restartOf: run.id,
+              recent: true,
+            },
+            f.req(),
+          )
+          .then(value);
+      expect(f.row(review)?.restartOf).toBe(run.id);
+      expect(await waitingOnRun()).toMatchObject({
+        items: [{ id: review, restartOf: run.id }],
+      });
+      for (let n = 0; n < 4; n++) await f.services.starts.check(review);
+      expect(await waitingOnRun()).toMatchObject({
+        items: [],
+        recent: [{ id: review, run: expect.any(String) }],
+      });
+    } finally {
+      redirect.mockRestore();
+    }
+  }, true));
+
+test("opening an outside issue dates its code check when the owner opens it", () =>
+  use(async (f) => {
+    const originalFetch = fetch;
+    const redirect = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+          originalFetch(String(input).replace(f.address, f.local), init),
+        { preconnect: originalFetch.preconnect },
+      ),
+    );
+    try {
+      const bot = { id: 123, login: "ci[bot]", type: "Bot" };
+      f.setAuthor(bot);
+      const trigger = await f.save({ filter: { kinds: ["issue"] }, paths: {} });
+      const start = await f.accept(
+        trigger.id,
+        trigger.credential,
+        { ...f.base, action: "opened", sender: bot, issue: { ...issue(f), user: bot } },
+        "issues",
+      );
+      await f.dispatch(start);
+      expect(f.row(start)).toMatchObject({ state: "held", outside: expect.any(Object) });
+      f.clock.pass(1_000);
+      const card = value(
+        await f.services.door.handle(f.visitor, "trigger.text_review", { id: start }, f.req()),
+      );
+      expect(card.reason).toBe("Runvo is checking the repository.");
+      expect(f.row(start)).toMatchObject({ state: "checking", reasonSince: f.clock.now() });
     } finally {
       redirect.mockRestore();
     }
@@ -4673,8 +4794,55 @@ test.each<{
         expect(due()).toBe(`github_retry:${start}`);
         await f.dispatch(start);
         expect(f.row(start)?.state).toBe("started");
+        const waiting = value(
+          await f.services.starts["start.waiting"](
+            f.who,
+            { pipeline: f.pipeline, recent: true },
+            f.req(),
+          ),
+        );
+        expect(waiting.items).toEqual([]);
+        expect(waiting.recent).toMatchObject([{ id: start, run: expect.any(String) }]);
       } finally {
         github.mockRestore();
       }
     }),
 );
+
+test("a review in the Inbox shows GitHub's request limit", () =>
+  use(async (f) => {
+    f.setTokenUser(alice);
+    const trigger = await f.save({ filter: { kinds: ["comment"] }, paths: {} });
+    const start = await f.accept(
+      trigger.id,
+      trigger.credential,
+      comment(f, "/run build"),
+      "issue_comment",
+    );
+    await f.dispatch(start);
+    const originalFetch = fetch;
+    const answer = async (
+      input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) =>
+      String(input).endsWith("/repos/team/repo")
+        ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+        : originalFetch(input, init);
+    const limited = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(answer, { preconnect: originalFetch.preconnect }),
+    );
+    try {
+      const card = value(
+        await f.services.door.handle(
+          f.visitor,
+          "trigger.text_review",
+          { id: start, refresh: true },
+          f.req(),
+        ),
+      );
+      expect(card.reason).toContain("request limit");
+      expect(card.basis).toBeUndefined();
+    } finally {
+      limited.mockRestore();
+    }
+  }));

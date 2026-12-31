@@ -69,7 +69,7 @@ function mock(initialSecrets: SecretRow[] = []) {
         if (action === "project.list")
           return ok([{ id: "01900000-0000-7000-8000-000000000001", name: "Site" }]);
         if (action === "inbox.list") return ok({ items: [] });
-        if (action === "run.list") return ok({ items: [] });
+        if (action === "run.list" || action === "start.waiting") return ok({ items: [] });
         if (action === "system.settings") return ok({});
         if (action === "secret.list") return ok(secrets);
         if (action === "connection.list") return ok(connections);
