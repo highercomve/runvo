@@ -27,6 +27,7 @@ steps:
   - id: fetch
     type: script
     image: "node:24"
+    secrets: [GITHUB_TOKEN]
     env:
       NODE_USE_ENV_PROXY: "1"
       PR: "${{ inputs.pull_request }}"
@@ -34,14 +35,17 @@ steps:
       COMMIT: "${{ inputs.commit }}"
     run: |
       set -eu
+      # Only the questions to GitHub need the token: git and the pull request's files never see it.
+      token=$GITHUB_TOKEN
+      unset GITHUB_TOKEN
       work=$(mktemp -d)
       trap 'rm -rf "$work"' EXIT
       cat > "$work/facts.cjs" <<'SCRIPT'
-      const { PR, GIVEN, COMMIT, RUNVO_OUTPUT } = process.env;
+      const { PR, GIVEN, COMMIT, GITHUB_TOKEN, RUNVO_OUTPUT } = process.env;
       const fs = require("fs");
       (async () => {
         if (!/^[1-9]\d*$/.test(PR)) throw Error("pull_request must be a number.");
-        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { accept: "application/vnd.github+json" } });
+        const answer = await fetch(`https://api.github.com/repos/highercomve/runvo/pulls/${PR}`, { headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
         if (!answer.ok) throw Error(`GitHub answered ${answer.status} for pull request ${PR}.`);
         const { title, body, base, head, state } = await answer.json();
         if (head.repo?.full_name !== "highercomve/runvo" || base.ref !== "main") throw Error("Only pull requests from a branch of this repository into main are checked.");
@@ -53,7 +57,7 @@ steps:
         // What earlier validations of this pull request listed and found. Only their own reports count, not what a fixer says about itself.
         const said = [];
         for (let page = 1; !GIVEN; page++) {
-          const comments = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments?per_page=100&page=${page}`, { headers: { accept: "application/vnd.github+json" } });
+          const comments = await fetch(`https://api.github.com/repos/highercomve/runvo/issues/${PR}/comments?per_page=100&page=${page}`, { headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json" } });
           if (!comments.ok) throw Error(`GitHub answered ${comments.status} for the comments of pull request ${PR}.`);
           const more = await comments.json();
           for (const { author_association, body: text } of more) if (author_association === "OWNER" && /^## Validation: .*\n\n<!-- validated /.test(String(text).replace(/\r/g, ""))) said.push(text.replace(/\r/g, ""));
@@ -74,7 +78,7 @@ steps:
       main=$(git rev-parse "pr-target^{commit}")
       # GitHub tells about a push a moment before all its answers know the new commit.
       for wait in 5 10 15 30 0; do
-        node "$work/facts.cjs" "$main" "$work"
+        GITHUB_TOKEN="$token" node "$work/facts.cjs" "$main" "$work"
         git fetch --quiet "$url" "$(cat "$work/base")" "+refs/pull/$PR/head:refs/tags/pr-head"
         head=$(cat "$work/head")
         if [ "$(git rev-parse pr-head)" = "$head" ]; then
@@ -279,7 +283,7 @@ steps:
         continue_on_error: true
         run: git diff --exit-code --stat pr-base pr-head -- LAWS.md LAWS.lock lawgate.json tests/laws plan/model
   # Real use takes at most 25 minutes: 30 seconds to find pages, 2m29s to
-  # prepare Chromium, then 22 minutes in parallel (75 tool calls per reviewer).
+  # prepare Chromium, then 22 minutes in parallel (150 tool calls per reviewer).
   # As everywhere, a timeout counts working time: waiting for a free place of an agent comes on top (PLAN.md 4.1).
   - id: try-scope
     type: script
@@ -319,7 +323,7 @@ steps:
         timeout: 22m
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
-        max_tool_calls: 75
+        max_tool_calls: 150
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -332,6 +336,7 @@ steps:
           Use a phone viewport, open the keyboard and slow the network. Try a new chat model menu, and with bun run try server update a composer under the update notice, when relevant.
           Read CLAUDE.md, LAWS.md and the README section for bun run try. Try the changed behavior using the real pages in a stand-in world. Run problems and exercise more than the happy path. Change no files. Use only stand-in names and values and no real accounts.
           Record a short clip and take at least one picture with bun run try. Give just the artifact names. Say what you did and what happened, with repeat steps and a picture for each fault. Repeat earlier browser faults when they fit your role. Report every fault, the worst first, at most ten. For each suspected fault, see whether it was there before: run bun run try stop, then bun run try start <world> --base pr-base, and repeat the steps. Mark baseline true only when you reproduced the same fault there. If you cannot tell, leave baseline false and say so in the summary.
+          You have 150 tool calls, and nobody can answer a question or give you more. Join commands, and give your answer after about 120 calls with what you have by then.
           Use bun run try stop before finishing. Set tried false if you could not exercise the change or capture the clip and pictures.
           Definition: ${{ steps.fetch.output.definition }}
           Changed files: ${{ steps.try-scope.output.files }}
@@ -365,7 +370,7 @@ steps:
         timeout: 22m
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
-        max_tool_calls: 75
+        max_tool_calls: 150
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -374,6 +379,7 @@ steps:
           Use the much world. Try large lists and conversations, long names and right-to-left text.
           Read CLAUDE.md, LAWS.md and the README section for bun run try. Try the changed behavior using the real pages in a stand-in world. Run problems and exercise more than the happy path. Change no files. Use only stand-in names and values and no real accounts.
           Record a short clip and take at least one picture with bun run try. Give just the artifact names. Say what you did and what happened, with repeat steps and a picture for each fault. Repeat earlier browser faults when they fit your role. Report every fault, the worst first, at most ten. For each suspected fault, see whether it was there before: run bun run try stop, then bun run try start <world> --base pr-base, and repeat the steps. Mark baseline true only when you reproduced the same fault there. If you cannot tell, leave baseline false and say so in the summary.
+          You have 150 tool calls, and nobody can answer a question or give you more. Join commands, and give your answer after about 120 calls with what you have by then.
           Use bun run try stop before finishing. Set tried false if you could not exercise the change or capture the clip and pictures.
           Definition: ${{ steps.fetch.output.definition }}
           Changed files: ${{ steps.try-scope.output.files }}
@@ -387,7 +393,7 @@ steps:
         timeout: 22m
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
-        max_tool_calls: 75
+        max_tool_calls: 150
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -396,6 +402,7 @@ steps:
           Restart the server, use two tabs, go back, double-click and reload in the middle.
           Read CLAUDE.md, LAWS.md and the README section for bun run try. Try the changed behavior using the real pages in a stand-in world. Run problems and exercise more than the happy path. Change no files. Use only stand-in names and values and no real accounts.
           Record a short clip and take at least one picture with bun run try. Give just the artifact names. Say what you did and what happened, with repeat steps and a picture for each fault. Repeat earlier browser faults when they fit your role. Report every fault, the worst first, at most ten. For each suspected fault, see whether it was there before: run bun run try stop, then bun run try start <world> --base pr-base, and repeat the steps. Mark baseline true only when you reproduced the same fault there. If you cannot tell, leave baseline false and say so in the summary.
+          You have 150 tool calls, and nobody can answer a question or give you more. Join commands, and give your answer after about 120 calls with what you have by then.
           Use bun run try stop before finishing. Set tried false if you could not exercise the change or capture the clip and pictures.
           Definition: ${{ steps.fetch.output.definition }}
           Changed files: ${{ steps.try-scope.output.files }}
@@ -409,7 +416,7 @@ steps:
         timeout: 22m
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
-        max_tool_calls: 75
+        max_tool_calls: 150
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -418,6 +425,7 @@ steps:
           Use the keyboard alone. Use look to inspect labels, focus and notices.
           Read CLAUDE.md, LAWS.md and the README section for bun run try. Try the changed behavior using the real pages in a stand-in world. Run problems and exercise more than the happy path. Change no files. Use only stand-in names and values and no real accounts.
           Record a short clip and take at least one picture with bun run try. Give just the artifact names. Say what you did and what happened, with repeat steps and a picture for each fault. Repeat earlier browser faults when they fit your role. Report every fault, the worst first, at most ten. For each suspected fault, see whether it was there before: run bun run try stop, then bun run try start <world> --base pr-base, and repeat the steps. Mark baseline true only when you reproduced the same fault there. If you cannot tell, leave baseline false and say so in the summary.
+          You have 150 tool calls, and nobody can answer a question or give you more. Join commands, and give your answer after about 120 calls with what you have by then.
           Use bun run try stop before finishing. Set tried false if you could not exercise the change or capture the clip and pictures.
           Definition: ${{ steps.fetch.output.definition }}
           Changed files: ${{ steps.try-scope.output.files }}

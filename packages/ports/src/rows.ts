@@ -428,6 +428,8 @@ export interface Tables {
     checkRound?: number;
     checkExecution?: ExecutionId;
     checkAdmitted?: boolean;
+    /** GitHub answers no more questions before this time. */
+    limitedUntil?: Time;
     checkPublished?: boolean;
     checkStopping?: boolean;
     chatStops?: RunId[];

@@ -1,5 +1,7 @@
 import type { EventProvider, WebhookEvent } from "@runvo/core";
 
+export const MINUTE = 60_000;
+
 export async function repositoryReceipt(kind: EventProvider, id: string, delivery: string) {
   return `${kind}:${id}:${await fingerprint(JSON.stringify(["delivery", id, delivery]))}`;
 }
@@ -27,4 +29,38 @@ export function providerOfStart(start: string): EventProvider {
 
 export function providerName(kind: EventProvider) {
   return kind === "gitlab" ? "GitLab" : "GitHub";
+}
+
+export function timeOf(value: unknown) {
+  const time = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : undefined;
+}
+
+/** When a provider lets us ask again, if its answer says so. */
+export function retryTime(headers: Headers, now: number) {
+  const retry = headers.get("retry-after");
+  const reset = headers.get("x-ratelimit-remaining") === "0" ? headers.get("x-ratelimit-reset") : headers.get("ratelimit-remaining") === "0" ? headers.get("ratelimit-reset") : null;
+  if (retry === null && reset === null) return undefined;
+  const after = retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
+  const end = reset === null ? 0 : Number(reset) * 1000;
+  return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
+}
+
+export const GITHUB_LIMIT = "GitHub’s request limit is reached. Runvo tries again by itself.";
+
+const LIMIT_WORDS = /rate.limit|abuse detection/i;
+
+/** When GitHub answers again, if this answer says that a request limit is reached: the latest time it names, or in a minute if it names none. */
+export async function githubLimitEnd(response: Response, now: number, words = "") {
+  const { status, headers } = response;
+  const retry = headers.get("retry-after");
+  const left = headers.get("x-ratelimit-remaining");
+  let limited = status === 429 || LIMIT_WORDS.test(words) || (status === 403 && (retry !== null || left === "0"));
+  if (!limited && status === 403) limited = LIMIT_WORDS.test(await response.text().catch(() => ""));
+  if (!limited) return undefined;
+  const after = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : (timeOf(retry) ?? 0);
+  // With requests left, the reset is of another limit than the one that is reached.
+  const reset = left === null || left === "0" ? Number(headers.get("x-ratelimit-reset")) * 1000 || 0 : 0;
+  const end = Math.max(after, reset);
+  return end > now ? end : now + MINUTE;
 }

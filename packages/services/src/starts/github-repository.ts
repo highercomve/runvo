@@ -1,9 +1,9 @@
 import { type ProjectId, type ProviderId, providerId } from "@runvo/core";
 import type { Ports, Row } from "@runvo/ports";
 import type { Services } from "../interfaces";
-import { githubRepositoryId } from "../triggers/github-provider";
+import { askGithubRepository } from "../triggers/github-provider";
 import { gitlabRepositoryId } from "../triggers/gitlab-provider";
-import { providerOfStart } from "../triggers/provider";
+import { githubLimitEnd, providerOfStart } from "../triggers/provider";
 
 /** Setting key for repository approvals. */
 export const trustedReposKey = (project: ProjectId): string => `trusted_repos:${project}`;
@@ -45,7 +45,7 @@ export function isTrustedRepo(value: unknown, repoUrl: string, req: Row<"start_r
   return listedRepo(pinned) || (Array.isArray(value) && value.includes(repoUrl));
 }
 
-export async function checkPinnedRepository(services: Services, { store, gitlab: codeHost }: Ports, trusted: unknown, repoUrl: string, req: Row<"start_requests">, checkoutToken?: string) {
+export async function checkPinnedRepository(services: Services, { store, clock, gitlab: codeHost }: Ports, trusted: unknown, repoUrl: string, req: Row<"start_requests">, checkoutToken?: string) {
   const pinned = pinnedRepo(trusted, repoUrl);
   if (!listedRepo(pinned)) return undefined;
   const path = new URL(repoUrl).pathname.replace(/\.git$/, "");
@@ -56,9 +56,31 @@ export async function checkPinnedRepository(services: Services, { store, gitlab:
       const selected = typeof name === "string" && services.connections.forCheckout(tx, name, pinned.origin);
       return selected && selected.ok ? selected.value.value : undefined;
     });
-  const gitlab = pinned.provider === "gitlab";
-  const token = gitlab && req.githubEvent ? hookToken() : (checkoutToken ?? hookToken());
-  const actual = gitlab ? (token || !req.githubEvent ? await gitlabRepositoryId(codeHost, pinned.origin, path, token) : undefined) : await githubRepositoryId(pinned.origin, path, token);
-  if (actual === pinned.id) return undefined;
-  return { provider: pinned.provider ?? "github", unavailable: actual === undefined } as const;
+  if (pinned.provider === "gitlab") {
+    const token = req.githubEvent ? hookToken() : (checkoutToken ?? hookToken());
+    const actual = token || !req.githubEvent ? await gitlabRepositoryId(codeHost, pinned.origin, path, token) : undefined;
+    return actual === pinned.id ? undefined : ({ provider: "gitlab", unavailable: actual === undefined } as const);
+  }
+  // GitHub answers only 60 questions an hour without a sign-in, so a public repository also uses a saved one.
+  const saved = () =>
+    store.read((tx) => {
+      const row = tx
+        .table("connections")
+        .find()
+        .find((item) => item.kind === "github" && item.address === pinned.origin && item.on && !item.removedAt);
+      const selected = row && services.connections.forCheckout(tx, row.name, pinned.origin);
+      return selected?.ok ? selected.value.value : undefined;
+    });
+  const own = checkoutToken ?? hookToken();
+  const token = own ?? saved();
+  const ask = (sent?: string) => askGithubRepository(pinned.origin, path, sent);
+  let answer = await ask(token);
+  let until = "failed" in answer && answer.response && (await githubLimitEnd(answer.response, clock.now()));
+  // The saved sign-in may have ended, or not reach this repository. A public one needs none.
+  if (!until && token && !own && "failed" in answer && [401, 403, 404].includes(answer.failed)) {
+    answer = await ask();
+    until = "failed" in answer && answer.response && (await githubLimitEnd(answer.response, clock.now()));
+  }
+  if ("failed" in answer) return { provider: "github", unavailable: true, until } as const;
+  return answer.repo.id === pinned.id ? undefined : ({ provider: "github", unavailable: !providerId(answer.repo.id) } as const);
 }

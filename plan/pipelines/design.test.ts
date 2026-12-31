@@ -34,12 +34,13 @@ function fixture(pr = 42) {
   const request = join(root, "request.json");
   const gitLog = join(root, "git.log");
   mkdirSync(origin);
-  writeFileSync(join(root, "git"), '#!/bin/sh\npwd >> "$TEST_GIT_LOG"\nexec "$TEST_GIT" "$@"\n', { mode: 0o700 });
+  writeFileSync(join(root, "git"), '#!/bin/sh\n[ "${TEST_STEP:-}" != fetch ] || [ -z "${GITHUB_TOKEN:-}" ] || { echo "Git received the token." >&2; exit 1; }\npwd >> "$TEST_GIT_LOG"\nexec "$TEST_GIT" "$@"\n', { mode: 0o700 });
   const preload = join(root, "github.mjs");
   writeFileSync(preload, `
     import { existsSync, readFileSync, writeFileSync } from "node:fs";
     globalThis.fetch = async (url, init) => {
       const path = new URL(url).pathname;
+      if (!/^Bearer .+/.test(init.headers.authorization)) throw Error("GitHub was asked without a sign-in.");
       if ((init.method ?? "GET") === "GET" && path.endsWith("/pulls/42")) {
         return Response.json(JSON.parse(readFileSync(process.env.TEST_API)));
       }
@@ -122,7 +123,7 @@ function fixture(pr = 42) {
     }));
     rmSync(output, { force: true });
     writeFileSync(gitLog, "");
-    const result = Bun.spawnSync(["sh", "-e", "-c", step.run], { cwd: options?.cwd ?? workspace, env: { ...env, ...filled, ...options?.env } });
+    const result = Bun.spawnSync(["sh", "-e", "-c", step.run], { cwd: options?.cwd ?? workspace, env: { ...env, TEST_STEP: name, ...(step.secrets?.includes("GITHUB_TOKEN") && { GITHUB_TOKEN: "stand-in" }), ...filled, ...options?.env } });
     const log = result.stdout.toString() + result.stderr.toString();
     if (!result.exitCode) known.steps[name] = { ...done(null), output: Bun.file(output).size ? readFileSync(output, "utf8") : "" };
     return { code: result.exitCode, log };

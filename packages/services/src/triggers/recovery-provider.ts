@@ -1,9 +1,8 @@
 import { type EventProvider, exactJson, utf8Length, WEBHOOK_BODY_LIMIT } from "@runvo/core";
 import type { WebhookHistory } from "@runvo/ports";
 import { githubApi } from "./github-provider";
-import { record } from "./provider";
+import { MINUTE, record, retryTime, timeOf } from "./provider";
 
-export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
 export const CHECK_EVERY = 10 * MINUTE;
 export const TEST_WINDOW = MINUTE;
@@ -17,11 +16,6 @@ export class CheckStopped extends Error {
   ) {
     super("The webhook check could not finish.");
   }
-}
-
-export function timeOf(value: unknown) {
-  const time = typeof value === "string" ? Date.parse(value) : NaN;
-  return Number.isFinite(time) ? time : undefined;
 }
 
 function header(headers: unknown, key: string) {
@@ -110,15 +104,6 @@ export function hookScopes(kind: EventProvider, address: string, repository: str
     `${address}/api/v4/projects/${encodeURIComponent(repository)}/hooks`,
     ...path.slice(1).map((_, i) => `${address}/api/v4/groups/${encodeURIComponent(path.slice(0, path.length - i - 1).join("/"))}/hooks`),
   ];
-}
-
-function retryTime(headers: Headers, now: number) {
-  const retry = headers.get("retry-after");
-  const reset = headers.get("x-ratelimit-remaining") === "0" ? headers.get("x-ratelimit-reset") : headers.get("ratelimit-remaining") === "0" ? headers.get("ratelimit-reset") : null;
-  if (retry === null && reset === null) return undefined;
-  const after = retry === null ? 0 : /^\d+$/.test(retry) ? now + Number(retry) * 1000 : timeOf(retry);
-  const end = reset === null ? 0 : Number(reset) * 1000;
-  return Math.max(now + 1000, after ?? now + MINUTE, Number.isFinite(end) && (end || reset === null) ? end : now + MINUTE);
 }
 
 export function recoveryProvider(send: WebhookHistory, kind: EventProvider, token: string, before: () => void, clock: () => number, limit: (until: number) => void) {

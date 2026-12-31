@@ -37,7 +37,7 @@ import { changed } from "../system";
 import { githubEvent, githubFacts } from "./github-provider";
 import { gitlabEvent, gitlabFacts } from "./gitlab-provider";
 import { bodyMask, jsonObject, maskedBody, utf8 } from "./http";
-import { fingerprint, minimize, providerName, providerOfStart, record, repositoryReceipt } from "./provider";
+import { fingerprint, GITHUB_LIMIT, githubLimitEnd, minimize, providerName, providerOfStart, record, repositoryReceipt } from "./provider";
 
 import { isTextReview, eventLifetime as KEEP, openTextReview, originalOf, outsideHold, reviewSummary, reviewVersions, saveTextConfirmations, textSnapshot } from "./text-review";
 
@@ -128,15 +128,21 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       }
     })();
     let unavailable = false;
+    let limitedUntil: number | undefined;
     const retryUnavailable = () => {
       unavailable = true;
+    };
+    const githubFailed = async (response?: Response, words?: string) => {
+      const until = response && (await githubLimitEnd(response, clock.now(), words));
+      if (until !== undefined) limitedUntil = Math.max(limitedUntil ?? 0, until);
+      if (!response || until !== undefined) unavailable = true;
     };
     const facts: RepositoryFacts | undefined = !token
       ? undefined
       : kind === "github"
-        ? await providers.github.facts(credentials.address, token, repository, delivery, retryUnavailable, fresh)
+        ? await providers.github.facts(credentials.address, token, repository, delivery, githubFailed, fresh)
         : codeHost && (await gitlabFacts(codeHost, credentials.address, token, repository, delivery, retryUnavailable, fresh));
-    return { facts, token, unavailable };
+    return { facts, token, unavailable, limitedUntil };
   }
 
   const hooks = {
@@ -515,7 +521,7 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
       const missingEditor = !review && exact.facts?.texts.some((item) => exact.facts?.lastEditors[item.name] === undefined);
       const stale = textMismatch || missingEditor;
       const fetched = stale && !exact.unavailable ? await readFacts(kind, credentials, repository, delivery, true) : exact;
-      const { facts, token, unavailable } = fetched;
+      const { facts, token, unavailable, limitedUntil } = fetched;
       const liveHead = ((review || stale) && mergeRequest) || prComment || (gitlab && mergeRequest);
       const branch = liveHead ? facts?.branch : (event.branch ?? facts?.branch);
       const commit = liveHead ? facts?.resolvedCommit : (event.commit ?? facts?.resolvedCommit);
@@ -613,6 +619,10 @@ export function makeRepositoryHooks({ store, clock, vault, gitlab: codeHost, pub
           }
           return finish({ state: "held", reason, githubPaused: true });
         };
+        if (limitedUntil !== undefined && !review && !loaded.paused) {
+          tx.jobs.add({ key: `github_retry:${start}`, notBefore: limitedUntil, job: { do: "github_dispatch", start } });
+          return finish({ reason: GITHUB_LIMIT });
+        }
         const textNotVerified = `${provider.name} did not verify the text in this delivery.`;
         const editorNotVerified = `${provider.name} did not identify the last editor.`;
         const deliveryProblem = textMismatch ? textNotVerified : editorNotVerified;
