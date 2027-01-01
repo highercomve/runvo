@@ -1,14 +1,14 @@
 import { makeClient } from "@runvo/client";
-import { browserPlatform } from "@runvo/client/browser";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { browserDevice, desktopApp } from "./device";
+import { webPlatform } from "./live-platform";
 import "./styles.css";
 
 // Before the router reads the address.
 const device = { ...browserDevice, desktopApp: desktopApp() };
-const client = makeClient(location.origin, browserPlatform());
+const client = makeClient(location.origin, webPlatform(device.desktopApp));
 
 function Runvo() {
   const [updating, setUpdating] = useState(false);

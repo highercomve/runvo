@@ -1,5 +1,5 @@
 import { LIVE_PATH, type LiveEvent, type Topic } from "@runvo/api";
-import type { LiveLine, Platform } from "./interfaces";
+import type { LiveLine, Platform, StreamItem } from "./interfaces";
 import { box, safely } from "./watched";
 
 /**
@@ -30,7 +30,7 @@ export function makeLiveLine(
 ) {
   const followers = new Set<Follower>();
   const state = box<ReturnType<LiveLine["state"]["now"]>>("connecting");
-  let stream: AsyncIterator<{ number: number; data: string }> | undefined;
+  let stream: AsyncIterator<StreamItem> | undefined;
   let stopWaiting: (() => void) | undefined;
   let listening = new Set<string>();
   /** Followed, but the server takes only 20 topics. */
@@ -92,6 +92,8 @@ export function makeLiveLine(
     close();
     if (!followers.size || !hooks.wanted()) return;
     if (!platform.online.now()) {
+      // Views load without a line too, and may be old once it comes.
+      missed = true;
       broken = true;
       return state.set("offline");
     }
@@ -120,7 +122,10 @@ export function makeLiveLine(
         state.set("connected");
         if (lost) hooks.restored();
         // Empty data only says that the line is open.
-        if (next.value.data === "") continue;
+        if (next.value.data === "") {
+          last ??= next.value.checkpoint;
+          continue;
+        }
         const event: LiveEvent = JSON.parse(next.value.data);
         last = event.number;
         deliver(event);

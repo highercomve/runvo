@@ -313,6 +313,31 @@ export const cases: Record<string, Case> = {
 };
 
 Object.assign(cases, {
+  async "what was loaded before the first line is asked again once there is one"({
+    server,
+    platform,
+    control,
+  }) {
+    let online = false;
+    let tell = (_online: boolean) => {};
+    const client = makeClient(server, {
+      ...platform,
+      online: {
+        now: () => online,
+        changed(changed) {
+          tell = changed;
+          return () => {};
+        },
+      },
+    });
+    const view = client.watch("project.list", {});
+    await until(() => view.now().is === "ready");
+    await control("add");
+    online = true;
+    tell(true);
+    await until(() => value(view)?.length === 1);
+    view.close();
+  },
   async "a late status answer does not undo a sign-out or a sign-in"({ client, control }) {
     const line = follow(client);
     await until(() => client.live.state.now() === "connected");

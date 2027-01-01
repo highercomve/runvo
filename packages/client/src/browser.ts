@@ -1,3 +1,4 @@
+import { LIVE_CURSOR } from "@runvo/api";
 import { problem } from "@runvo/core";
 import { DownloadRefused } from "./client";
 import type { Platform } from "./interfaces";
@@ -25,7 +26,12 @@ export async function* events(
     if (response.status === 503 && response.headers.get("x-runvo-maintenance") === "1")
       onMaintenance?.();
     if (!response.ok || !response.body) throw new Error(`live line refused: ${response.status}`);
-    yield { number: after ?? 0, data: "" };
+    const checkpoint = response.headers.get(LIVE_CURSOR);
+    yield {
+      number: after ?? 0,
+      data: "",
+      ...(checkpoint !== null && /^\d+$/.test(checkpoint) && { checkpoint: Number(checkpoint) }),
+    };
     const reader = response.body.getReader();
     const text = new TextDecoder();
     let rest = "";
@@ -214,7 +220,7 @@ export function newId(): string {
   return `${time.slice(0, 8)}-${time.slice(8)}-7${random.slice(1, 4)}-${variant}${random.slice(5, 8)}-${random.slice(8)}`;
 }
 
-export const browserPlatform = (): Platform => {
+export const browserPlatform = (received?: (headers: Headers) => void): Platform => {
   const at = (path: string) => new URL(path, location.href);
   return {
     async request(path, options) {
@@ -224,6 +230,7 @@ export const browserPlatform = (): Platform => {
         cache: "no-store",
         redirect: "error",
       });
+      received?.(response.headers);
       return { status: response.status, body: await response.text() };
     },
     download: (path, headers) => bytes(at(path), headers),

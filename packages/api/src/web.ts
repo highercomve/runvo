@@ -89,6 +89,16 @@ export const CSRF_HEADER = "x-runvo-csrf";
 /** Who asks: a browser by its cookie, the CLI by `Authorization: Bearer <key>`, on every path below too.
  *  `?topics=<JSON array of Topic>`. Server-sent events: `id` is the event's number, `data` a `LiveEvent`. A client that was away sends `after=<number>`. Without `after` only new events come. The headers are sent at once. A comment line every 15 seconds shows that the line is alive. */
 export const LIVE_PATH = "/api/live";
+export const LIVE_CURSOR = "x-runvo-live-cursor";
+/** Advertised on system.status when the server accepts a shared browser live connection. */
+export const LIVE_SHARED = "x-runvo-live-shared";
+
+/** A same-origin browser worker can upgrade LIVE_PATH and follow several independent lines. */
+export type LiveRequest =
+  { id: number; topics: import("./inputs").Topic[]; after?: number } | { id: number; close: true };
+/** Null is the heartbeat. The first frame of each line gives its replay starting point. */
+export type LiveFrame =
+  { id: number; cursor: number } | { id: number; event: import("./views").LiveEvent } | null;
 /** The bytes as a download (`attachment`), status 200, or a `Result` with its status. */
 export const filePath = (file: string): string => `/api/files/${file}`;
 /**

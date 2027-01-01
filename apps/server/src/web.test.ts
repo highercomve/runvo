@@ -481,6 +481,26 @@ test("signing out ends the live line at once, also from another session", async 
   expect(await within(other)).not.toBe("still open");
 });
 
+test("a shared live connection takes one line for each tab, but not endlessly many", async () => {
+  const session = await signIn();
+  const page = new WebSocket(url(LIVE_PATH).replace("http", "ws"), {
+    headers: { cookie: session.cookie, origin: address },
+  } as never);
+  const closed = new Promise<number>((done) => {
+    page.onclose = ({ code }) => done(code);
+  });
+  let lines = 0;
+  page.onmessage = () => lines++;
+  await new Promise((done) => {
+    page.onopen = done;
+  });
+  for (let id = 0; id < 1000; id++) page.send(JSON.stringify({ id, topics: [] }));
+  for (let i = 0; i < 100 && lines < 1000; i++) await Bun.sleep(20);
+  expect(lines).toBe(1000);
+  page.send(JSON.stringify({ id: 1000, topics: [] }));
+  expect(await within(closed)).toBe(1008);
+});
+
 test("an event isn't written for a session that has ended", async () => {
   const session = await signIn();
   const heard = line(session.cookie);

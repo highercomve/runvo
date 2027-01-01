@@ -6,7 +6,10 @@ import {
   chatFilePath,
   fileId,
   inputs,
+  LIVE_CURSOR,
   LIVE_PATH,
+  LIVE_SHARED,
+  type LiveFrame,
   OPERATION_HEADER,
   READS,
   statusOf,
@@ -30,6 +33,8 @@ import { OVER, relay } from "./terminal";
 
 const BEAT = 15_000;
 const STALL = 60_000;
+/** Lines on one shared connection: one for each open tab. */
+const SHARED_LINES = 1000;
 const TERMINALS = "/api/terminals/";
 const CHAT_FILES = chatFilePath("");
 const BODY_LIMIT = 5 * 1024 * 1024;
@@ -95,6 +100,7 @@ function stream(
   events: AsyncIterator<{ number: number }>,
   signedIn: () => boolean,
   clock: Clock,
+  cursor: number,
 ): Response {
   const text = new TextEncoder();
   let over = false;
@@ -138,7 +144,11 @@ function stream(
     cancel: end,
   });
   return new Response(body, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+    headers: {
+      "content-type": "text/event-stream",
+      "cache-control": "no-store",
+      [LIVE_CURSOR]: String(cursor),
+    },
   });
 }
 
@@ -222,6 +232,7 @@ export async function serve(
 ) {
   const { door, people, live } = services;
   const sockets = new WebSocketServer({ noServer: true });
+  const liveSockets = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
   const open = new Set<WebSocket>();
 
   const wrongOrigin = () =>
@@ -286,9 +297,92 @@ export async function serve(
     }
   }
 
+  function shareLive(page: WebSocket, who: Caller, signedIn: () => boolean) {
+    const listening = new Map<number, () => void>();
+    const check = () => {
+      if (signedIn()) return true;
+      page.terminate();
+      return false;
+    };
+    const tell = (frame: LiveFrame) => {
+      if (page.readyState !== page.OPEN || !check()) return;
+      if (page.bufferedAmount > BODY_LIMIT) page.terminate();
+      else page.send(JSON.stringify(frame));
+    };
+    let stopBeat = () => {};
+    const beat = () => {
+      stopBeat = clock.after(BEAT, () => {
+        tell(null);
+        if (page.readyState === page.OPEN) beat();
+      });
+    };
+    lines.add(check);
+    open.add(page);
+    page.on("error", () => page.terminate());
+    page.on("close", () => {
+      stopBeat();
+      lines.delete(check);
+      open.delete(page);
+      for (const stop of listening.values()) stop();
+      listening.clear();
+    });
+    page.on("message", (raw) => {
+      if (!check()) return;
+      const message = parse(raw.toString());
+      if (
+        !message ||
+        typeof message !== "object" ||
+        !("id" in message) ||
+        typeof message.id !== "number" ||
+        !Number.isSafeInteger(message.id)
+      )
+        return page.close(1008);
+      const { id } = message;
+      listening.get(id)?.();
+      listening.delete(id);
+      if ("close" in message && message.close === true) return;
+      const wanted = topics.safeParse("topics" in message ? message.topics : undefined);
+      const after = "after" in message ? message.after : undefined;
+      if (
+        !wanted.success ||
+        (after !== undefined &&
+          (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0))
+      )
+        return page.close(1008);
+      if (listening.size >= SHARED_LINES) return page.close(1008);
+      const cursor = after ?? store.read((tx) => tx.events.last());
+      const events = live.follow(who, wanted.data, cursor)[Symbol.asyncIterator]();
+      const stop = () => void events.return?.();
+      listening.set(id, stop);
+      tell({ id, cursor });
+      void (async () => {
+        for (
+          let next = await events.next();
+          !next.done && listening.get(id) === stop;
+          next = await events.next()
+        )
+          tell({ id, event: next.value });
+      })().catch(() => page.terminate());
+    });
+    beat();
+  }
+
   async function upgrade(req: IncomingMessage, socket: Duplex, head: Uint8Array): Promise<void> {
     const request = requestOf(req, null);
-    const found = new URL(request.url).pathname.startsWith(TERMINALS)
+    const path = new URL(request.url).pathname;
+    if (path === LIVE_PATH) {
+      const { sameOrigin, cookie, recheck } = proofOf(
+        request,
+        req.socket.remoteAddress ?? "unknown",
+      );
+      const caller = recheck(false);
+      if (!sameOrigin || !cookie || !caller.ok)
+        return void socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");
+      return liveSockets.handleUpgrade(req, socket, head, (page) =>
+        shareLive(page, caller.value, () => recheck(false).ok),
+      );
+    }
+    const found = path.startsWith(TERMINALS)
       ? await terminalOf(request, req.socket.remoteAddress ?? "unknown")
       : { refused: noSuch() };
     if ("refused" in found) {
@@ -429,12 +523,9 @@ export async function serve(
       const after = url.searchParams.get("after");
       if (!wanted.success || (after !== null && !/^\d+$/.test(after)))
         return answer(refuse("invalid", "This request isn't right."));
-      const events = live.follow(
-        caller.value,
-        wanted.data,
-        after === null ? undefined : Number(after),
-      );
-      return stream(events[Symbol.asyncIterator](), () => recheck(false).ok, clock);
+      const cursor = after === null ? store.read((tx) => tx.events.last()) : Number(after);
+      const events = live.follow(caller.value, wanted.data, cursor);
+      return stream(events[Symbol.asyncIterator](), () => recheck(false).ok, clock, cursor);
     }
     const workspace = /^\/api\/workspace\/([^/]+)\/([^/]+)$/.exec(url.pathname);
     if (request.method === "GET" && workspace?.[1] && workspace[2]) {
@@ -561,6 +652,7 @@ export async function serve(
     }
     const result = await door.handle(who, name, body.input, id);
     if (result.ok && (name === "person.sign_out" || name === "person.revoke_key")) checkLines();
+    if (name === "system.status") return answer(result, { [LIVE_SHARED]: "1" });
     if (name === "trigger.save" || name === "trigger.text_review")
       return answer(result, { "cache-control": "no-store" });
     if (name !== "person.sign_out" || !result.ok) return answer(result, aboutHeaders);
