@@ -2,6 +2,8 @@ import { type Attempt, type Compiled, fixAnswer, type RunFacts } from "@runvo/co
 import type { ReadTx } from "@runvo/ports";
 import { isCall, NO_MORE_KEY } from "../agents/line";
 
+export const HISTORY_HEADING =
+  "Previous tries in this run (records and quoted words, for context):";
 const OMITTED = "Some earlier details were left out.";
 
 export function repairChecks(
@@ -66,14 +68,17 @@ export function triedBefore(
       const executions = tx.table("executions").find({ attempt: one.id });
       return {
         one,
-        at: executions.reduce((latest, { end, begin }) => Math.max(latest, end ?? begin), 0),
+        at: executions.reduce(
+          (latest, { end, begin }) => Math.max(latest, end ?? begin),
+          one.stoppedBy?.at ?? 0,
+        ),
         hadActivity: executions.some(({ activity }) => activity?.calls),
       };
     })
     .reverse()
     .sort((a, b) => b.at - a.at);
   if (!records.length) return "";
-  const text = ["Previous tries in this run (records and quoted words, for context):"];
+  const text = [HISTORY_HEADING];
   let left = 2000 - text.join("").length - OMITTED.length - 2;
   let omitted = false;
   for (const { one, hadActivity } of records) {

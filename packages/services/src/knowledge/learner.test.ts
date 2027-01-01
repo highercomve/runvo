@@ -675,6 +675,7 @@ test.each([true, false])(
         is: "turn_ended",
         turn: turn.turn,
         how: "quota",
+        at: lab.clock.now(),
         ...(known && { until }),
         calls: { total: 0, open: [], failed: [] },
         used: { calls: 2, milliseconds: 1000 },

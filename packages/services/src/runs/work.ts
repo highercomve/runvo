@@ -75,7 +75,7 @@ import {
 } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
-import { triedBefore } from "./history";
+import { HISTORY_HEADING, triedBefore } from "./history";
 import { launchSpec, reuseCandidates } from "./launch";
 import {
   allowsAgentLogin,
@@ -366,6 +366,16 @@ export function makeWork(ports: Ports, all: () => Services) {
             : agent.messages.findLast(
                 ({ kind, state }) => state === "due" && (kind === "continue" || kind === "warning"),
               );
+        const previous = row.facts.attempts
+          .slice(0, row.facts.attempts.indexOf(current))
+          .findLast(({ step }) => step === current.step);
+        const carriedPrompt =
+          previous?.historyGiven && previous.agent?.messages.some(({ id }) => id === prompt.id);
+        // Resume can carry over a prompt prepared but never sent.
+        const oldHistory =
+          carriedPrompt && destination === message
+            ? message.text.lastIndexOf(`\n\n${HISTORY_HEADING}`)
+            : -1;
         table.replace(row, {
           ...row,
           facts: {
@@ -382,9 +392,12 @@ export function makeWork(ports: Ports, all: () => Services) {
                           saved.id === prompt.id && input.value,
                           saved.id === destination?.id && history,
                         ].filter(Boolean);
-                        return more.length
-                          ? { ...saved, text: [saved.text, ...more].join("\n\n") }
-                          : saved;
+                        if (!more.length) return saved;
+                        const text =
+                          saved.id === prompt.id && oldHistory >= 0
+                            ? saved.text.slice(0, oldHistory)
+                            : saved.text;
+                        return { ...saved, text: [text, ...more].join("\n\n") };
                       }),
                     },
                   }
@@ -1694,19 +1707,20 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   function work() {
-    const running = new Map<string, Taken>();
+    type Running = { taken: Taken; settled: boolean; next?: Taken };
+    const running = new Map<string, Running>();
     const waiting: (() => void)[] = [];
     let places = PLACES;
     let nextTick = () => {};
     let nextReconcile = () => {};
 
     async function start(taken: Taken) {
-      running.set(taken.id, taken);
-      let open = true;
+      const mine: Running = { taken, settled: false };
+      running.set(taken.id, mine);
       const end = (work: (tx: Tx) => void) => {
-        if (life.over || !open) return;
+        if (life.over || mine.settled) return;
         store.change(work);
-        open = false;
+        mine.settled = true;
       };
       const task: Task = {
         done: (work) => end((tx) => void (tx.jobs.done(taken.id, taken.lease) && work?.(tx))),
@@ -1742,6 +1756,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (next) next();
       else if (needsPlace) places++;
       running.delete(taken.id);
+      if (mine.next && !life.over) void start(mine.next);
       tick();
     }
 
@@ -1764,9 +1779,11 @@ export function makeWork(ports: Ports, all: () => Services) {
         const taken = take();
         if (!taken) return;
         const mine = running.get(taken.id);
-        // It takes longer than its lease: whoever works on it goes on with the new one.
-        if (mine) mine.lease = taken.lease;
-        else void start(taken);
+        if (!mine) void start(taken);
+        // A requeued job may be taken before its previous invocation returns.
+        else if (mine.settled) mine.next = taken;
+        // A job still working can finish with the renewed lease.
+        else mine.taken.lease = taken.lease;
       }
     }
 

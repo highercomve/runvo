@@ -179,7 +179,7 @@ export function makeFollow(
   const pause = (milliseconds: number) =>
     new Promise<void>((done) => void clock.after(milliseconds, done));
 
-  async function failureLog(row: Row<"executions">) {
+  async function failureLog(row: Row<"executions">, exitCode: string) {
     const details = store.read((tx) => {
       const run = tx.table("runs").get(row.run);
       if (
@@ -199,8 +199,9 @@ export function makeFollow(
         hide: (text: string) => known(used.text(text)),
       };
     });
-    if (!details?.lines) return;
-    const digest = createHash("sha256");
+    if (!details) return;
+    const digest = createHash("sha256").update(exitCode).update("\0");
+    if (!details.lines) return digest.digest("hex");
     let compared = false;
     // Long logs may report the cause at the start and summarize it at the end.
     const sample = async (from: number, to: number, newest: boolean) => {
@@ -213,15 +214,22 @@ export function makeFollow(
         else from += count;
         for (const { text, stream } of newest ? lines.reverse() : lines) {
           if (chars >= 64_000) return;
-          chars += text.length;
           const stable = stripVTControlCharacters(details.hide(text))
             .trim()
-            .replace(/^(\((?:pass|fail|skip)\).*?)\s+\[\d+(?:\.\d+)?(?:ms|s)\]$/, "$1");
-          if (
-            stable &&
-            !/^bun test v|^Ran \d+ tests? across /.test(stable) &&
-            /[^*\s]/.test(stable)
-          ) {
+            .replace(
+              /\b\d{4}([-/])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g,
+              "<date>",
+            )
+            .replace(
+              /(?<![\w:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?(?: ?[AP]M)?| ?[AP]M)\b/gi,
+              "<time>",
+            )
+            .replace(
+              /(?<![\w.:/-])(?:\d+\s*h\s*)?(?:\d+\s*m\s*)?\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|milliseconds?|microseconds?|nanoseconds?|ms|[µμu]s|ns|s)\b/gi,
+              "<duration>",
+            );
+          chars += stable.length;
+          if (/[^*\s]/.test(stable)) {
             digest.update(JSON.stringify([stream, stable])).update("\n");
             compared = true;
           }
@@ -427,10 +435,10 @@ export function makeFollow(
     const mask = store.read((tx) => maskFor(tx, vault, row.run));
     if (facts.why) facts.why = mask.text(facts.why);
     if (facts.logGap) facts.logGap = mask.text(facts.logGap);
-    const exited =
-      facts.ending?.known &&
-      !facts.ending.success &&
-      /^exit code \d+$/.test(facts.ending.reason ?? "");
+    const exitCode =
+      facts.ending?.known && !facts.ending.success
+        ? /^exit code (\d+)$/.exec(facts.ending.reason ?? "")?.[1]
+        : undefined;
     if (facts.ending?.known && facts.ending.reason)
       facts.ending.reason = mask.text(facts.ending.reason);
     const tell = (event: RunEvent, fields: Partial<Row<"executions">> = {}) =>
@@ -530,10 +538,11 @@ export function makeFollow(
     }
     // Only what the script itself ended has words: the reasons of Runvo say more.
     const words =
-      exited && !missing
+      exitCode && !missing
         ? store.read((tx) => lastWords(copy.last, maskRunText(tx, vault, row.run)))
         : undefined;
-    const digest = exited && !missing ? await failureLog(row).catch(() => undefined) : undefined;
+    const digest =
+      exitCode && !missing ? await failureLog(row, exitCode).catch(() => undefined) : undefined;
     tell(
       {
         is: "ended",

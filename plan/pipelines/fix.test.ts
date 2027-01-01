@@ -536,6 +536,31 @@ test("browser regressions reach the fixer and a third repair needs the owner", (
   expect(f.fetched()).toMatchObject({ question: false, browser: false });
 });
 
+test("the browser repair question opens with the result when only page remarks are left", () => {
+  const f = fixture();
+  const remarks = report(f.head, "### Browser faults\n**T1** The padding is a little small.").body;
+  const rounds = [1, 2].map((n) => comment(`## Started a fix after a validation (round ${n})\n\nCommit: older\n\n<!-- browser repair -->`));
+  const ask = steps.find(({ step }) => step.id === "go_on")?.step;
+  if (ask?.type !== "approval") throw new Error("Expected the question");
+  for (const [body, opening] of [
+    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met"), "All requirements are met. Only small page remarks are left."],
+    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("Docker tests: passed", "Docker tests: not run"), "All requirements are met. Only small page remarks are left."],
+    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("Docker tests: passed", "Docker tests: failed"), "Pull request 42:"],
+    [remarks, "Pull request 42:"],
+    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("tests succeeded", "tests failed"), "Pull request 42:"],
+  ]) {
+    f.save({ ...f.state, comments: [...rounds, comment(body)] });
+    expect(f.fetchReport({ COMMIT: f.head }).code).toBe(0);
+    const known = {
+      inputs: { pull_request: 42 },
+      steps: { fetch: { status: "succeeded" as const, output: JSON.stringify(f.fetched()), tolerated: false } },
+    };
+    if (!ask.when) throw new Error("Expected a condition");
+    expect(pipelineText.matches(ask.when, known)).toEqual({ ok: true, value: true });
+    expect(pipelineText.fillKnown(ask.message, known)).toStartWith(opening);
+  }
+});
+
 test("the fixer gets the reviewers' browser before it repairs a fault of a page", () => {
   const order = steps.map(({ step }) => step.id);
   expect(order.indexOf("browser")).toBe(order.indexOf("repair") - 1);

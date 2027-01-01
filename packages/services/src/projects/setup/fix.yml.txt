@@ -156,18 +156,25 @@ steps:
             throw Error(`No progress after round ${last.number}. A person should look at: ${findings.map(([id]) => id).join(", ")}.`);
           }
           const stuck = round > 2 && left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
+          const requirements = /^(\d+) of (\d+) requirements met, 0 not met, 0 unclear\. Checks: /m.exec(report);
+          const onlyPageRemarks = requirements && requirements[1] === requirements[2] &&
+            checks && checks[2] !== "failed" && checks[1].split(", ").every((check) => check.endsWith(" succeeded")) &&
+            findings.length && findings.every(([id]) => /^T[1-9]\d*$/.test(id));
+          const questionOpening = onlyPageRemarks
+            ? "All requirements are met. Only small page remarks are left. "
+            : "";
           const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
             title, definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
-            body: body ?? "", findings, scope, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, round,
+            body: body ?? "", findings, scope, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, questionOpening, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
   - id: go_on
     type: approval
     when: { steps.fetch.output.question: true }
-    message: "Pull request ${{ inputs.pull_request }}: the repair limit was reached or findings stopped decreasing. Try round ${{ steps.fetch.output.round }}?"
+    message: "${{ steps.fetch.output.questionOpening }}Pull request ${{ inputs.pull_request }}: the repair limit was reached or findings stopped decreasing. Try round ${{ steps.fetch.output.round }}?"
     show: [steps.fetch.output.why]
     interaction: { timeout: 24h }
   # Leaves the pull request joined with the target branch, and the tags pr-base and pr-head for its own change.
