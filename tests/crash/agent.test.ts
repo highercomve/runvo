@@ -19,6 +19,10 @@ const until = <T>(what: string, check: () => Promise<T | undefined>) =>
 const QUESTION = "What should I use?";
 const ASK = `ask ${JSON.stringify({ question: QUESTION })}`;
 const HOLD = "until /workspace/c1-release";
+/** What a resumed agent is told of its earlier try, whose end nobody knows. */
+const triedBefore = (calls = "") =>
+  `\n\nPrevious tries in this run (records and quoted words, for context):\nagent: unclear. Reason: "The agent's last turn is unclear.".${calls && ` Recorded calls (agent labels): ${calls}.`}`;
+
 const answered = (text: string) => `You asked: ${QUESTION}\nAnswer: ${text}`;
 
 beforeAll(async () => {
@@ -109,8 +113,8 @@ row("row 46 · a question outlives its container, and the answer wakes the step 
 });
 
 for (const [choice, sendAgain, told] of [
-  ["go on without it", false, "Continue."],
-  ["send it again", true, `${answered("hold")}\n\nContinue.`],
+  ["go on without it", false, `Continue.${triedBefore()}`],
+  ["send it again", true, `${answered("hold")}\n\nContinue.${triedBefore()}`],
 ] as const) {
   row(
     `row 11 · an answer in a cut-off turn waits for the owner, who chooses: ${choice}`,
@@ -231,7 +235,11 @@ row(
   async () => {
     const { run, execution } = await powerFails("59", HOLD);
     const heard = await messages("59", 3);
-    expect(heard).toEqual(["Do 59.", answered("power"), "Continue."]);
+    expect(heard).toEqual([
+      "Do 59.",
+      answered("power"),
+      `Continue.${triedBefore('"echo result-59" (done)')}`,
+    ]);
     expect(await lab.conversations(execution)).toEqual([heard]);
     await lab.release((await lab.state(run, "running")).executions.at(-1));
     await lab.state(run, "succeeded");
@@ -263,7 +271,7 @@ row(
     expect(await lab.decisions("23")).toEqual(["allow"]);
     expect(await lab.messages("23")).toEqual([
       "Do 23.",
-      "Continue.\n\nWhat you had asked was closed without an answer. Ask again if you still need it.",
+      `Continue.${triedBefore('"echo permission-23" (no result)')}\n\nWhat you had asked was closed without an answer. Ask again if you still need it.`,
     ]);
   },
 );
