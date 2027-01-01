@@ -203,42 +203,36 @@ export function makeFollow(
     const digest = createHash("sha256").update(exitCode).update("\0");
     if (!details.lines) return digest.digest("hex");
     let compared = false;
-    // Long logs may report the cause at the start and summarize it at the end.
-    const sample = async (from: number, to: number, newest: boolean) => {
-      let chars = 0;
-      while (from < to && chars < 64_000) {
-        const count = Math.min(16, to - from);
-        const lines = await logs.read(row.id, newest ? to - count : from, count);
-        if (lines.length !== count) throw new Error("The saved check log is incomplete.");
-        if (newest) to -= count;
-        else from += count;
-        for (const { text, stream } of newest ? lines.reverse() : lines) {
-          if (chars >= 64_000) return;
-          const stable = stripVTControlCharacters(details.hide(text))
-            .trim()
-            .replace(
-              /\b\d{4}([-/])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g,
-              "<date>",
-            )
-            .replace(
-              /(?<![\w:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?(?: ?[AP]M)?| ?[AP]M)\b/gi,
-              "<time>",
-            )
-            .replace(
-              /(?<![\w.:/-])(?:\d+\s*h\s*)?(?:\d+\s*m\s*)?\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|milliseconds?|microseconds?|nanoseconds?|ms|[µμu]s|ns|s)\b/gi,
-              "<duration>",
-            );
-          chars += stable.length;
-          if (/[^*\s]/.test(stable)) {
-            digest.update(JSON.stringify([stream, stable])).update("\n");
-            compared = true;
-          }
+    let chars = 0;
+    // Only a whole log can show that the cause is the same. Of a huge one nothing is known.
+    if (details.lines > 20_000) return;
+    for (let from = 0; from < details.lines; from += 500) {
+      const count = Math.min(500, details.lines - from);
+      const lines = await logs.read(row.id, from, count);
+      if (lines.length !== count) throw new Error("The saved check log is incomplete.");
+      for (const { text, stream } of lines) {
+        chars += text.length;
+        if (chars > 4_000_000) return;
+        const stable = stripVTControlCharacters(details.hide(text))
+          .trim()
+          .replace(
+            /\b\d{4}([-/])(?:0[1-9]|1[0-2])\1(?:0[1-9]|[12]\d|3[01])(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g,
+            "<date>",
+          )
+          .replace(
+            /(?<![\w:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:[.,]\d+)?(?: ?[AP]M)?| ?[AP]M)\b/gi,
+            "<time>",
+          )
+          .replace(
+            /(?<![\w.:/-])(?:\d+\s*h\s*)?(?:\d+\s*m\s*)?\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?|milliseconds?|microseconds?|nanoseconds?|ms|[µμu]s|ns|s)\b/gi,
+            "<duration>",
+          );
+        if (/[^*\s]/.test(stable)) {
+          digest.update(JSON.stringify([stream, stable])).update("\n");
+          compared = true;
         }
       }
-    };
-    await sample(0, Math.min(512, details.lines), false);
-    digest.update("\0");
-    await sample(Math.max(0, details.lines - 512), details.lines, true);
+    }
     if (compared) return digest.digest("hex");
   }
 

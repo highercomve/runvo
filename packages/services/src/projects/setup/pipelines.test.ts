@@ -621,7 +621,7 @@ test("the generated repair question opens with the result when only page remarks
   expect(f.run("fix", { pull_request: 42, commit: head }, () => "")).toMatchObject({
     failed: "go_on",
     question: expect.stringMatching(
-      /^All requirements are met\. Only small page remarks are left\./,
+      /^All requirements are met\. Only findings from trying the app are left\./,
     ),
   });
 });

@@ -359,7 +359,6 @@ export function makeWork(ports: Ports, all: () => Services) {
           return;
         const known = explainerMask(tx, ports.vault);
         const used = maskRunText(tx, ports.vault, row.id);
-        const history = triedBefore(tx, row.facts, current, (text) => known(used(text)));
         const destination =
           message.state === "due"
             ? message
@@ -371,6 +370,13 @@ export function makeWork(ports: Ports, all: () => Services) {
           .findLast(({ step }) => step === current.step);
         const carriedPrompt =
           previous?.historyGiven && previous.agent?.messages.some(({ id }) => id === prompt.id);
+        const history = triedBefore(
+          tx,
+          row.facts,
+          current,
+          (text) => known(used(text)),
+          carriedPrompt && destination !== message ? previous : undefined,
+        );
         // Resume can carry over a prompt prepared but never sent.
         const oldHistory =
           carriedPrompt && destination === message

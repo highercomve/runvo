@@ -35,6 +35,8 @@ export function triedBefore(
   facts: RunFacts,
   attempt: Attempt,
   hide: (text: string) => string,
+  /** The conversation knows everything before this attempt already. */
+  since?: Attempt,
 ) {
   const earlier = facts.attempts.slice(0, facts.attempts.indexOf(attempt));
   const index = facts.compiled.steps.findIndex(({ step }) => step.id === attempt.step);
@@ -58,6 +60,7 @@ export function triedBefore(
   }
 
   const records = (repair ? facts.attempts : earlier)
+    .slice(since ? facts.attempts.indexOf(since) : 0)
     .filter((one) => one.id !== attempt.id && related.has(one.step))
     .filter(
       ({ state, mayHaveRun }) =>
@@ -93,7 +96,7 @@ export function triedBefore(
     const relevant = scoped
       ? lines.filter((line) => [...checks].some((check) => line.startsWith(`${check}:`)))
       : lines;
-    if (scoped && !relevant.length) continue;
+    const unnamed = scoped && !relevant.length;
     const ruledOut = relevant.filter((line) => /^(?:[^:]+: )?ruled out: .*\bbecause\b/i.test(line));
     const report = relevant.filter((line) => !ruledOut.includes(line)).join("\n");
     const reason =
@@ -113,7 +116,7 @@ export function triedBefore(
     const line = [
       `${hide(one.step)}: ${one.couldntCheck ? "couldn't check" : one.state === "lost" ? "unclear" : one.state}.`,
       ruledOut.length && `Agent said: ${JSON.stringify(ruledOut.join("\n"))}.`,
-      !scoped && reason && `Reason: ${quote(reason)}.`,
+      (!scoped || unnamed) && reason && `Reason: ${quote(reason)}.`,
       one.words && `Check wrote: ${quote(one.words)}.`,
       fix && (fix.fixed ? "Agent reported a fix." : "Agent reported no fix."),
       calls.length &&
@@ -124,6 +127,7 @@ export function triedBefore(
               `${quote(activity.title)} (${activity.status === "running" ? "no result" : activity.status})`,
           )
           .join(", ")}.`,
+      unnamed && one.output && "Its answer names none of these checks.",
       report && `${one.agent ? "Agent said" : "Check output"}: ${JSON.stringify(report)}.`,
     ]
       .filter(Boolean)

@@ -543,8 +543,8 @@ test("the browser repair question opens with the result when only page remarks a
   const ask = steps.find(({ step }) => step.id === "go_on")?.step;
   if (ask?.type !== "approval") throw new Error("Expected the question");
   for (const [body, opening] of [
-    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met"), "All requirements are met. Only small page remarks are left."],
-    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("Docker tests: passed", "Docker tests: not run"), "All requirements are met. Only small page remarks are left."],
+    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met"), "All requirements are met. Only findings from trying the app are left."],
+    [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("Docker tests: passed", "Docker tests: not run"), "All requirements are met. Only findings from trying the app are left."],
     [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("Docker tests: passed", "Docker tests: failed"), "Pull request 42:"],
     [remarks, "Pull request 42:"],
     [remarks.replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met").replace("tests succeeded", "tests failed"), "Pull request 42:"],

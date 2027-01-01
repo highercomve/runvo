@@ -160,7 +160,7 @@ steps:
             checks && checks[2] !== "failed" && checks[1].split(", ").every((check) => check.endsWith(" succeeded")) &&
             findings.length && findings.every(([id]) => /^T[1-9]\d*$/.test(id));
           const questionOpening = onlyPageRemarks
-            ? "All requirements are met. Only small page remarks are left. "
+            ? "All requirements are met. Only findings from trying the app are left. "
             : "";
           const why = (askAboutBrowser ? "Two browser repair rounds are complete. Review the evidence before another attempt.\n" : "") + `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}${browser ? "\n\n<!-- browser repair -->" : ""}` });

@@ -603,6 +603,19 @@ test("an unattended step reports the tool limit on a server with an owner", asyn
   expect(world.store.read((tx) => tx.table("asks").find({ state: "open" }))).toEqual([]);
 });
 
+test("the next fixer hears of a round whose answer names none of its checks", async () => {
+  const world = makeWorld(
+    (name) => ({ success: name !== "rules" && name !== "rules-2" && !resultScript(name) }),
+    undefined,
+    undefined,
+    () => ({ says: JSON.stringify({ fixed: true, why: "checks: Changed the caption." }) }),
+  );
+  const { until } = await setup(world, group(false));
+  await until("failed");
+  const text = [...world.cli.conversations.values()].at(-1)?.join("\n");
+  expect(text).toMatch(/^checks-fix-1: succeeded\..* Its answer names none of these checks\.$/m);
+});
+
 test("a validation script gets comparable fingerprints for the failed checks it names", async () => {
   const world = makeWorld((name) => (name === "test-date" ? "never" : { success: true }));
   const { until, launches } = await setup(
@@ -673,6 +686,13 @@ test("validation fingerprints ignore timing and colours but keep causes, counts 
   ]) {
     expect(await fingerprint(lines)).not.toBe(digest);
   }
+  const long = (cause: string) => {
+    const quiet = Array.from({ length: 540 }, (_, i) => `step ${i}`);
+    return [...quiet, cause, ...quiet];
+  };
+  expect(await fingerprint(long("missing calendar"))).not.toBe(
+    await fingerprint(long("invalid JSON")),
+  );
   const silent = await fingerprint([]);
   expect(await fingerprint([])).toBe(silent);
   expect(await fingerprint([], 2)).not.toBe(silent);
@@ -934,4 +954,25 @@ test("resuming a restart stopped before launch lists each earlier try once, newe
     expect.stringContaining("agent: stopped."),
     expect.stringContaining("agent: succeeded."),
   ]);
+});
+
+test("resuming a restart that had begun tells its conversation only what is new", async () => {
+  let round = 0;
+  const world = makeWorld(undefined, undefined, undefined, () =>
+    ++round === 1
+      ? { says: "The first try succeeded." }
+      : { how: "work_limit", calls: ["Read a file"] },
+  );
+  const { press, until } = await setup(
+    world,
+    pipeline(agent("agent", "    max_tool_calls: 1\n    on_work_limit: fail\n")),
+  );
+  await until("succeeded");
+  await press("restart_step", "agent");
+  await until("failed");
+  await press("resume_step", "agent");
+  await until("failed");
+  const told = [...world.cli.conversations.values()].at(-1)?.join("\n");
+  expect(told?.match(/^agent: succeeded\./gm)).toHaveLength(1);
+  expect(told?.match(/^agent: failed\./gm)).toHaveLength(1);
 });
