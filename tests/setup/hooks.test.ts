@@ -36,6 +36,8 @@ case "$*" in
   *"up --hostname=runvo-hooks"*) echo "https://login.tailscale.com/a/test"; touch "$FUNNEL_TEST_ADDRESS.signed-in";;
   *"funnel --bg"*) [ -f "$RUNVO_STATE_DIR/hooks-on" ] || exit 1;;
   *"status --peers=false --json")
+    if [ "$FUNNEL_TEST_MODE" = never-ready ]; then echo '{"BackendState":"Starting"}'; exit 0; fi
+    if [ "$FUNNEL_TEST_MODE" = starting ] && ! [ -f "$FUNNEL_TEST_ADDRESS.starting" ]; then touch "$FUNNEL_TEST_ADDRESS.starting"; echo '{"BackendState": "NoState"}'; exit 0; fi
     if [ "$FUNNEL_TEST_MODE" = signed-out ] && ! [ -f "$FUNNEL_TEST_ADDRESS.signed-in" ]; then echo '{"BackendState":"NeedsLogin"}'; exit 0; fi
     printf '%s\n' '{"BackendState": "Running", "Self": {"DNSName": "runvo-hooks.example.ts.net."}}';;
   *"ps -q --status running server"|*"ps -q --status running runvo-hooks") echo running;;
@@ -113,6 +115,11 @@ esac
     expect(signedIn.exitCode).toBe(0);
     expect(signedIn.stdout.toString()).toContain("https://login.tailscale.com/a/test");
     expect(readFileSync(address, "utf8")).toBe("https://runvo-hooks.example.ts.net\n");
+    // Tailscale was asked before it knew whether it is signed in.
+    expect(run("resume", "starting").stdout.toString()).toContain("Checked from outside");
+    const neverReady = run("resume", "never-ready");
+    expect(neverReady.exitCode).toBe(1);
+    expect(neverReady.stderr.toString()).toContain("Tailscale is still starting");
     const unavailable = run("resume", "unavailable");
     expect(unavailable.exitCode).toBe(1);
     expect(unavailable.stderr.toString()).toContain("Public hooks could not start");
