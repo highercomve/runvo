@@ -186,7 +186,7 @@ export function makeStepFiles(
       mounts,
       seconds: 30 * 60,
       ...(mode === "sanitize" && { overlayMaintenance: "clean" }),
-      ...((mode === "scan" || mode === "delta" || mode === "reuse") &&
+      ...((mode === "scan" || mode === "delta" || mode === "reuse" || mode === "changed-paths") &&
         overlay && { overlayMaintenance: "read" }),
     });
     const lines = output.trim().split("\n");
@@ -467,6 +467,23 @@ export function makeStepFiles(
       throw new Error("Invalid workspace size.");
     }
     return { bytes, entries };
+  };
+
+  const changedPaths = async (execution: ExecutionId, target: string) => {
+    const receipt = join(target, "changed-paths");
+    const saved = await readNote(receipt);
+    if (saved) return saved;
+    const input = await inputOf(target);
+    const measure = (before?: Mount) =>
+      withView(`${execution}-changes`, target, "/source", (source) =>
+        runHelper("changed-paths", before ? 1 : 0, before ? [before, source] : [source]),
+      );
+    const result = input
+      ? await withView(`${execution}-changes-before`, generation(input), "/before", measure)
+      : await measure();
+    if (!result.ok || !/^[0-9a-f]{64}$/.test(result.value)) return;
+    await saveNote(receipt, result.value);
+    return result.value;
   };
 
   const usageOf = async (
@@ -1160,6 +1177,7 @@ export function makeStepFiles(
               if (!prepared.ok) return prepared;
             }
             if (pinned.size) await saveNote(join(base, "mounts"), [...pinned].join("\n"));
+            if (spec.files.trackChanges) await saveNote(join(base, "track-changes"), "yes");
 
             await directory(results, true);
             await directory(join(results, "artifacts"), true);
@@ -1333,6 +1351,8 @@ export function makeStepFiles(
             });
             if (!moved.ok) return moved;
             const value: PublishedWorkspace = { hash: moved.value };
+            if (await readNote(join(attempt(execution), "track-changes")))
+              value.changedPaths = await changedPaths(execution, target);
             const [kind, lower, limit] = (await readNote(join(target, "lower")))?.split(" ") ?? [];
             if (kind === "generation") value.lower = fileId.parse(lower);
             const key = await readNote(join(target, "reuse-key"));

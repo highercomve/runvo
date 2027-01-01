@@ -25,12 +25,13 @@ import {
   type Row,
   type Tx,
 } from "@runvo/ports";
-import { explainerMask } from "../connections";
+import { explainerMask, maskRunText } from "../connections";
 import type { Connections } from "../interfaces";
 import { buildSpec, deleteCheckFile } from "../starts/check";
 import { changed as areaChanged } from "../system";
 import { executionOf, hasSlot, mark, readyLogin } from "./change";
 import { helperSpec, helperTurn, quiet, sendHelper } from "./helper";
+import { repairChecks } from "./history";
 import { advanceQueue } from "./queue";
 
 type Run = Row<"runs">;
@@ -49,7 +50,7 @@ const LOGIN = "Sign in to Claude or Codex to explain this failure.";
 export function knownFailure(attempt: Attempt, execution?: Execution): string | undefined {
   const { reason = "", state } = attempt;
   if (state !== "failed" && state !== "stopped") return undefined;
-  if (reason.startsWith("Used all ") && reason.includes("tool calls,"))
+  if (reason.startsWith("Used all ") && reason.includes("tool calls"))
     return "Raise max_tool_calls or give the agent less work before trying again.";
   if (reason.startsWith("Nobody answered its question in time"))
     return "Try again when the owner can answer the question in the app or a connected channel.";
@@ -386,25 +387,33 @@ export const REPAIR_EVIDENCE_END = "END CHECK EVIDENCE";
 
 export async function repairInput(
   { store, logs, vault }: Ports,
-  { facts }: Run,
+  { id, facts }: Run,
   repair: NonNullable<Compiled["steps"][number]["repair"]>,
 ) {
-  const { hide, failed } = store.read((tx) => ({
-    hide: explainerMask(tx, vault),
-    failed: repair.checks.flatMap((history) => {
-      const name =
-        history
-          .split("|")
-          .findLast(
-            (id) => facts.attempts.findLast(({ step }) => step === id)?.state !== "skipped",
-          ) ?? history;
-      const attempt = facts.attempts.findLast((entry) => entry.step === name);
-      const step = facts.compiled.steps.find((entry) => entry.step.id === name)?.step;
-      return attempt?.state === "failed" && !attempt.couldntCheck && step?.type === "script"
-        ? [{ name, reason: attempt.reason, command: step.run, row: executionOf(tx, attempt.id) }]
-        : [];
-    }),
-  }));
+  const { hide, failed, passed } = store.read((tx) => {
+    const checks = repairChecks(facts, repair);
+    const known = explainerMask(tx, vault);
+    const used = maskRunText(tx, vault, id);
+    return {
+      hide: (text: string) => known(used(text)),
+      failed: checks.flatMap(({ attempt, original, command }) =>
+        attempt.state === "failed" && !attempt.couldntCheck
+          ? [
+              {
+                name: original,
+                step: attempt.step,
+                reason: attempt.reason,
+                command,
+                row: executionOf(tx, attempt.id),
+              },
+            ]
+          : [],
+      ),
+      passed: checks
+        .filter(({ attempt }) => attempt.state === "succeeded")
+        .map(({ original }) => original),
+    };
+  });
   failed.sort((a, b) => (b.row?.end ?? 0) - (a.row?.end ?? 0));
   const tails = await Promise.all(
     failed.map(({ row }) => tail(logs, row, [], hide, 30_000, 200).catch(unreadableTail)),
@@ -418,7 +427,7 @@ export async function repairInput(
     kept.set(line, endOf(bytes, left - 1));
     left = Math.max(0, left - bytes.length - 1);
   }
-  const evidence = failed.map(({ name, command, reason }, i) => {
+  const evidence = failed.map(({ name, step, command, reason }, i) => {
     const tail = tails[i];
     const log =
       tail?.lines.flatMap((line) => {
@@ -431,6 +440,7 @@ export async function repairInput(
       .join(" ");
     return JSON.stringify({
       check: name,
+      ...(step !== name && { step }),
       command: hide(command),
       reason: hide(reason ?? "The script failed."),
       log,
@@ -443,6 +453,9 @@ export async function repairInput(
   return ok(
     [
       owner ? `Owner's instructions:\n${hide(owner)}` : "",
+      passed.length
+        ? `Already passed: ${hide(passed.join(", "))}. Leave that work alone unless needed for a failing check.`
+        : "",
       "BEGIN CHECK EVIDENCE (JSON, one record per check)",
       ...evidence,
       REPAIR_EVIDENCE_END,

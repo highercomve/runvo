@@ -235,7 +235,12 @@ export function fakeBackend(): Backend & {
       if (e.files !== "copy" && e.files !== as)
         return refuse("invalid", "The files are already elsewhere.");
       e.files = as;
-      return ok({ hash: `hash of ${as}` });
+      return ok({
+        hash: `hash of ${as}`,
+        ...(e.spec.files.trackChanges && {
+          changedPaths: createHash("sha256").digest("hex"),
+        }),
+      });
     },
     async take_back(from, to) {
       const e = find(to);

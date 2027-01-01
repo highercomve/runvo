@@ -538,12 +538,15 @@ test("the generated scripts build, validate, repair until all is met, honor the 
   const decision = f.run(
     "fix",
     { pull_request: 42, commit: second },
-    () => ({
-      fixed: "",
-      disputed: true,
-      open: "R2: The owner asked for one mode.",
-      unresolved: "",
-    }),
+    (step) => {
+      if (step === "repair") f.writeChange("fixed the first mode\n");
+      return {
+        fixed: "",
+        disputed: true,
+        open: "R2: The owner asked for one mode.",
+        unresolved: "",
+      };
+    },
     true,
   );
   expect(decision.failed ?? decision.log).toBeUndefined();
@@ -556,17 +559,14 @@ test("the generated scripts build, validate, repair until all is met, honor the 
     if (step === "repair") f.writeChange("both modes\n");
     return { fixed: "R2: repaired", disputed: false, open: "", unresolved: "" };
   };
-  // Without progress in two rounds the owner is asked, and a no changes nothing.
-  const progress = f.read();
-  const stuck = [1, 1]
-    .map(() => progress.comments.findLast(({ body }) => body.startsWith("## Validation:")))
-    .flatMap((comment) => comment ?? []);
-  f.save({ ...progress, comments: [...progress.comments, ...stuck] });
+  // Both completed rounds left the same failure and touched the same paths.
   const refused = f.run("fix", { pull_request: 42, commit: third }, repair);
-  expect(refused).toMatchObject({ failed: "go_on" });
+  expect(refused).toMatchObject({
+    failed: "fetch",
+    log: expect.stringContaining("No progress after round 2."),
+  });
   expect(f.pushHead()).toBe(third);
-  f.save(progress);
-  const again = f.run("fix", { pull_request: 42, commit: third }, repair);
+  const again = f.run("fix", { pull_request: 42, commit: "" }, repair);
   expect(again.failed ?? again.log).toBeUndefined();
   expect(again.known.steps.go_on?.status).toBe("skipped");
   expect(f.read().comments.at(-1)?.body).toContain("round 3");

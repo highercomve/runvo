@@ -26,7 +26,14 @@ import {
   type Tx,
 } from "@runvo/ports";
 import { outputFits } from "../agents/schema";
-import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
+import {
+  explainerMask,
+  HIDE_ALL,
+  maskFor,
+  maskRunText,
+  openSecrets,
+  UNREADABLE,
+} from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
@@ -68,6 +75,7 @@ import {
 } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
+import { triedBefore } from "./history";
 import { launchSpec, reuseCandidates } from "./launch";
 import {
   allowsAgentLogin,
@@ -321,40 +329,63 @@ export function makeWork(ports: Ports, all: () => Services) {
       );
       return refused(reason, unavailable, unavailable || undefined);
     }
-    // Save the full task before launch so a replacement conversation gets the same evidence.
+    // Save the task and previous tries before the agent can see either.
     const prompt = attempt.agent?.messages.find(({ kind }) => kind === "prompt");
-    if (entry?.repair && prompt && !prompt.text.endsWith(REPAIR_EVIDENCE_END)) {
-      const input = await repairInput(ports, run, entry.repair);
+    const hasEarlier = run.facts.attempts.some(
+      ({ step, id }) => step === attempt.step && id !== attempt.id,
+    );
+    if (prompt && !attempt.historyGiven && (entry?.repair || hasEarlier)) {
+      const input =
+        entry?.repair && !prompt.text.split("\n").includes(REPAIR_EVIDENCE_END)
+          ? await repairInput(ports, run, entry.repair)
+          : ok("");
       if (!input.ok)
         return refused(input.problems[0]?.text ?? "Could not fill in the fix instructions.", false);
       return task.again(0, (tx) => {
         const table = tx.table("runs");
         const row = table.get(run.id);
         const current = row?.facts.attempts.find(({ id }) => id === attempt.id);
-        const message = current?.agent?.messages.find(({ id }) => id === prompt.id);
+        const agent = current?.agent;
+        const message = agent?.messages.find(({ id }) => id === prompt.id);
         if (
           !row ||
+          !agent ||
           current?.state !== "starting" ||
           current.stopRequested ||
           current.launchVersion !== attempt.launchVersion ||
-          message?.text !== prompt.text
+          message?.text !== prompt.text ||
+          current.historyGiven
         )
           return;
+        const known = explainerMask(tx, ports.vault);
+        const used = maskRunText(tx, ports.vault, row.id);
+        const history = triedBefore(tx, row.facts, current, (text) => known(used(text)));
+        const destination =
+          message.state === "due"
+            ? message
+            : agent.messages.findLast(
+                ({ kind, state }) => state === "due" && (kind === "continue" || kind === "warning"),
+              );
         table.replace(row, {
           ...row,
           facts: {
             ...row.facts,
             attempts: row.facts.attempts.map((item) =>
-              item.id === current.id && item.agent
+              item.id === current.id
                 ? {
                     ...item,
+                    historyGiven: true,
                     agent: {
-                      ...item.agent,
-                      messages: item.agent.messages.map((saved) =>
-                        saved.id === prompt.id
-                          ? { ...saved, text: `${saved.text}\n\n${input.value}` }
-                          : saved,
-                      ),
+                      ...agent,
+                      messages: agent.messages.map((saved) => {
+                        const more = [
+                          saved.id === prompt.id && input.value,
+                          saved.id === destination?.id && history,
+                        ].filter(Boolean);
+                        return more.length
+                          ? { ...saved, text: [saved.text, ...more].join("\n\n") }
+                          : saved;
+                      }),
                     },
                   }
                 : item,
@@ -966,6 +997,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         attempt: attempt.id,
         output,
         ...(file && { files: file }),
+        ...(moved?.ok && moved.value.changedPaths && { changedPaths: moved.value.changedPaths }),
         ...(note && { note }),
       });
       const updated = tx.table("runs").get(run.id);

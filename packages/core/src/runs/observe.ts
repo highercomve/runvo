@@ -209,6 +209,7 @@ function scriptEnded(
     finish(facts, attempt, "failed", reason, given, jobs);
   } else if (!ending.success) {
     if (event.words) attempt.words = event.words;
+    if (event.failureLog) attempt.failureLog = event.failureLog;
     const entry = entryOf(facts, attempt.step);
     const step = entry?.step;
     const limit = tryLimit(step?.type === "script" ? step : undefined);
@@ -292,6 +293,7 @@ function filesSaved(
   }
   attempt.state = "succeeded";
   attempt.output = event.output;
+  if (event.changedPaths) attempt.changedPaths = event.changedPaths;
   if (event.note) attempt.reason = event.note;
   attempt.files = event.files;
   delete attempt.publication;

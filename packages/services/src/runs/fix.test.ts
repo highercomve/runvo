@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
 import { type RunId, type RunState, id as runvoId } from "@runvo/core";
 import { askIdOf, fakeVault } from "@runvo/fakes";
-import { addOwner, makeWorld, pipeline, request, savePipeline, script, who } from "./world.test";
+import {
+  addOwner,
+  agent,
+  makeWorld,
+  pipeline,
+  request,
+  savePipeline,
+  script,
+  who,
+} from "./world.test";
 
 const answer = (fixed: boolean) => ({
   says: JSON.stringify({ fixed, why: fixed ? "Repaired the cause." : "Unrelated failure." }),
@@ -68,7 +77,7 @@ async function setup(
 
   const launches = (name: string) =>
     [...world.runner.executions.values()].filter(({ spec }) => spec.owner.endsWith(`/${name}`));
-  return { run, view, press, until, launches, services: app.services };
+  return { run, view, press, until, launches, services: app.services, program: app };
 }
 
 test("passing checks start no fix and keep the group files and lookups", async () => {
@@ -471,4 +480,283 @@ test("a replacing conversation gets the original repair instructions and evidenc
   expect(newPrompt).toContain("Keep the rules.");
   expect(newPrompt).toContain('"log":["rules 1","rules 2","rules 3"]');
   expect(newPrompt?.match(/BEGIN CHECK EVIDENCE/g)).toHaveLength(1);
+});
+
+test.each([2, 3])(
+  "after a crash between rounds, a repeated repair stops after round 2 (limit %s)",
+  async (rounds) => {
+    const world = makeWorld(
+      (name) =>
+        name === "rules-2" || name === "rules-3"
+          ? "never"
+          : { success: name !== "rules" && !resultScript(name), reason: "exit code 1" },
+      undefined,
+      undefined,
+      () => ({
+        says: JSON.stringify({
+          fixed: true,
+          why: [
+            "types: No change to its compiler flags.",
+            "rules: Adjusted the fixture.",
+            "rules: " + "Other observations. ".repeat(30),
+            "rules: Ruled out: the clock, because the fixture sets the date.",
+          ].join("\n"),
+        }),
+      }),
+    );
+    const { run, launches, program } = await setup(
+      world,
+      group(false).replace("rounds: 2", `rounds: ${rounds}`),
+    );
+    const fail = (name: string, elapsed: string) => {
+      const execution = launches(name)[0]?.spec.execution;
+      if (!execution) throw new Error("No check");
+      for (let i = 0; i < 300; i++)
+        world.runner.say(execution, "Unchanged check output. ".repeat(12));
+      world.runner.say(execution, `(fail) Calendar fixture [${elapsed}ms]`);
+      world.runner.end(execution, { success: false, reason: "exit code 1" });
+    };
+    expect(await world.pass(450, () => launches("rules-2").length === 1)).toBe(true);
+    fail("rules-2", "0.11");
+    program.dead = true;
+    const recovered = world.live();
+    world.boot(recovered);
+    expect(await world.pass(600, () => launches("rules-3").length === 1)).toBe(true);
+    fail("rules-3", "0.12");
+    expect(await world.pass(600, () => world.facts(run).state === "failed")).toBe(true);
+    expect(launches("checks-fix-2")).toHaveLength(1);
+    expect(launches("checks-fix-3")).toHaveLength(0);
+    expect(launches("rules-4")).toHaveLength(0);
+    const text = [...world.cli.conversations.values()].flat().at(-1);
+    expect(text).toContain("Previous tries in this run");
+    expect(text).toContain("Agent said");
+    expect(text).toContain("Adjusted the fixture.");
+    expect(text).toContain("Ruled out: the clock, because the fixture sets the date.");
+    expect(text).not.toContain("No change to its compiler flags");
+    expect(text).toContain("Already passed: types");
+    const view = await recovered.services.runs["run.get"](who, { id: run }, request("recovered"));
+    expect(view).toMatchObject({
+      ok: true,
+      value: {
+        steps: expect.arrayContaining(
+          ["checks-fix-2", "checks-result", ...(rounds === 3 ? ["checks-fix-3"] : [])].map((name) =>
+            expect.objectContaining({
+              name,
+              reason:
+                "No progress after round 2. A person should look at the failing checks: rules.",
+            }),
+          ),
+        ),
+        buttons: expect.not.arrayContaining([
+          expect.objectContaining({ name: "restart_step", step: "checks-fix-3" }),
+        ]),
+      },
+    });
+  },
+);
+
+test("an unattended step reports the tool limit on a server with an owner", async () => {
+  const world = makeWorld(undefined, undefined, undefined, () => ({
+    how: "work_limit",
+    calls: Array.from({ length: 75 }, () => "Read a file"),
+  }));
+  const { until, view } = await setup(
+    world,
+    pipeline(agent("batch", "    max_tool_calls: 75\n    on_work_limit: fail\n")),
+  );
+  await until("failed");
+  expect((await view()).steps[0]?.reason).toContain("Used all 75 tool calls");
+  expect(world.store.read((tx) => tx.table("asks").find({ state: "open" }))).toEqual([]);
+});
+
+test("a validation script gets comparable fingerprints for the failed checks it names", async () => {
+  const world = makeWorld((name) => (name === "test-date" ? "never" : { success: true }));
+  const { until, launches } = await setup(
+    world,
+    pipeline(
+      script("test-date", "    continue_on_error: true\n"),
+      script("verdict", '    env: { RUNVO_FAILURE_CHECKS: "test-date" }\n'),
+    ),
+  );
+  expect(await world.pass(450, () => launches("test-date").length === 1)).toBe(true);
+  const check = launches("test-date")[0]?.spec.execution;
+  if (!check) throw new Error("No check");
+  world.runner.say(check, "(fail) Calendar fixture [0.11ms]");
+  world.runner.end(check, { success: false, reason: "exit code 1" });
+  await until("succeeded");
+  expect(launches("verdict")[0]?.spec.env.RUNVO_FAILURE_EVIDENCE).toMatch(
+    /^test-date:[a-f0-9]{64}$/,
+  );
+});
+
+test("a missing secret version hides earlier evidence and prevents a failure fingerprint", async () => {
+  const fixture = "fixture version removed by retention";
+  const world = makeWorld(
+    (name) => (name === "rules-2" ? "never" : { success: name !== "rules" }),
+    undefined,
+    fakeVault(),
+    () => answer(true),
+  );
+  const yaml = group(false).replace(
+    "    run: ./prep.sh",
+    "    secrets: [HIDDEN]\n    run: ./prep.sh",
+  );
+  const { run, launches } = await setup(world, yaml, async ({ services }) => {
+    expect(
+      await services.connections["secret.save"](
+        who,
+        { name: "HIDDEN", value: fixture },
+        request("save fixture version"),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  expect(await world.pass(450, () => launches("rules-2").length === 1)).toBe(true);
+  const check = launches("rules-2")[0]?.spec.execution;
+  if (!check) throw new Error("No recheck");
+  world.runner.say(check, "Calendar fixture failed");
+  expect(
+    await world.pass(450, () =>
+      world.store.read((tx) => (tx.table("executions").get(check)?.position ?? 0) > 0),
+    ),
+  ).toBe(true);
+  world.store.change((tx) => {
+    const secrets = tx.table("secrets");
+    const secret = secrets.find({ name: "HIDDEN" })[0];
+    const runs = tx.table("runs");
+    const saved = runs.get(run);
+    if (!saved || !secret) throw new Error("No earlier records");
+    secrets.replace(secret, { ...secret, sealed: "", old: [] });
+    // Historical records may still have words written before masking.
+    const attempts = saved.facts.attempts.map((attempt) =>
+      attempt.step === "checks-fix-1"
+        ? { ...attempt, output: JSON.stringify({ fixed: true, why: `rules: ${fixture}` }) }
+        : attempt,
+    );
+    runs.replace(saved, { ...saved, facts: { ...saved.facts, attempts } });
+  });
+  world.runner.end(check, { success: false, reason: "exit code 1" });
+  expect(await world.pass(600, () => Boolean([...world.cli.conversations.values()][1]?.[0]))).toBe(
+    true,
+  );
+  const text = [...world.cli.conversations.values()].at(-1)?.[0];
+  expect(text).toContain("Previous tries in this run");
+  expect(text).not.toContain(fixture);
+  expect(text).not.toContain("Calendar fixture failed");
+  expect(
+    world.facts(run).attempts.find(({ step }) => step === "rules-2")?.failureLog,
+  ).toBeUndefined();
+});
+
+test("a New Year failure on the baseline is shown with its check and leaves the files alone", async () => {
+  const cause = "rules: The calendar test started failing on January 1 on main too.";
+  const world = makeWorld(
+    (name) => (name === "rules" ? "never" : { success: !resultScript(name) }),
+    undefined,
+    undefined,
+    () => ({ says: JSON.stringify({ fixed: false, why: cause }) }),
+  );
+  const { until, launches, view } = await setup(world, group(false));
+  expect(await world.pass(300, () => launches("rules").length === 1)).toBe(true);
+  const execution = launches("rules")[0]?.spec.execution;
+  if (!execution) throw new Error("No check");
+  world.runner.say(execution, "Calendar test: expected last year.");
+  world.runner.end(execution, { success: false, reason: "exit code 1" });
+  await until("failed");
+  const prompt = [...world.cli.conversations.values()][0]?.[0]?.split("BEGIN CHECK EVIDENCE")[1];
+  expect(prompt).toContain('"check":"rules"');
+  expect([...world.cli.conversations.values()][0]?.[0]).toContain(
+    "same check on the target branch",
+  );
+  expect(prompt).toContain("Calendar test: expected last year.");
+  expect(prompt).not.toContain("types 3");
+  expect([...world.cli.conversations.values()][0]?.[0]).toContain("Already passed: types.");
+  expect(launches("rules-2")).toHaveLength(0);
+  expect((await view()).steps.find(({ name }) => name === "checks-fix-1")?.fix).toEqual({
+    fixed: false,
+    why: cause,
+  });
+  expect(world.store.read((tx) => tx.table("asks").find({ state: "open" }))).toEqual([]);
+});
+
+test("Resume after a crash gives the agent its unclear attempt, and a new run starts without it", async () => {
+  let trips = 0;
+  const world = makeWorld(undefined, undefined, undefined, () =>
+    ++trips === 1 ? { dies: true } : {},
+  );
+  const { run, program, until } = await setup(
+    world,
+    pipeline("  - { id: agent, type: agent, agent: claude, prompt: Check the calendar. }\n"),
+  );
+  await until("failed");
+  expect(world.facts(run).attempts.at(-1)?.state).toBe("lost");
+  program.dead = true;
+  const recovered = world.live();
+  world.boot(recovered);
+  const { runs } = recovered.services;
+  const view = await runs["run.get"](who, { id: run }, request("before resume"));
+  if (!view.ok) throw new Error("No run");
+  expect(
+    (
+      await runs["run.press"](
+        who,
+        { id: run, step: "agent", button: "resume_step", basis: view.value.basis },
+        request("resume"),
+      )
+    ).ok,
+  ).toBe(true);
+  await until("succeeded");
+  expect([...world.cli.conversations.values()].flat().at(-1)).toContain("agent: unclear.");
+  const finished = await runs["run.get"](who, { id: run }, request("before new"));
+  if (!finished.ok) throw new Error("No finished run");
+  expect(
+    (
+      await runs["run.press"](
+        who,
+        { id: run, button: "restart_run", basis: finished.value.basis },
+        request("new run"),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(await world.pass(450, () => trips === 3)).toBe(true);
+  expect([...world.cli.conversations.values()].at(-1)?.[0]).toBe("Check the calendar.");
+});
+
+test("repeated steps get at most 2,000 characters of masked history, newest first", async () => {
+  const fixture = 'fixture "private" value';
+  let count = 0;
+  const world = makeWorld(undefined, undefined, fakeVault(), () => ({
+    calls: ["Read the calendar fixture"],
+    says: `Tried approach ${++count} with ${fixture}. ${"details ".repeat(100)}`,
+  }));
+  const { press, until } = await setup(
+    world,
+    pipeline("  - { id: agent, type: agent, agent: claude, prompt: Do the work. }\n"),
+    async ({ services }) => {
+      expect(
+        (
+          await services.connections["secret.save"](
+            who,
+            { name: "HIDDEN", value: fixture },
+            request("save fixture"),
+          )
+        ).ok,
+      ).toBe(true);
+    },
+  );
+  await until("succeeded");
+  for (let i = 0; i < 7; i++) {
+    await press("restart_step", "agent");
+    await until("succeeded");
+  }
+  const history = [...world.cli.conversations.values()].at(-1)?.[0]?.split("\n\n")[1];
+  if (!history) throw new Error("No history was delivered");
+  expect(history.length).toBeLessThanOrEqual(2000);
+  expect(history.split("\n")[1]).toContain('Agent said: "Tried approach 7 with');
+  expect(history.split("\n")[1]).toContain(
+    'Recorded calls (agent labels): "Read the calendar fixture" (done).',
+  );
+  expect(history.split("\n")[2]).toContain("Tried approach 6");
+  expect(history).toContain("Some earlier details were left out.");
+  expect(history).not.toContain("private");
+  expect(history).not.toContain("Tried approach 1");
 });

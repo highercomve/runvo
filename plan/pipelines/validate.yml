@@ -337,6 +337,7 @@ steps:
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
         max_tool_calls: 300
+        on_work_limit: fail
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -384,6 +385,7 @@ steps:
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
         max_tool_calls: 300
+        on_work_limit: fail
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -407,6 +409,7 @@ steps:
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
         max_tool_calls: 300
+        on_work_limit: fail
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -430,6 +433,7 @@ steps:
         interaction: { timeout: 1s, on_timeout: fail }
         interactive: false
         max_tool_calls: 300
+        on_work_limit: fail
         knowledge: "off"
         continue_on_error: true
         resources: { memory: 2g }
@@ -475,6 +479,7 @@ steps:
       RUNVO_ARTIFACT_STEPS: "try-phone try-much try-interruptions try-access"
       TRY_STATUS: "${{ steps.try-phone.status }} ${{ steps.try-much.status }} ${{ steps.try-interruptions.status }} ${{ steps.try-access.status }}"
       CHECKS: "types ${{ steps.types.status }}, tests ${{ steps.tests.status }}, laws untouched ${{ steps.laws.status }}"
+      RUNVO_FAILURE_CHECKS: "types tests laws"
     run: |
       set -eu
       node -e '
@@ -577,12 +582,16 @@ steps:
           const head = bad ? "Does not do what was asked" : (missing || tryMissing || of("unclear").length) ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
           const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
           const later = of("met").flatMap(({ id, found }) => found.flatMap(({ evidence }) => /\bLater: *(.+)/s.exec(evidence)?.slice(1).map((text) => `- **${clean(id)}** ${clean(text)}`) ?? []));
+          const failureEvidence = process.env.RUNVO_FAILURE_EVIDENCE;
           const report = [
             `## Validation: ${head}`,
             // plan/pipelines/fix.yml takes only a report about the commit that the pull request has now.
             `<!-- validated ${HEAD} -->`,
+            /^(?:[a-z][a-z0-9-]*:[0-9a-f]{64})(?: [a-z][a-z0-9-]*:[0-9a-f]{64})*$/.test(failureEvidence ?? "") && `<!-- check failures ${failureEvidence} -->`,
             `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${checked.join(", ") || "none completed"}. Docker tests: ${docker}.`,
             missing && "Couldn’t check: " + missingChecks.join(", ") + ".",
+            !bad && !missing && !tryMissing && docker === "passed" && rows.length && of("met").length === rows.length && later.length &&
+              "All requirements were met. Only remarks for later remain.",
             tryTable,
             tryMissing && "Browser evidence is incomplete. A person must check before merging.",
             tryFaults.length && "### Browser faults\n" + tryFaults.map((fault, index) => "**T" + (index + 1) + "** " + reproduce(fault)).join("\n"),

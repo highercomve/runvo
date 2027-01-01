@@ -252,7 +252,11 @@ test("a new saved agent version changes no pipeline or run, and restarting a run
   );
   expect(repeated.id).not.toBe(run);
   expect(await f.world.pass(200, () => heard.length === 3)).toBe(true);
-  expect(heard).toEqual(Array(3).fill("Use the first definition."));
+  expect(heard).toEqual([
+    "Use the first definition.",
+    expect.stringMatching(/^Use the first definition\.\n\nPrevious tries/),
+    "Use the first definition.",
+  ]);
 });
 
 test("updating two of three pipelines keeps their YAML comments and leaves the unchecked pipeline alone", async () => {

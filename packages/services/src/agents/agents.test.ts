@@ -398,7 +398,10 @@ test("Resume goes on with the files and the conversation, Restart begins new one
   expect((await s.press("restart_step", "one")).ok).toBe(true);
   await s.becomes("failed");
   expect(s.launches()[2]?.spec.agent?.session).toBeUndefined();
-  expect(s.heard()).toEqual([["Do one.", "Continue."], ["Do one."]]);
+  expect(s.heard()).toEqual([
+    ["Do one.", expect.stringMatching(/^Continue\.\n\nPrevious tries[\s\S]*one: failed\./)],
+    [expect.stringMatching(/^Do one\.\n\nPrevious tries[\s\S]*one: succeeded\./)],
+  ]);
 });
 
 test.each(["Try now", "reset time", "Try now after container loss"] as const)(
@@ -1270,7 +1273,10 @@ test("Given for Resume includes an answer sent again and excludes an earlier ans
       text: {
         messages: [
           { kind: "answer", text: "second answer" },
-          { kind: "continue", text: "Continue." },
+          {
+            kind: "continue",
+            text: expect.stringMatching(/^Continue\.\n\nPrevious tries[\s\S]*one: unclear\./),
+          },
         ],
       },
     },

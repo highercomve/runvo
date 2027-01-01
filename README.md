@@ -146,6 +146,9 @@ tries again after one minute and, if needed, five minutes later, within the step
 Use the check’s usual failure code when the check ran and found a problem. In conditions and run
 triggers, use `couldnt_check` to match the unavailable result.
 
+For an unattended agent step, set `on_work_limit: fail` alongside `max_tool_calls`. Runvo
+reports how many tool calls the step used and ends it when it reaches the limit.
+
 ### Where to start reading
 
 | To see | Look at |

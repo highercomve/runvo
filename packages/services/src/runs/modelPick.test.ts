@@ -808,7 +808,10 @@ test("a long quota wait on an opted-in list continues on clean files after the f
   expect(second?.agent?.session).toBeUndefined();
   expect(second?.files).toEqual(first.files);
   await s.until(() => s.latest().agent?.active === true);
-  expect(s.heard()).toEqual([["Work"], ["Work"]]);
+  expect(s.heard()).toEqual([
+    ["Work"],
+    [expect.stringContaining("Replaced after the model reached its usage limit.")],
+  ]);
   expect(s.latest()).toMatchObject({ tries: original.tries });
   expect(s.world.facts(s.run).attempts.find(({ id }) => id === original.id)).toMatchObject({
     state: "replaced",

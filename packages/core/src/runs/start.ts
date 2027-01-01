@@ -6,7 +6,7 @@ import type { Attempt, Given, RunEvent, RunFacts, RunJob } from "../types";
 import { openApproval } from "./approval";
 import { decideGroupWhen, decideStepWhen, knownValues } from "./conditions";
 import { finish, updateAgent } from "./ending";
-import { savingRepairFiles } from "./repair";
+import { savingRepairFiles, stalledRepair } from "./repair";
 import { beginRestart, endRestart, pastFence, publicationBusy } from "./restart";
 import { current, entryOf, ready, restartRoots, willBeReplaced } from "./steps";
 
@@ -105,6 +105,13 @@ function start(facts: RunFacts, attempt: Attempt, given: Given, jobs: RunJob[]) 
     !decideStepWhen(facts, attempt, step.when, entry.group, given, jobs)
   )
     return;
+  const repair = entry?.repair;
+  const stalled = repair && !repair.manual && stalledRepair(facts, repair.of, repair.round - 1);
+  if (stalled) {
+    attempt.state = "skipped";
+    attempt.reason = stalled;
+    return;
+  }
   if (step.type === "approval") {
     openApproval(facts, attempt, step, given, jobs);
     return;

@@ -179,6 +179,37 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
     await compare(Buffer.from("/upper"), Buffer.from("/before"), Buffer.from("/source"));
     console.log(linked ? "full" : `${bytes} ${entries}`);
   };
+  const changedPaths = async () => {
+    const before = new Map<string, string>();
+    const changed = new Set<string>();
+    const snapshot =
+      (save: (name: string, digest: string) => void) =>
+      async (path: Buffer, name: Buffer, info: import("node:fs").BigIntStats) => {
+        const text = name.toString();
+        if (!name.length || text === ".git" || text.startsWith(".git/")) return;
+        const file = createHash("sha256").update(String(info.mode));
+        if (info.isFile())
+          await read(path, Number(info.size), (data) => {
+            file.update(data);
+          });
+        if (info.isSymbolicLink()) file.update(await fs.readlink(path, { encoding: "buffer" }));
+        save(name.toString("base64"), file.digest("hex"));
+      };
+    if (limit)
+      await walk(
+        "/before",
+        snapshot((name, digest) => before.set(name, digest)),
+      );
+    await walk(
+      "/source",
+      snapshot((name, digest) => {
+        if (before.get(name) !== digest) changed.add(name);
+        before.delete(name);
+      }),
+    );
+    for (const name of before.keys()) changed.add(name);
+    console.log(hash.update([...changed].sort().join("\n")).digest("hex"));
+  };
   try {
     if (mode === "reuse") {
       const names = new Set<string>();
@@ -242,6 +273,8 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
         if (info.isFIFO() || info.isSocket())
           await fs.unlink(Buffer.concat([Buffer.from("/source/"), name]));
       });
+    } else if (mode === "changed-paths") {
+      await changedPaths();
     } else if (mode === "delta") {
       await delta();
     } else if (mode !== "probe") {
@@ -294,7 +327,16 @@ async function stepFilesHelper(walk: typeof walkFiles, done: string, maxArtifact
 }
 
 export function helperCommand(
-  mode: "copy" | "collect" | "hash" | "scan" | "probe" | "delta" | "sanitize" | "reuse",
+  mode:
+    | "copy"
+    | "collect"
+    | "hash"
+    | "scan"
+    | "probe"
+    | "delta"
+    | "sanitize"
+    | "reuse"
+    | "changed-paths",
   limit: number,
   patterns: string[] = [],
 ): string[] {

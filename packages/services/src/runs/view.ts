@@ -13,6 +13,7 @@ import {
   resolveTools,
   runRules,
   type Step,
+  stalledRepair,
 } from "@runvo/core";
 import type { AgentCatalog, Ports, ReadTx, Row, Vault } from "@runvo/ports";
 import { callLimitOf } from "../agents/steps";
@@ -400,6 +401,11 @@ function stepView(
   });
   const issue = checkIssue(facts.attempts, attempt);
   const words = wordsOf(attempt);
+  const repair = entry.repair;
+  const noProgress =
+    repair && state === "succeeded" && !repair.manual
+      ? stalledRepair(facts, repair.of, repair.round)
+      : undefined;
   const reason =
     (signIn && signIn.tool ? signIn.text : undefined) ??
     (signIn && cli
@@ -408,6 +414,7 @@ function stepView(
     (state === "stopped" ? stopText(tx, attempt?.stoppedBy) : undefined) ??
     issue?.reason ??
     attempt?.reason ??
+    noProgress ??
     (state === "skipped" ? skipReason(entry, facts) : undefined) ??
     (attempt && pauseOf(attempt, current?.notStarted)) ??
     (state === "starting" || state === "waiting"
@@ -434,7 +441,7 @@ function stepView(
       }),
     ...(explain && { explain }),
     ...(plain && { failureHelp: plain }),
-    ...(fix && { fix: { ...fix, why: mask(fix.why).slice(0, SHOWN) } }),
+    ...(fix && { fix: { fixed: fix.fixed, why: mask(fix.why).slice(0, SHOWN) } }),
     state,
     ...(issue && { couldntCheck: true as const, retryAt: issue.retryAt }),
     ...(tools.length && { tool: tools[0], tools }),

@@ -34,7 +34,9 @@ const github = `
         return Response.json(state.comments.slice(offset, offset + 100));
       }
       if (method !== "POST") throw Error(method);
-      state.comments.push({ body: JSON.parse(body).body, author_association: "OWNER" });
+      const comment = JSON.parse(body).body;
+      if (process.env.CRASH_AFTER_PUSH && comment.startsWith("## Fixed")) process.exit(9);
+      state.comments.push({ body: comment, author_association: "OWNER" });
     } else if (path.pathname.endsWith("/git/ref/heads/main")) {
       return Response.json({ object: { sha: state.pr.base.sha } });
     } else if (path.pathname.includes("/commits/") && path.pathname.endsWith("/status")) {
@@ -194,6 +196,7 @@ function fixture() {
     agreed?: boolean;
     patchFailed?: boolean;
     regressionsFailed?: boolean;
+    crashAfterPush?: boolean;
   } = {}) => {
     const step = steps.find(({ step }) => step.id === "update")?.step;
     if (step?.type !== "script") throw new Error("Expected update script");
@@ -221,7 +224,11 @@ function fixture() {
       if (result.code !== 0) return result;
     }
     writeFileSync(gitLog, "");
-    return run("update", { ...fillEnv(step.env ?? {}, known), GIT_CWD_LOG: gitLog });
+    return run("update", {
+      ...fillEnv(step.env ?? {}, known),
+      GIT_CWD_LOG: gitLog,
+      ...(given.crashAfterPush && { CRASH_AFTER_PUSH: "1" }),
+    });
   };
   const gitCalls = () => readFileSync(gitLog, "utf8").trim().split("\n").filter(Boolean);
   const checkedFile = () => readFileSync(join(checkout, "bug.txt"), "utf8");
@@ -343,13 +350,13 @@ test("R7 selects the newest owner validation even after page 19", () => {
   f.state.comments = [
     report(f.head, "OLD"),
     ...Array.from({ length: 1899 }, () => comment("Discussion", "MEMBER")),
-    report(f.head, "NEWEST"),
+    report(f.head, "### Not met\n**R1** NEWEST"),
     comment(report(f.head, "STRANGER").body, "MEMBER"),
   ];
   f.save();
   expect(f.fetchReport()).toMatchObject({ code: 0 });
-  expect(f.fetched().report).toContain("NEWEST");
-  expect(f.fetched().report).not.toContain("STRANGER");
+  expect(f.fetched().scope).toContain("NEWEST");
+  expect(f.fetched().scope).not.toContain("STRANGER");
 });
 
 test("R15 preserves both approvals in a round when the first push is rejected", () => {
@@ -441,7 +448,7 @@ test("points that only wait for a check elsewhere don't count as left", () => {
   expect(f.fetched()).toMatchObject({ question: false, why: expect.stringContaining("validation: 3, 2, 1.") });
 });
 
-test("two rounds without progress, or more than six, ask the owner and name what is left", () => {
+test("two rounds without fewer findings and more than six rounds ask the owner", () => {
   expect(asks([3, 3, 4])).toMatchObject({ question: true, why: expect.stringContaining("Points left after each validation: 3, 3, 4.\nR1: Point 1.") });
   expect(asks([20, 9, 9, 9]).question).toBe(true);
   expect(asks([20, 9, 6, 4, 3, 2, 1]).question).toBe(true);
@@ -584,4 +591,115 @@ test("a failed regression check cannot push a browser repair even if the patch w
   f.patch();
   expect(f.update({ regressionsFailed: true, fixed: "T1: Repaired the value." })).toMatchObject({ code: 1, log: expect.stringContaining("browser regression checks") });
   expect(f.git(f.origin, "rev-parse", "topic")).toBe(f.head);
+});
+
+test("after two published rounds with the same causes and paths the automatic fixer stops", () => {
+  const f = fixture();
+  const previous = "a".repeat(40);
+  const paths = "b".repeat(64);
+  const fixed = (round: number, parent: string, commit: string, touched = paths) =>
+    comment(`<!-- runvo repair ${round} ${parent} ${commit} ${touched} W10 -->`);
+  const reviewed = (commit: string, cause: string) =>
+    report(commit, `### Not met\n**R1** Repair the bug.\n- Claude, no: ${cause}`);
+  const first = reviewed(previous, "The fixture still rejects the date.");
+  const next = reviewed(f.head, "The fixture still rejects the date.");
+  const earlier = fixed(1, f.base, previous);
+  const latest = fixed(2, previous, f.head);
+  f.save({ ...f.state, comments: [earlier, first, next, latest] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({
+    code: 1,
+    log: expect.stringContaining("No progress after round 2. A person should look at: R1."),
+  });
+  expect(f.read().comments).toHaveLength(4);
+  for (const [record, evidence] of [
+    [latest, reviewed(f.head, "There is now an assertion failure.")],
+    [fixed(2, previous, f.head, "c".repeat(64)), next],
+  ]) {
+    f.save({ ...f.state, comments: [earlier, first, record, evidence] });
+    expect(f.fetchReport({ COMMIT: f.head }).code).toBe(0);
+  }
+});
+
+test("a repair pushed before a crash gives the next fixer only history for remaining findings", () => {
+  const f = fixture();
+  f.save({ ...f.state, comments: [report(f.head, "### Not met\n**R1** Fix the date.\n**R2** Fix the label.")] });
+  expect(f.fetchReport().code).toBe(0);
+  const { findings } = f.fetched();
+  f.patch();
+  expect(f.update({
+    findings,
+    fixed: "R2: Reworded the label.",
+    unresolved: "R1: Ruled out: the clock, because the fixture sets the date.",
+    crashAfterPush: true,
+  }).code).toBe(9);
+  const repaired = f.git(f.origin, "rev-parse", "topic");
+  expect(repaired).not.toBe(f.head);
+  const next = f.read();
+  expect(next.comments.some(({ body }) => body.startsWith("## Fixed"))).toBe(false);
+  next.pr.head.sha = repaired;
+  next.comments.push(report(repaired, "### Not met\n**R1** Fix the date."));
+  f.save(next);
+  expect(f.fetchReport({ COMMIT: repaired }).code).toBe(0);
+  expect(f.fetched().scope).toContain("Round 1, R1:");
+  expect(f.fetched().scope).toContain("Ruled out: the clock, because the fixture sets the date.");
+  expect(f.fetched().scope).not.toContain("Reworded the label");
+});
+
+test("a check failing for the same recorded cause and paths stops the automatic fixer", () => {
+  const f = fixture();
+  const first = "a".repeat(40);
+  const paths = "b".repeat(64);
+  const cause = "c".repeat(64);
+  const record = (n: number, parent: string, commit: string) =>
+    comment(`<!-- runvo repair ${n} ${parent} ${commit} ${paths} W10 -->`);
+  const checked = (commit: string, digest: string) =>
+    comment(report(commit, `<!-- check failures tests:${digest} -->`, "types succeeded, tests failed").body.replace("1 not met", "0 not met"));
+  const earlier = [record(1, f.base, first), checked(first, cause), record(2, first, f.head)];
+  f.save({ ...f.state, comments: [...earlier, checked(f.head, cause)] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({
+    code: 1,
+    log: expect.stringContaining("No progress after round 2. A person should look at: tests."),
+  });
+  f.save({ ...f.state, comments: [...earlier, checked(f.head, "d".repeat(64))] });
+  expect(f.fetchReport({ COMMIT: f.head }).code).toBe(0);
+});
+
+test("a validation with only small page remarks explains why no repair is needed", () => {
+  const f = fixture();
+  const checked = report(f.head, "All requirements were met. Only remarks for later remain.").body
+    .replace("Does not do what was asked", "Does what was asked")
+    .replace("0 of 1 requirements met, 1 not met", "1 of 1 requirements met, 0 not met");
+  f.save({ ...f.state, comments: [comment(checked)] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({
+    code: 1,
+    log: expect.stringContaining("All requirements were met. Only remarks for later remain."),
+  });
+  expect(f.read().comments).toHaveLength(1);
+});
+
+test("a failed check goes to the fixer by name, passing work is named without its evidence", () => {
+  const f = fixture();
+  const body = report(f.head, `### Not met
+**R1** Repair the change.
+- Claude, no: The new result is wrong.
+
+### For later
+- **R2** Add padding.
+
+<details><summary>Met (1)</summary>
+
+**R2** Open the page.
+- Claude, yes: Unrelated page evidence.
+</details>`, "types succeeded, tests failed").body;
+  f.save({ ...f.state, comments: [comment(body.replaceAll("\n", "\r\n"))] });
+  expect(f.fetchReport().code).toBe(0);
+  const { scope } = f.fetched();
+  expect(scope).toContain("R1** Repair the change.\n- Claude, no: The new result is wrong.");
+  expect(scope).toContain("tests: tests failed");
+  expect(scope).toContain("Already passed: types, R2, Docker tests");
+  expect(scope).not.toContain("Unrelated page evidence");
+  expect(scope).not.toContain("Add padding");
+  const repair = steps.find(({ step }) => step.id === "repair")?.step;
+  expect(repair?.type === "agent" && repair.prompt).toContain("same test already fails there for the same reason");
+  expect(repair?.type === "agent" && repair.prompt).toContain("steps.fetch.output.scope");
 });

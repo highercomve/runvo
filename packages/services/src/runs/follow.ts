@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { stripVTControlCharacters } from "node:util";
 import type {
   AgentEvent,
   AgentHistory,
@@ -8,7 +10,7 @@ import type {
 } from "@runvo/core";
 import type { MaskStream, Ports, ReadTx, Row, Tx } from "@runvo/ports";
 import { isCall, NO_MORE_KEY } from "../agents/line";
-import { maskFor, maskRunText } from "../connections";
+import { explainerMask, HIDE_ALL, maskFor, maskRunText } from "../connections";
 import type { Services } from "../interfaces";
 import { apply, type ExecutionFacts, logEnded, mark } from "./change";
 import { type LastLine, lastWords, noteLine } from "./words";
@@ -176,6 +178,61 @@ export function makeFollow(
   const failures = new Map<string, number>();
   const pause = (milliseconds: number) =>
     new Promise<void>((done) => void clock.after(milliseconds, done));
+
+  async function failureLog(row: Row<"executions">) {
+    const details = store.read((tx) => {
+      const run = tx.table("runs").get(row.run);
+      if (
+        !run?.facts.compiled.steps.some(
+          ({ step, recheck }) =>
+            (step.id === row.step && recheck) ||
+            (step.type === "script" &&
+              step.env?.RUNVO_FAILURE_CHECKS?.split(/\s+/).includes(row.step)),
+        )
+      )
+        return;
+      const used = maskFor(tx, vault, row.run);
+      if (used === HIDE_ALL) return;
+      const known = explainerMask(tx, vault);
+      return {
+        lines: tx.table("executions").get(row.id)?.position ?? 0,
+        hide: (text: string) => known(used.text(text)),
+      };
+    });
+    if (!details?.lines) return;
+    const digest = createHash("sha256");
+    let compared = false;
+    // Long logs may report the cause at the start and summarize it at the end.
+    const sample = async (from: number, to: number, newest: boolean) => {
+      let chars = 0;
+      while (from < to && chars < 64_000) {
+        const count = Math.min(16, to - from);
+        const lines = await logs.read(row.id, newest ? to - count : from, count);
+        if (lines.length !== count) throw new Error("The saved check log is incomplete.");
+        if (newest) to -= count;
+        else from += count;
+        for (const { text, stream } of newest ? lines.reverse() : lines) {
+          if (chars >= 64_000) return;
+          chars += text.length;
+          const stable = stripVTControlCharacters(details.hide(text))
+            .trim()
+            .replace(/^(\((?:pass|fail|skip)\).*?)\s+\[\d+(?:\.\d+)?(?:ms|s)\]$/, "$1");
+          if (
+            stable &&
+            !/^bun test v|^Ran \d+ tests? across /.test(stable) &&
+            /[^*\s]/.test(stable)
+          ) {
+            digest.update(JSON.stringify([stream, stable])).update("\n");
+            compared = true;
+          }
+        }
+      }
+    };
+    await sample(0, Math.min(512, details.lines), false);
+    digest.update("\0");
+    await sample(Math.max(0, details.lines - 512), details.lines, true);
+    if (compared) return digest.digest("hex");
+  }
 
   function change(work: (tx: Tx) => void) {
     if (life.over) throw new Error("the program ends");
@@ -476,6 +533,7 @@ export function makeFollow(
       exited && !missing
         ? store.read((tx) => lastWords(copy.last, maskRunText(tx, vault, row.run)))
         : undefined;
+    const digest = exited && !missing ? await failureLog(row).catch(() => undefined) : undefined;
     tell(
       {
         is: "ended",
@@ -485,6 +543,7 @@ export function makeFollow(
         ...(refusedStart(facts) && { couldntCheck: true as const }),
         ...(filesUnsafe && { filesUnsafe }),
         ...(words && { words }),
+        ...(digest && { failureLog: digest }),
       },
       over,
     );

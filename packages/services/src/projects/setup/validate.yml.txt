@@ -278,6 +278,7 @@ __BROWSER_TRY__
       SECOND: "${{ steps.second.output }}"
       SETTLED: "${{ steps.settle.output }}"
       CHECKS: __CHECK_STATUS__
+      RUNVO_FAILURE_CHECKS: __FAILURE_CHECKS__
       BROWSER: "__BROWSER_RESULT__"
       EVIDENCE_ORIGIN: "__BROWSER_EVIDENCE_ORIGIN__"
       RUNVO_ARTIFACT_STEPS: "__BROWSER_ARTIFACT_STEPS__"
@@ -358,11 +359,15 @@ __BROWSER_TRY__
           const head = bad ? "Does not do what was asked" : of("unclear").length ? "Nothing wrong found, but not everything could be proved" : "Does what was asked";
           const detail = (list) => list.map(({ id, text, found }) => `**${clean(id)}** ${clean(text)}\n${found.map((one) => `- ${one.maker}, ${words()[one.verdict]}: ${clean(one.evidence)}`).join("\n")}`).join("\n\n");
           const later = of("met").flatMap(({ id, found }) => found.flatMap(({ evidence }) => /\bLater: *(.+)/s.exec(evidence)?.slice(1).map((text) => `- **${clean(id)}** ${clean(text)}`) ?? []));
+          const failureEvidence = process.env.RUNVO_FAILURE_EVIDENCE;
           const report = [
             `## Validation: ${head}`,
             // The fixer only accepts a report about the current commit.
             `<!-- validated ${HEAD} -->`,
+            /^(?:[a-z][a-z0-9-]*:[0-9a-f]{64})(?: [a-z][a-z0-9-]*:[0-9a-f]{64})*$/.test(failureEvidence ?? "") && `<!-- check failures ${failureEvidence} -->`,
             `${of("met").length} of ${rows.length} requirements met, ${of("not_met").length} not met, ${of("unclear").length} unclear. Checks: ${checks}. Commit status: ${docker}.`,
+            !bad && (!STATUS_CONTEXT || docker === "passed") && rows.length && of("met").length === rows.length && later.length &&
+              "All requirements were met. Only remarks for later remain.",
             tried,
             browser?.faults.length && `### Browser faults\n${browser.faults.slice(0, 20).map((fault, index) => `**T${index + 1}** ${clean(fault)}`).join("\n")}`,
             of("not_met").length && `### Not met\n${detail(of("not_met"))}`,

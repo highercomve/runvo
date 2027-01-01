@@ -14,6 +14,7 @@ import { tap } from "./tap";
 export { knownValues } from "./conditions";
 export { canExpireRestartEarly } from "./files";
 export { automaticQuotaPick, canChangeModel } from "./limits";
+export { stalledRepair } from "./repair";
 
 export const runRules: RunRules = {
   begin(id, compiled, inputs, given) {
