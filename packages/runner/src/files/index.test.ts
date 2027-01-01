@@ -144,6 +144,52 @@ test("a failed hash leaves the copy in place and interrupted moves can be retrie
   });
 });
 
+test("publishing records the changed paths against the input, including after a runner restart", async () => {
+  const helper: StartHelper = async ({ command, mounts }) => {
+    const invoked = command.map((arg, index) =>
+      index === 2
+        ? mounts.reduce((code, mount) => code.replaceAll(mount.at, join(root, mount.subpath)), arg)
+        : arg,
+    );
+    const result = Bun.spawnSync(invoked);
+    return { code: result.exitCode ?? 1, output: result.stdout.toString() };
+  };
+  const files = makeStepFiles(settings, helper);
+  const original = launch();
+  expect((await files.prepare(original, [])).ok).toBe(true);
+  const workspace = (spec: ReturnType<typeof launch>) =>
+    join(root, "attempts", spec.execution, "copy", "workspace");
+  await writeFile(join(workspace(original), "date"), "before");
+  await writeFile(join(workspace(original), "label"), "before");
+  const input = fileId();
+  await files.sync(original.execution);
+  expect((await files.publish(original.execution, input)).ok).toBe(true);
+
+  const signatures: string[] = [];
+  for (const [name, text] of [
+    ["date", "first"],
+    ["date", "second"],
+    ["label", "second"],
+  ] as const) {
+    const fix = launch();
+    fix.files = { from: input, siblings: {}, trackChanges: true };
+    expect((await files.prepare(fix, [])).ok).toBe(true);
+    await writeFile(join(workspace(fix), name), text);
+    await files.sync(fix.execution);
+    const output = fileId();
+    onPoint((point) => {
+      if (point === "runner.renamed") throw new Error("interrupted");
+    });
+    await expect(files.publish(fix.execution, output)).rejects.toThrow("interrupted");
+    onPoint(() => {});
+    const result = await makeStepFiles(settings, helper).publish(fix.execution, output);
+    if (!result.ok || !result.value.changedPaths) throw new Error("No changed paths");
+    signatures.push(result.value.changedPaths);
+  }
+  expect(signatures[0]).toBe(signatures[1]);
+  expect(signatures[1]).not.toBe(signatures[2]);
+});
+
 test("private cleanup leaves the attempt, and full cleanup unlinks a hostile link", async () => {
   const spec = launch();
   const { execution } = spec;

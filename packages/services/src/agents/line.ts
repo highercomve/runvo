@@ -10,7 +10,7 @@ import type {
   ShimLine,
   Tx,
 } from "@runvo/ports";
-import { knownSecretIn, maskFor } from "../connections";
+import { explainerMask, knownSecretIn, maskFor, maskRunText } from "../connections";
 import { memoryRequests, saveSuggestion } from "../knowledge";
 import { knowledgeCall, knowledgeHistoryCall, recordGivenKnowledge } from "../knowledge/tools";
 import { apply, mark } from "../runs/change";
@@ -165,7 +165,20 @@ export function makeLines({ store, backend, clock, vault, agents }: Ports) {
    */
   function save(id: ExecutionId, events: ShimEvent[], mask: Mask) {
     if (over) throw new Error("the program ends");
-    const hidden = events.map((event) => hide(mask, event));
+    const hideOutput = events.some(({ is }) => is === "finished")
+      ? store.read((tx) => {
+          const row = tx.table("executions").get(id);
+          if (!row) return;
+          const used = maskRunText(tx, vault, row.run);
+          const known = explainerMask(tx, vault);
+          return (output: string) => known(used(output));
+        })
+      : undefined;
+    const hidden = events.map((event) =>
+      event.is === "finished" && hideOutput
+        ? { ...event, output: hideOutput(event.output) }
+        : hide(mask, event),
+    );
     const known = hidden.some(({ is }) => is === "remember")
       ? store.read((tx) => knownSecretIn(tx, vault))
       : undefined;

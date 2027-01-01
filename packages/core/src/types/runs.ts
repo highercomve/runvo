@@ -64,6 +64,8 @@ export type Attempt = {
    * by it.
    */
   words?: string;
+  failureLog?: string;
+  changedPaths?: string;
   held: boolean;
   toleratedBy?: Actor;
   tries: number;
@@ -75,6 +77,7 @@ export type Attempt = {
   quiet: boolean;
   output?: string;
   agent?: AgentFacts;
+  historyGiven?: true;
   modelPick?: ModelPick;
   quotaReached?: {
     login: LoginId;
@@ -225,6 +228,7 @@ export type RunEvent =
       couldntCheck?: true;
       filesUnsafe?: true;
       words?: string;
+      failureLog?: string;
     }
   | { is: "never_started"; attempt: AttemptId; keepFiles?: boolean }
   | { is: "resume_expired"; attempt: AttemptId }
@@ -235,7 +239,14 @@ export type RunEvent =
   | { is: "publishing"; attempt: AttemptId }
   | { is: "publish_failed"; attempt: AttemptId; reason: string }
   /** The log and result are durable. `files` is the generation reserved by `publishing`. */
-  | { is: "saved"; attempt: AttemptId; output: string; files?: FileId; note?: string }
+  | {
+      is: "saved";
+      attempt: AttemptId;
+      output: string;
+      files?: FileId;
+      note?: string;
+      changedPaths?: string;
+    }
   | { is: "not_saved"; attempt: AttemptId; reason: string }
   | {
       is: "quota_choices";

@@ -200,6 +200,7 @@ function checksOf(role: SetupPipeline, recipe: Recipe) {
   return {
     section: ["  - id: checks", ...repair, "    parallel:", ...items].join("\n"),
     status: json(statuses.join(", ")),
+    failureChecks: json([...ids, "browser-result", "protected"].join(" ")),
   };
 }
 
@@ -327,6 +328,7 @@ export function pipelineYaml(
     BROWSER_EVIDENCE_ORIGIN: recipe.browserTry ? "${{ inputs.evidence_origin }}" : "",
     BROWSER_ARTIFACT_STEPS: recipe.browserTry ? "browser-proof" : "",
     CHECK_STATUS: checks.status,
+    FAILURE_CHECKS: checks.failureChecks,
     MODELS: json(recipe.modelList),
     SETTLER: maker(third),
     MERGE: String(recipe.merge),

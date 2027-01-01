@@ -131,7 +131,12 @@ export function buttons(facts: RunFacts): Button[] {
       !facts.restarting
     )
       add("continue_anyway", attempt);
-    if (mayBegin && attempt.state !== "pending" && ready(facts, steps, attempt))
+    if (
+      mayBegin &&
+      attempt.state !== "pending" &&
+      !(attempt.state === "skipped" && attempt.reason?.startsWith("No progress after round ")) &&
+      ready(facts, steps, attempt)
+    )
       add("restart_step", attempt, runningAgain(facts, steps, attempt.step));
     const reruns = failed(attempt) || attempt.state === "stopped";
     const resumable = reruns

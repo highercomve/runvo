@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { type RunId, type RunState, id as runvoId } from "@runvo/core";
-import { askIdOf, fakeVault } from "@runvo/fakes";
-import { addOwner, makeWorld, pipeline, request, savePipeline, script, who } from "./world.test";
+import { askIdOf, fakeStore, fakeVault } from "@runvo/fakes";
+import {
+  addOwner,
+  agent,
+  makeWorld,
+  makeWorldOnStore,
+  pipeline,
+  request,
+  savePipeline,
+  script,
+  who,
+} from "./world.test";
 
 const answer = (fixed: boolean) => ({
   says: JSON.stringify({ fixed, why: fixed ? "Repaired the cause." : "Unrelated failure." }),
@@ -36,7 +46,7 @@ const publishedFile = runvoId<"file">().parse;
 const resultScript = (step: string) => step.includes("CHECK_0");
 
 async function setup(
-  world: ReturnType<typeof makeWorld>,
+  world: ReturnType<typeof makeWorldOnStore>,
   yaml: string,
   prepare?: (app: ReturnType<typeof world.live>) => Promise<void>,
 ) {
@@ -55,7 +65,10 @@ async function setup(
     return result.value;
   };
 
-  const press = async (button: "stop_run" | "restart_step" | "continue_anyway", step?: string) => {
+  const press = async (
+    button: "stop_run" | "stop_step" | "restart_step" | "resume_step" | "continue_anyway",
+    step?: string,
+  ) => {
     const { basis } = await view();
     expect(
       (await runs["run.press"](who, { id: run, button, step, basis }, request(button))).ok,
@@ -68,7 +81,7 @@ async function setup(
 
   const launches = (name: string) =>
     [...world.runner.executions.values()].filter(({ spec }) => spec.owner.endsWith(`/${name}`));
-  return { run, view, press, until, launches, services: app.services };
+  return { run, view, press, until, launches, services: app.services, program: app };
 }
 
 test("passing checks start no fix and keep the group files and lookups", async () => {
@@ -471,4 +484,495 @@ test("a replacing conversation gets the original repair instructions and evidenc
   expect(newPrompt).toContain("Keep the rules.");
   expect(newPrompt).toContain('"log":["rules 1","rules 2","rules 3"]');
   expect(newPrompt?.match(/BEGIN CHECK EVIDENCE/g)).toHaveLength(1);
+});
+
+test.each([2, 3])(
+  "after a crash between rounds, a repeated repair stops after round 2 (limit %s)",
+  async (rounds) => {
+    const world = makeWorld(
+      (name) =>
+        name === "rules-2" || name === "rules-3"
+          ? "never"
+          : { success: name !== "rules" && !resultScript(name), reason: "exit code 1" },
+      undefined,
+      undefined,
+      () => ({
+        says: JSON.stringify({
+          fixed: true,
+          why: [
+            "types: No change to its compiler flags.",
+            "rules: Adjusted the fixture.",
+            "rules: " + "Other observations. ".repeat(30),
+            "rules: Ruled out: the clock, because the fixture sets the date.",
+          ].join("\n"),
+        }),
+      }),
+    );
+    const { run, launches, program } = await setup(
+      world,
+      group(false).replace("rounds: 2", `rounds: ${rounds}`),
+    );
+    const fail = (name: string, elapsed: string) => {
+      const execution = launches(name)[0]?.spec.execution;
+      if (!execution) throw new Error("No check");
+      for (let i = 0; i < 300; i++)
+        world.runner.say(execution, "Unchanged check output. ".repeat(12));
+      world.runner.say(execution, `(fail) Calendar fixture [${elapsed}ms]`);
+      world.runner.end(execution, { success: false, reason: "exit code 1" });
+    };
+    expect(await world.pass(450, () => launches("rules-2").length === 1)).toBe(true);
+    fail("rules-2", "0.11");
+    program.dead = true;
+    const recovered = world.live();
+    world.boot(recovered);
+    expect(await world.pass(600, () => launches("rules-3").length === 1)).toBe(true);
+    fail("rules-3", "0.12");
+    expect(await world.pass(600, () => world.facts(run).state === "failed")).toBe(true);
+    expect(launches("checks-fix-2")).toHaveLength(1);
+    expect(launches("checks-fix-3")).toHaveLength(0);
+    expect(launches("rules-4")).toHaveLength(0);
+    const text = [...world.cli.conversations.values()].flat().at(-1);
+    expect(text).toContain("Previous tries in this run");
+    expect(text).toContain("Agent said");
+    expect(text).toContain("Adjusted the fixture.");
+    expect(text).toContain("Ruled out: the clock, because the fixture sets the date.");
+    expect(text).not.toContain("No change to its compiler flags");
+    expect(text).toContain("Already passed: types");
+    const view = await recovered.services.runs["run.get"](who, { id: run }, request("recovered"));
+    expect(view).toMatchObject({
+      ok: true,
+      value: {
+        steps: expect.arrayContaining(
+          ["checks-fix-2", "checks-result", ...(rounds === 3 ? ["checks-fix-3"] : [])].map((name) =>
+            expect.objectContaining({
+              name,
+              reason:
+                "No progress after round 2. A person should look at the failing checks: rules.",
+            }),
+          ),
+        ),
+        buttons: expect.not.arrayContaining([
+          expect.objectContaining({ name: "restart_step", step: "checks-fix-3" }),
+        ]),
+      },
+    });
+  },
+);
+
+test("two silent rechecks with the same exit code stop a repair", async () => {
+  const world = makeWorld(
+    (name) =>
+      name === "rules-2" || name === "rules-3"
+        ? "never"
+        : { success: name !== "rules" && !resultScript(name), reason: "exit code 1" },
+    undefined,
+    undefined,
+    () => answer(true),
+  );
+  const { run, launches, until, view } = await setup(
+    world,
+    group(false).replace("rounds: 2", "rounds: 3"),
+  );
+  for (const name of ["rules-2", "rules-3"]) {
+    expect(await world.pass(450, () => launches(name).length === 1)).toBe(true);
+    const execution = launches(name)[0]?.spec.execution;
+    if (!execution) throw new Error("No recheck");
+    world.runner.end(execution, { success: false, reason: "exit code 1" });
+  }
+  await until("failed");
+  expect(launches("checks-fix-3")).toHaveLength(0);
+  expect((await view()).steps.find(({ name }) => name === "checks-result")?.reason).toContain(
+    "No progress after round 2.",
+  );
+  expect(world.facts(run).attempts.find(({ step }) => step === "rules-3")?.failureLog).toMatch(
+    /^[a-f0-9]{64}$/,
+  );
+});
+
+test("an unattended step reports the tool limit on a server with an owner", async () => {
+  const world = makeWorld(undefined, undefined, undefined, () => ({
+    how: "work_limit",
+    calls: Array.from({ length: 75 }, () => "Read a file"),
+  }));
+  const { until, view } = await setup(
+    world,
+    pipeline(agent("batch", "    max_tool_calls: 75\n    on_work_limit: fail\n")),
+  );
+  await until("failed");
+  expect((await view()).steps[0]?.reason).toContain("Used all 75 tool calls");
+  expect(world.store.read((tx) => tx.table("asks").find({ state: "open" }))).toEqual([]);
+});
+
+test("the next fixer hears of a round whose answer names none of its checks", async () => {
+  const world = makeWorld(
+    (name) => ({ success: name !== "rules" && name !== "rules-2" && !resultScript(name) }),
+    undefined,
+    undefined,
+    () => ({ says: JSON.stringify({ fixed: true, why: "checks: Changed the caption." }) }),
+  );
+  const { until } = await setup(world, group(false));
+  await until("failed");
+  const text = [...world.cli.conversations.values()].at(-1)?.join("\n");
+  expect(text).toMatch(/^checks-fix-1: succeeded\..* Its answer names none of these checks\.$/m);
+});
+
+test("a validation script gets comparable fingerprints for the failed checks it names", async () => {
+  const world = makeWorld((name) => (name === "test-date" ? "never" : { success: true }));
+  const { until, launches } = await setup(
+    world,
+    pipeline(
+      script("test-date", "    continue_on_error: true\n"),
+      script("verdict", '    env: { RUNVO_FAILURE_CHECKS: "test-date" }\n'),
+    ),
+  );
+  expect(await world.pass(450, () => launches("test-date").length === 1)).toBe(true);
+  const check = launches("test-date")[0]?.spec.execution;
+  if (!check) throw new Error("No check");
+  world.runner.say(check, "(fail) Calendar fixture [0.11ms]");
+  world.runner.end(check, { success: false, reason: "exit code 1" });
+  await until("succeeded");
+  expect(launches("verdict")[0]?.spec.env.RUNVO_FAILURE_EVIDENCE).toMatch(
+    /^test-date:[a-f0-9]{64}$/,
+  );
+});
+
+test("validation fingerprints ignore timing and colours but keep causes, counts and lines", async () => {
+  const fingerprint = async (lines: string[], code = 1) => {
+    const world = makeWorld((name) => (name === "test-date" ? "never" : { success: true }));
+    const { until, launches } = await setup(
+      world,
+      pipeline(
+        script("test-date", "    continue_on_error: true\n"),
+        script("verdict", '    env: { RUNVO_FAILURE_CHECKS: "test-date" }\n'),
+      ),
+    );
+    expect(await world.pass(450, () => launches("test-date").length === 1)).toBe(true);
+    const check = launches("test-date")[0]?.spec.execution;
+    if (!check) throw new Error("No check");
+    for (const line of lines) world.runner.say(check, line);
+    world.runner.end(check, { success: false, reason: `exit code ${code}` });
+    await until("succeeded");
+    const evidence = launches("verdict")[0]?.spec.env.RUNVO_FAILURE_EVIDENCE;
+    expect(evidence).toMatch(/^test-date:[a-f0-9]{64}$/);
+    return evidence;
+  };
+  const original = [
+    "1 failed, 4 passed in 0.11s",
+    "Time: 0.11 s",
+    "--- FAIL: TestDate (0.11s)",
+    "test result: FAILED. 4 passed; 1 failed; finished in 1m0.11s",
+    "(fail) Calendar fixture [110ms]",
+    "Ran 5 tests across 1 file. [110ms]",
+    "2026-12-31T23:59:59.111Z date.test.ts:12:34 expected today",
+    "[11:59:59 PM] line 12:34 expected today",
+  ];
+  const same = original.map((line) =>
+    line
+      .replace("1m0.11s", "59.9s")
+      .replaceAll("0.11", "1.2")
+      .replaceAll("110ms", "1.2s")
+      .replace("2026-12-31T23:59:59.111Z", "2027-01-01T00:00:00.222Z")
+      .replace("11:59:59 PM", "12:00:00 AM"),
+  );
+  same[2] = "\u001b[31m" + same[2] + "\u001b[0m";
+  const digest = await fingerprint(original);
+  expect(await fingerprint(same)).toBe(digest);
+  for (const lines of [
+    original.map((line) => line.replace("expected today", "missing fixture")),
+    original.map((line) => line.replace("1 failed", "2 failed")),
+    original.map((line) => line.replace("Ran 5 tests", "Ran 6 tests")),
+    original.map((line) => line.replace(":12:34", ":13:34")),
+    original.map((line) => line.replace("line 12:34", "line 13:34")),
+  ]) {
+    expect(await fingerprint(lines)).not.toBe(digest);
+  }
+  const long = (cause: string) => {
+    const quiet = Array.from({ length: 540 }, (_, i) => `step ${i}`);
+    return [...quiet, cause, ...quiet];
+  };
+  expect(await fingerprint(long("missing calendar"))).not.toBe(
+    await fingerprint(long("invalid JSON")),
+  );
+  const silent = await fingerprint([]);
+  expect(await fingerprint([])).toBe(silent);
+  expect(await fingerprint([], 2)).not.toBe(silent);
+});
+
+test("a missing secret version hides earlier evidence and prevents a failure fingerprint", async () => {
+  const fixture = "fixture version removed by retention";
+  const world = makeWorld(
+    (name) => (name === "rules-2" ? "never" : { success: name !== "rules" }),
+    undefined,
+    fakeVault(),
+    () => answer(true),
+  );
+  const yaml = group(false).replace(
+    "    run: ./prep.sh",
+    "    secrets: [HIDDEN]\n    run: ./prep.sh",
+  );
+  const { run, launches } = await setup(world, yaml, async ({ services }) => {
+    expect(
+      await services.connections["secret.save"](
+        who,
+        { name: "HIDDEN", value: fixture },
+        request("save fixture version"),
+      ),
+    ).toMatchObject({ ok: true });
+  });
+  expect(await world.pass(450, () => launches("rules-2").length === 1)).toBe(true);
+  const check = launches("rules-2")[0]?.spec.execution;
+  if (!check) throw new Error("No recheck");
+  world.runner.say(check, "Calendar fixture failed");
+  expect(
+    await world.pass(450, () =>
+      world.store.read((tx) => (tx.table("executions").get(check)?.position ?? 0) > 0),
+    ),
+  ).toBe(true);
+  world.store.change((tx) => {
+    const secrets = tx.table("secrets");
+    const secret = secrets.find({ name: "HIDDEN" })[0];
+    const runs = tx.table("runs");
+    const saved = runs.get(run);
+    if (!saved || !secret) throw new Error("No earlier records");
+    secrets.replace(secret, { ...secret, sealed: "", old: [] });
+    // Historical records may still have words written before masking.
+    const attempts = saved.facts.attempts.map((attempt) =>
+      attempt.step === "checks-fix-1"
+        ? { ...attempt, output: JSON.stringify({ fixed: true, why: `rules: ${fixture}` }) }
+        : attempt,
+    );
+    runs.replace(saved, { ...saved, facts: { ...saved.facts, attempts } });
+  });
+  world.runner.end(check, { success: false, reason: "exit code 1" });
+  expect(await world.pass(600, () => Boolean([...world.cli.conversations.values()][1]?.[0]))).toBe(
+    true,
+  );
+  const text = [...world.cli.conversations.values()].at(-1)?.[0];
+  expect(text).toContain("Previous tries in this run");
+  expect(text).not.toContain(fixture);
+  expect(text).not.toContain("Calendar fixture failed");
+  expect(
+    world.facts(run).attempts.find(({ step }) => step === "rules-2")?.failureLog,
+  ).toBeUndefined();
+});
+
+test("a New Year failure on the baseline is shown with its check and leaves the files alone", async () => {
+  const cause = "rules: The calendar test started failing on January 1 on main too.";
+  const world = makeWorld(
+    (name) => (name === "rules" ? "never" : { success: !resultScript(name) }),
+    undefined,
+    undefined,
+    () => ({ says: JSON.stringify({ fixed: false, why: cause }) }),
+  );
+  const { until, launches, view } = await setup(world, group(false));
+  expect(await world.pass(300, () => launches("rules").length === 1)).toBe(true);
+  const execution = launches("rules")[0]?.spec.execution;
+  if (!execution) throw new Error("No check");
+  world.runner.say(execution, "Calendar test: expected last year.");
+  world.runner.end(execution, { success: false, reason: "exit code 1" });
+  await until("failed");
+  const prompt = [...world.cli.conversations.values()][0]?.[0]?.split("BEGIN CHECK EVIDENCE")[1];
+  expect(prompt).toContain('"check":"rules"');
+  expect([...world.cli.conversations.values()][0]?.[0]).toContain(
+    "same check on the target branch",
+  );
+  expect(prompt).toContain("Calendar test: expected last year.");
+  expect(prompt).not.toContain("types 3");
+  expect([...world.cli.conversations.values()][0]?.[0]).toContain("Already passed: types.");
+  expect(launches("rules-2")).toHaveLength(0);
+  expect((await view()).steps.find(({ name }) => name === "checks-fix-1")?.fix).toEqual({
+    fixed: false,
+    why: cause,
+  });
+  expect(world.store.read((tx) => tx.table("asks").find({ state: "open" }))).toEqual([]);
+});
+
+test("Resume after a crash gives the agent its unclear attempt, and a new run starts without it", async () => {
+  let trips = 0;
+  const world = makeWorld(undefined, undefined, undefined, () =>
+    ++trips === 1 ? { dies: true } : {},
+  );
+  const { run, program, until } = await setup(
+    world,
+    pipeline("  - { id: agent, type: agent, agent: claude, prompt: Check the calendar. }\n"),
+  );
+  await until("failed");
+  expect(world.facts(run).attempts.at(-1)?.state).toBe("lost");
+  program.dead = true;
+  const recovered = world.live();
+  world.boot(recovered);
+  const { runs } = recovered.services;
+  const view = await runs["run.get"](who, { id: run }, request("before resume"));
+  if (!view.ok) throw new Error("No run");
+  expect(
+    (
+      await runs["run.press"](
+        who,
+        { id: run, step: "agent", button: "resume_step", basis: view.value.basis },
+        request("resume"),
+      )
+    ).ok,
+  ).toBe(true);
+  await until("succeeded");
+  expect([...world.cli.conversations.values()].flat().at(-1)).toContain("agent: unclear.");
+  const finished = await runs["run.get"](who, { id: run }, request("before new"));
+  if (!finished.ok) throw new Error("No finished run");
+  expect(
+    (
+      await runs["run.press"](
+        who,
+        { id: run, button: "restart_run", basis: finished.value.basis },
+        request("new run"),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(await world.pass(450, () => trips === 3)).toBe(true);
+  expect([...world.cli.conversations.values()].at(-1)?.[0]).toBe("Check the calendar.");
+});
+
+test("repeated steps get at most 2,000 characters of masked history, newest first", async () => {
+  const fixture = 'fixture "private" value';
+  let count = 0;
+  const world = makeWorld(undefined, undefined, fakeVault(), () => ({
+    calls: ["Read the calendar fixture"],
+    says: `Tried approach ${++count} with ${fixture}. ${"details ".repeat(100)}`,
+  }));
+  const { press, until } = await setup(
+    world,
+    pipeline("  - { id: agent, type: agent, agent: claude, prompt: Do the work. }\n"),
+    async ({ services }) => {
+      expect(
+        (
+          await services.connections["secret.save"](
+            who,
+            { name: "HIDDEN", value: fixture },
+            request("save fixture"),
+          )
+        ).ok,
+      ).toBe(true);
+    },
+  );
+  await until("succeeded");
+  for (let i = 0; i < 7; i++) {
+    await press("restart_step", "agent");
+    await until("succeeded");
+  }
+  const history = [...world.cli.conversations.values()].at(-1)?.[0]?.split("\n\n")[1];
+  if (!history) throw new Error("No history was delivered");
+  expect(history.length).toBeLessThanOrEqual(2000);
+  expect(history.split("\n")[1]).toContain('Agent said: "Tried approach 7 with');
+  expect(history.split("\n")[1]).toContain(
+    'Recorded calls (agent labels): "Read the calendar fixture" (done).',
+  );
+  expect(history.split("\n")[2]).toContain("Tried approach 6");
+  expect(history).toContain("Some earlier details were left out.");
+  expect(history).not.toContain("private");
+  expect(history).not.toContain("Tried approach 1");
+});
+
+// A save can wake the worker before the previous job invocation has returned.
+function onHistorySaved(notify: boolean, after: () => void = () => {}) {
+  const disk = fakeStore();
+  let watching = false;
+  const store = {
+    ...disk,
+    change<T>(work: Parameters<typeof disk.change<T>>[0]) {
+      const answer = disk.change((tx) => {
+        const result = work(tx);
+        if (
+          watching &&
+          tx
+            .table("runs")
+            .find({})
+            .some(({ facts }) => facts.attempts.at(-1)?.historyGiven)
+        ) {
+          watching = false;
+          if (notify) tx.events.add({ at: 0, about: {}, is: "changed", data: { what: "system" } });
+          queueMicrotask(after);
+        }
+        return result;
+      });
+      return answer;
+    },
+  };
+  return {
+    store,
+    watch: () => {
+      watching = true;
+    },
+  };
+}
+
+test("a saved retry starts once without waiting for the clock even if a save wakes the worker", async () => {
+  const { store, watch } = onHistorySaved(true);
+  let asksToLaunch = 0;
+  const world = makeWorldOnStore(store, undefined, (backend) => ({
+    launch(spec) {
+      asksToLaunch++;
+      if (spec.epoch > 1) {
+        const runId = spec.run;
+        if (!runId) throw new Error("No run on the retry");
+        const attempts = store.read((tx) => tx.table("runs").get(runId)?.facts.attempts);
+        expect(attempts?.find(({ id }) => id === spec.attempt)?.historyGiven).toBe(true);
+      }
+      return backend.launch(spec);
+    },
+  }));
+  const { press, until, launches, run } = await setup(world, pipeline(agent("agent")));
+  await until("succeeded");
+  const now = world.clock.now();
+  watch();
+  await press("restart_step", "agent");
+  await new Promise((done) => setImmediate(done));
+  expect(world.clock.now()).toBe(now);
+  expect(world.facts(run).attempts.at(-1)?.historyGiven).toBe(true);
+  expect(launches("agent")).toHaveLength(2);
+  await until("succeeded");
+  expect(launches("agent")).toHaveLength(2);
+  expect(asksToLaunch).toBe(2);
+});
+
+test("resuming a restart stopped before launch lists each earlier try once, newest first", async () => {
+  let stop = async () => {};
+  const { store, watch } = onHistorySaved(false, () => void stop());
+  const world = makeWorldOnStore(store, undefined, undefined, undefined, () => ({
+    says: "The first try succeeded.",
+  }));
+  const { press, until, run } = await setup(world, pipeline(agent("agent")));
+  await until("succeeded");
+  stop = () => press("stop_step", "agent");
+  watch();
+  await press("restart_step", "agent");
+  expect(await world.pass(450, () => world.facts(run).attempts.at(-1)?.state === "stopped")).toBe(
+    true,
+  );
+  await press("resume_step", "agent");
+  await until("succeeded");
+  const prompt = [...world.cli.conversations.values()].at(-1)?.join("\n");
+  expect(prompt?.match(/Previous tries in this run/g)).toHaveLength(1);
+  expect(prompt?.match(/^agent: .*$/gm)).toEqual([
+    expect.stringContaining("agent: stopped."),
+    expect.stringContaining("agent: succeeded."),
+  ]);
+});
+
+test("resuming a restart that had begun tells its conversation only what is new", async () => {
+  let round = 0;
+  const world = makeWorld(undefined, undefined, undefined, () =>
+    ++round === 1
+      ? { says: "The first try succeeded." }
+      : { how: "work_limit", calls: ["Read a file"] },
+  );
+  const { press, until } = await setup(
+    world,
+    pipeline(agent("agent", "    max_tool_calls: 1\n    on_work_limit: fail\n")),
+  );
+  await until("succeeded");
+  await press("restart_step", "agent");
+  await until("failed");
+  await press("resume_step", "agent");
+  await until("failed");
+  const told = [...world.cli.conversations.values()].at(-1)?.join("\n");
+  expect(told?.match(/^agent: succeeded\./gm)).toHaveLength(1);
+  expect(told?.match(/^agent: failed\./gm)).toHaveLength(1);
 });

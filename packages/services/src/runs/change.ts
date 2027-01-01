@@ -461,7 +461,15 @@ export function apply(
   if (!row) return refuse("not_found", "There is no such run.");
   // Only time starts steps, so a run that waits in line stands still. Whoever gets the key is looked at again.
   if (event.is === "time" && row.queueState === "waiting") return ok(null);
-  const next = runRules.next(row.facts, event, given(clock));
+  const context = given(clock);
+  const attempt = event.is === "agent" && row.facts.attempts.find(({ id }) => id === event.attempt);
+  const step =
+    attempt && row.facts.compiled.steps.find(({ step }) => step.id === attempt.step)?.step;
+  const nobodyToAsk =
+    event.is === "agent" &&
+    ((step && step.type === "agent" && step.on_work_limit === "fail") ||
+      tx.table("users").find({}, { limit: 1 }).length === 0);
+  const next = runRules.next(row.facts, event, { ...context, nobodyToAsk });
   if (!next.ok) return next;
   if (next.value.facts !== row.facts)
     save(tx, clock, row, next.value.facts, next.value.jobs, event, quiet);

@@ -15,6 +15,7 @@ import type {
 } from "../types";
 import { keep, release, releaseDeferred, releaseSource } from "./files";
 import { automaticQuotaPick } from "./limits";
+import { stalledRepair } from "./repair";
 import { active, current, entryOf, fresh, good, groupOf, membersOf, willBeReplaced } from "./steps";
 
 export const tryLimit = (step: ScriptStep | undefined) =>
@@ -86,6 +87,14 @@ export function finish(
   delete attempt.publication;
   delete attempt.publicationFile;
   const entry = entryOf(facts, attempt.step);
+  if (outcome === "failed" && entry?.fixResult) {
+    const round = facts.compiled.steps.findLast(
+      ({ step, repair }) =>
+        repair?.of === entry.fixResult &&
+        facts.attempts.findLast((item) => item.step === step.id)?.state === "succeeded",
+    )?.repair?.round;
+    if (round) attempt.reason = stalledRepair(facts, entry.fixResult, round) ?? attempt.reason;
+  }
   const step = entry?.step;
   const replaySafe = step?.type === "script" && step.replay_safe;
   const limit =

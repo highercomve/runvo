@@ -196,6 +196,7 @@ export const launchSpec = z
     files: z.strictObject({
       from: z.union([file, z.literal("empty"), z.literal("none")]),
       readOnly: z.boolean().optional(),
+      trackChanges: z.boolean().optional(),
       /** Resume: go on with the files of that execution. */ goOnWith: execution.optional(),
       siblings: z.record(z.string(), file),
     }),
@@ -404,6 +405,7 @@ export type SignInSpec = z.infer<typeof signInSpec>;
 
 export type PublishedWorkspace = {
   hash: string;
+  changedPaths?: string;
   lower?: c.FileId;
   reuse?: { key: string; bytes: number } | { from: c.FileId; installed?: true };
 };

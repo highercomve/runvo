@@ -19,7 +19,7 @@ type Spool = AgentSpoolEvent extends infer Event
     : never
   : never;
 
-function agent(options: Partial<AgentSettings> = {}) {
+function agent(options: Partial<AgentSettings> = {}, nobodyToAsk = false) {
   const settings: AgentSettings = {
     interactive: false,
     waitMs: 5_000,
@@ -30,7 +30,7 @@ function agent(options: Partial<AgentSettings> = {}) {
   let generated = 1_000;
   let sequence = 0;
   let now = 0;
-  const clock = () => ({ now, newId: () => uuid(++generated) });
+  const clock = () => ({ now, newId: () => uuid(++generated), nobodyToAsk });
   let facts = agentRules.begin("Initial prompt", clock());
   function next(event: AgentEvent) {
     const result = agentRules.next(facts, event, settings, clock());
@@ -996,6 +996,15 @@ test("an expired question keeps the question in the ending", () => {
   const a = waiting("fail");
   a.time(30 * minute);
   expect(a.facts.ending?.reason).toBe("Nobody answered its question in time: Which way?");
+});
+
+test("a step with nobody to ask ends at its tool-call limit", () => {
+  const a = agent({ callLimit: 75 }, true);
+  a.launch();
+  a.begin(1);
+  a.ended(1, "work_limit", 75);
+  expect(a.facts.waits).toEqual([]);
+  expect(a.facts.ending?.reason).toBe("Used all 75 tool calls. Nobody can allow more.");
 });
 
 test("a busy provider backs off twice in the same conversation", () => {

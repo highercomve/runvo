@@ -134,7 +134,9 @@ test("a second fix uses the recheck's evidence and starts one new round", async 
   await s.until("succeeded");
   expect(s.launches("rules-fix-1")).toHaveLength(1);
   expect(s.launches("rules-fix-2")).toHaveLength(1);
-  expect([...world.cli.conversations.values()].at(-1)?.[0]).toContain('"check":"rules-2"');
+  expect([...world.cli.conversations.values()].at(-1)?.[0]).toContain(
+    '"check":"rules","step":"rules-2"',
+  );
   expect(s.launches("last")).toHaveLength(1);
 });
 

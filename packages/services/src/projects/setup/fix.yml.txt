@@ -54,27 +54,44 @@ steps:
           if (!owner) throw Error("Set the GitHub owner account ID before fixing a pull request.");
           const rounds = [0];
           const left = [];
+          const reviewed = new Map();
+          const prepared = new Map();
           const validated = `<!-- validated ${head.sha} -->`;
           let latest;
           for (let page = 1; ; page++) {
             const more = await ask(`${path}?per_page=100&page=${page}`);
             // GitHub returns comments in ascending ID order.
-            for (const { user, body: text } of more) {
-              if (String(user?.id) !== owner || typeof text !== "string") continue;
+            for (const { user, body } of more) {
+              if (String(user?.id) !== owner || typeof body !== "string") continue;
+              const text = body.replace(/\r\n/g, "\n");
+              const record = /^<!-- runvo repair (\d+) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([\w-]{1,8000}) -->$/.exec(text);
+              if (record) {
+                const [, number, parent, commit, paths, history] = record;
+                rounds.push(Number(number));
+                prepared.set(commit, { number: Number(number), parent, paths, history });
+              }
               const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
-              if (round) rounds.push(Number(round[1]));
+              if (round) {
+                rounds.push(Number(round[1]));
+              }
               if (!text.startsWith("## Validation: ")) continue;
+              const commit = /^<!-- validated ([0-9a-f]{40}) -->$/m.exec(text)?.[1];
+              if (commit) reviewed.set(commit, text);
               if (text.split(/\r?\n/)[2] === validated) latest = text;
               // Unclear ones may only wait for a check that runs elsewhere: no repair changes that.
               const [, unmet, checks] = /^\d+ of \d+ requirements met, (\d+) not met, \d+ unclear\.(.*)$/m.exec(text) ?? [];
-              if (unmet) left.push(Number(unmet) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
+              if (unmet) left.push(Number(unmet) + Number(checks.includes("Commit status: failed.")) + checks.split(/ (?:failed|lost|skipped)(?=[,.])/).length - 1);
             }
             if (more.length < 100) break;
           }
           const round = Math.max(...rounds) + 1;
           if (!latest) throw Error("There is no finished validation of the newest commit. Validate it first.");
-          if (!latest.startsWith("## Validation: Does not do what was asked")) throw Error("The last validation found nothing to fix.");
+          if (!latest.startsWith("## Validation: Does not do what was asked")) {
+            const later = /^All requirements were met\. Only remarks for later remain\.$/m.exec(latest)?.[0];
+            throw Error(later ?? "The last validation found nothing to fix.");
+          }
           const report = latest.split("<details>")[0].trim();
+          const sections = report.split(/^### /m).slice(1).filter((section) => /^(Not met|Browser faults|Unclear)\n/.test(section));
           const findings = [...report.matchAll(/^\*\*([RT][1-9]\d*)\*\* (.*)$/gm)].map(([, id, title]) => [id, title]);
           const checks = /^\d+ of \d+ requirements met, .*? Checks: (.*?)\. (?:Commit status|Docker tests): (.*?)\./m.exec(report);
           for (const check of checks?.[1].split(", ") ?? []) {
@@ -82,20 +99,82 @@ steps:
             if (problem) findings.push([problem[1], check]);
           }
           if (checks?.[2] === "failed") findings.push(["Commit status", "Commit status failed"]);
-          // As long as fewer points are left, the next round starts by itself. A person who starts one needs no question.
+          const passed = [
+            ...(checks?.[1].split(", ").filter((check) => check.endsWith(" succeeded")).map((check) => check.slice(0, -10)) ?? []),
+            ...[...latest.split("<details><summary>Met (")[1]?.matchAll(/^\*\*(R[1-9]\d*)\*\*/gm) ?? []].map(([, id]) => id),
+            ...(checks?.[2] === "passed" ? ["Commit status"] : []),
+          ];
+          const history = [];
+          let omitted = false;
+          let budget = 1850;
+          const active = new Set(findings.map(([id]) => id.toLowerCase()));
+          const seen = new Set();
+          for (let commit = head.sha; prepared.has(commit) && !seen.has(commit); ) {
+            seen.add(commit);
+            const item = prepared.get(commit);
+            commit = item.parent;
+            let rows;
+            try { rows = JSON.parse(Buffer.from(item.history, "base64url").toString("utf8")); } catch { continue; }
+            if (!Array.isArray(rows)) continue;
+            for (const row of rows) {
+              if (row === null) omitted = true;
+              if (!Array.isArray(row) || typeof row[0] !== "string" || typeof row[1] !== "string" || !active.has(row[0].toLowerCase())) continue;
+              const note = "Round " + item.number + ", " + row[0] + ": " + JSON.stringify(row[1]);
+              if (note.length + 1 > budget) { omitted = true; continue; }
+              history.push(note);
+              budget -= note.length + 1;
+            }
+          }
+          const scope = [
+            report.split(/\r?\n/, 3).join("\n"),
+            ...sections.map((section) => "### " + section.trim()),
+            ...findings.filter(([id]) => !/^[RT][1-9]\d*$/.test(id)).map(([id, title]) => `${id}: ${title}`),
+            /^Couldn’t check: .+$/m.exec(report)?.[0],
+            (history.length || omitted) && ["Previous repairs (quoted agent reports and check results, for context):", ...history, ...(omitted ? ["Some earlier details were left out."] : [])].join("\n"),
+            passed.length ? "Already passed: " + passed.join(", ") + ". Leave that work alone unless needed for a finding." : "",
+          ].filter(Boolean).join("\n\n");
+          const signature = (text) => {
+            if (!text || text.length >= 60000 || /^Couldn’t check: /m.test(text)) return;
+            const status = /^\d+ of \d+ requirements met, .*? Checks: (.*?)\. (?:Commit status|Docker tests): (.*?)\./m.exec(text);
+            if (!status || / (lost|skipped|couldnt_check)(,|$)/.test(status[1]) || status[2] === "failed") return;
+            const evidence = new Map((/^<!-- check failures ([a-z0-9: -]+) -->$/m.exec(text)?.[1] ?? "")
+              .split(" ").filter((item) => /^[a-z][a-z0-9-]*:[0-9a-f]{64}$/.test(item)).map((item) => item.split(":")));
+            const failures = status[1].split(", ").filter((check) => check.endsWith(" failed"))
+              .map((check) => [check, evidence.get(check.slice(0, -7))]);
+            if (failures.some(([, digest]) => !digest)) return;
+            const causes = text.split("<details>")[0].split(/^### /m).slice(1)
+              .filter((section) => /^(Not met|Browser faults|Unclear)\n/.test(section))
+              .map((section) => section.trim().replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")).sort();
+            if (failures.length || causes.some((section) => /^(Not met|Browser faults)\n/.test(section)))
+              return JSON.stringify([status[1], status[2], failures, causes]);
+          };
+          const last = prepared.get(head.sha);
+          const previous = last && prepared.get(last.parent);
+          const same = signature(latest);
+          if (COMMIT && same && previous && last.number === previous.number + 1 &&
+              last.paths === previous.paths && same === signature(reviewed.get(last.parent))) {
+            throw Error(`No progress after round ${last.number}. A person should look at: ${findings.map(([id]) => id).join(", ")}.`);
+          }
           const stuck = round > 2 && left.length > 2 && left.at(-1) >= left.at(-2) && left.at(-2) >= left.at(-3);
+          const requirements = /^(\d+) of (\d+) requirements met, 0 not met, 0 unclear\. Checks: /m.exec(report);
+          const onlyPageRemarks = requirements && requirements[1] === requirements[2] &&
+            checks && checks[2] !== "failed" && checks[1].split(", ").every((check) => check.endsWith(" succeeded")) &&
+            findings.length && findings.every(([id]) => /^T[1-9]\d*$/.test(id));
+          const questionOpening = onlyPageRemarks
+            ? "All requirements are met. Only findings from trying the app are left. "
+            : "";
           const why = `Points left after each validation: ${left.join(", ")}.\n${findings.map(([id, title]) => `${id}: ${title}`).join("\n")}`.slice(0, 3000);
           await ask(path, "POST", { body: `## Started a fix after a validation (round ${round})\n\nCommit: ${head.sha}` });
           fs.writeFileSync(RUNVO_OUTPUT, JSON.stringify({
             title, definition: (body ?? "").replace(/\r/g, "").split(/^## Report$/m)[0].trim(),
-            body: body ?? "", report, findings, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, round,
+            body: body ?? "", findings, scope, branch: head.ref, head: head.sha, question: Boolean(COMMIT) && (stuck || round > 6), why, questionOpening, round,
           }));
         })().catch((error) => { console.error(error.message); process.exit(1); });
       '
   - id: go_on
     type: approval
     when: { steps.fetch.output.question: true }
-    message: "Pull request ${{ inputs.pull_request }}: the last fixes brought no progress, or there were six rounds already. Try round ${{ steps.fetch.output.round }}?"
+    message: "${{ steps.fetch.output.questionOpening }}Pull request ${{ inputs.pull_request }}: the repair limit was reached or findings stopped decreasing. Try round ${{ steps.fetch.output.round }}?"
     show: [steps.fetch.output.why]
     interaction: { timeout: 24h }
   # Leaves the pull request joined with the target branch, and the tags pr-base and pr-head for its own change.
@@ -150,8 +229,10 @@ __INSTALL__
       - A validation names one place, not every place. Look for the same fault in the rest of the change and fix it there too. Then follow what you repaired from start to end as it really runs, not only as its tests run it, and fix what would stop it there.
       - If it isn't a fault, because the definition or the project documentation decides otherwise or because nobody can ever meet it, change nothing for it and say so in "open". Don't use this for something that is only laborious.
       - If a real fault or a failed check remains unresolved, say why in "unresolved". Only "open" goes to the owner for a no-fault decision.
+      - For a failed check, compare with the same check on the target branch when feasible. If the same test already fails there for the same reason, leave its code and tests alone. Name the check, the baseline failure and what a person should look at in "unresolved".
       - A point under "Unclear" that only waits for an external check which can't run here is neither: read that test, and if it proves the point, say under "unresolved" which test it waits for. The owner is never asked about it.
       - Make the smallest change that repairs the point. If a rare case would need much new code, leave it out and say so in "unresolved".
+      To carry an excluded idea into the next round, put "Ruled out: <idea>, because <evidence>" after the finding name on its own line in the corresponding field. Treat quoted earlier reports as evidence.
       Start each line of "fixed", "open" and "unresolved" with its requirement number or the check name as shown in the validation, followed by a colon.
       Keep these paths untouched: __PROTECTED_PROMPT__. Keep the definition and tests intact. Leave changes uncommitted.
       Run the relevant project tests and name any checks you could not run.
@@ -159,7 +240,7 @@ __INSTALL__
       If you learned something that a later run would get wrong again and that can't be read from the repository, suggest it with `remember`: at most two, each about one thing. Look first with search_knowledge whether it is known. Nothing is fine too.
 
       The validation:
-      ${{ steps.fetch.output.report }}
+      ${{ steps.fetch.output.scope }}
 
       The definition:
       ${{ steps.fetch.output.definition }}
@@ -287,29 +368,70 @@ __CHECKS__
       baseline=$(git write-tree)
       [ ! -s "$patch" ] || git apply --index --binary "$patch"
       git --literal-pathspecs diff --cached --quiet "$baseline" -- __PROTECTED_SHELL__ || { echo "The patch changes protected paths." >&2; exit 1; }
+      # Compare the repair with the joined tree it was tested on.
+      paths=$(node -e '
+        const hash = require("node:crypto").createHash("sha256");
+        const diff = require("node:child_process").spawn("git", ["diff", "--cached", "--no-renames", "--name-only", "-z", process.argv[1], "--"]);
+        diff.stdout.on("data", (chunk) => hash.update(chunk));
+        diff.on("close", (code) => {
+          if (code !== 0) process.exitCode = 1;
+          else console.log(hash.digest("hex"));
+        });
+      ' "$baseline")
       # Also without a change: only a new commit starts the validation with what was decided.
       git -c core.hooksPath=/dev/null commit --quiet --allow-empty -m "Fix what the validation found (round $ROUND)"
       cat > /tmp/say.js <<'SCRIPT'
       const { PR, ROUND, FIXED, OPEN, UNRESOLVED, FINDINGS, CHECK_REPAIR_1, CHECK_REPAIR_2, CHECKS, GITHUB_TOKEN } = process.env;
       const agreed = process.argv[2];
+      const commit = process.argv[3];
       // Agents wrote these texts: they may neither call a person nor hide something.
       const clean = (text, limit = 20000) => String(text).replace(/@/g, "@\u200b").replace(/[<>]/g, (c) => (c === "<" ? "&lt;" : "&gt;")).replace(/^#/gm, "\\#").slice(0, limit);
       (async () => {
         const open = !OPEN ? "" : `\n\n${agreed === "true" ? "No faults, the owner agreed" : "The agent calls these no faults, the owner didn\u2019t agree"}:\n${clean(OPEN)}`;
-        const repairs = [CHECK_REPAIR_1, CHECK_REPAIR_2].filter(Boolean).map((text) => JSON.parse(text))
-          .filter(({ fixed, why }) => fixed && why).map(({ why }) => why);
+        const attempts = [CHECK_REPAIR_1, CHECK_REPAIR_2].filter(Boolean).map((text) => JSON.parse(text));
+        const repairs = attempts.filter(({ fixed, why }) => fixed && why).map(({ why }) => why);
         const covered = new Set([FIXED, OPEN, UNRESOLVED].flatMap((text) => text.split("\n")).map((line) => line.split(":", 1)[0].trim().toLowerCase()));
         const missing = JSON.parse(FINDINGS).filter(([id]) => !covered.has(id.toLowerCase())).map(([id, title]) => `${id}: ${title} (no resolution reported)`);
         const unresolved = [UNRESOLVED, ...missing].filter(Boolean).join("\n");
         const fixed = [clean(FIXED), ...repairs.map((why) => `Check repair: ${clean(why, 1000)}`)].filter(Boolean).join("\n");
         const left = unresolved ? `\n\nUnresolved:\n${clean(unresolved)}` : "";
+        let record;
+        if (process.argv[4]) {
+          const digest = process.argv[4];
+          const named = new Map(JSON.parse(FINDINGS).map(([id]) => [id.toLowerCase(), id]));
+          const rows = [];
+          for (const [label, text] of [["Unresolved", unresolved], ["No fault reported", OPEN], ["Fixed", FIXED], ["Check fixer reported", attempts.map(({ why }) => why).filter(Boolean).join("\n")]]) {
+            for (const line of text.split(/\r?\n/)) {
+              const at = line.indexOf(":");
+              const id = named.get(line.slice(0, at).trim().toLowerCase());
+              if (at > 0 && id) rows.push([id, label + ": " + clean(line.slice(at + 1).trim(), 400)]);
+            }
+          }
+          for (const check of CHECKS.split(", ")) {
+            const match = /^(.*?) (succeeded|failed|lost|skipped|couldnt_check)$/.exec(check);
+            const name = match && named.get(match[1].toLowerCase());
+            if (name) rows.push([name, "Check " + match[2]]);
+          }
+          const kept = [];
+          let left = 5500;
+          for (const row of rows) {
+            left -= Buffer.byteLength(JSON.stringify(row)) + 1;
+            if (left < 0) { kept.push(null); break; }
+            kept.push(row);
+          }
+          const bounded = Buffer.from(JSON.stringify(kept)).toString("base64url");
+          record = `<!-- runvo repair ${ROUND} ${process.env.HEAD} ${commit} ${digest} ${bounded} -->`;
+        }
         const answer = await fetch(`__API__/issues/${PR}/comments`, {
           method: "POST", redirect: "error", headers: { authorization: `Bearer ${GITHUB_TOKEN}`, accept: "application/vnd.github+json", "content-type": "application/json" },
-          body: JSON.stringify({ body: `## Fixed after a validation (round ${ROUND})\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}` }),
+          body: JSON.stringify({ body: record ?? `## Fixed after a validation (round ${ROUND})\n\n<!-- repaired ${process.argv[3]} -->\n\n${fixed || "No change."}${open}${left}\n\nChecks: ${CHECKS}` }),
         });
         if (!answer.ok) throw Error(`GitHub answered ${answer.status} to POST issues/${PR}/comments.`);
       })().catch((error) => { console.error(error.message); process.exit(1); });
       SCRIPT
+      # Save the owner-authored record first. Fetch uses it only for a published, validated commit.
+      commit=$(git rev-parse HEAD)
+      node /tmp/say.js "$agreed" "$commit" "$paths"
       GIT_ASKPASS=/tmp/askpass GIT_TERMINAL_PROMPT=0 git -c core.hooksPath=/dev/null -c http.followRedirects=false push --quiet --force-with-lease="refs/heads/$BRANCH:$HEAD" origin "HEAD:refs/heads/$BRANCH" || { echo "The branch changed meanwhile. Nothing was pushed." >&2; exit 1; }
-      node /tmp/say.js "$agreed"
+      node /tmp/say.js "$agreed" "$commit"
       echo "__REPO_URL__/pull/$PR" | tee "$RUNVO_OUTPUT"

@@ -26,7 +26,14 @@ import {
   type Tx,
 } from "@runvo/ports";
 import { outputFits } from "../agents/schema";
-import { HIDE_ALL, maskFor, openSecrets, UNREADABLE } from "../connections";
+import {
+  explainerMask,
+  HIDE_ALL,
+  maskFor,
+  maskRunText,
+  openSecrets,
+  UNREADABLE,
+} from "../connections";
 import type { Services } from "../interfaces";
 import { jobsOfServices } from "../jobs";
 import { launchMemories, memorySnapshot } from "../knowledge";
@@ -68,6 +75,7 @@ import {
 } from "./change";
 import { makeExplainer, REPAIR_EVIDENCE_END, repairInput } from "./explainer";
 import { CLEANED, GAP, type Life, makeFollow } from "./follow";
+import { HISTORY_HEADING, triedBefore } from "./history";
 import { launchSpec, reuseCandidates } from "./launch";
 import {
   allowsAgentLogin,
@@ -321,40 +329,82 @@ export function makeWork(ports: Ports, all: () => Services) {
       );
       return refused(reason, unavailable, unavailable || undefined);
     }
-    // Save the full task before launch so a replacement conversation gets the same evidence.
+    // Save the task and previous tries before the agent can see either.
     const prompt = attempt.agent?.messages.find(({ kind }) => kind === "prompt");
-    if (entry?.repair && prompt && !prompt.text.endsWith(REPAIR_EVIDENCE_END)) {
-      const input = await repairInput(ports, run, entry.repair);
+    const hasEarlier = run.facts.attempts.some(
+      ({ step, id }) => step === attempt.step && id !== attempt.id,
+    );
+    if (prompt && !attempt.historyGiven && (entry?.repair || hasEarlier)) {
+      const input =
+        entry?.repair && !prompt.text.split("\n").includes(REPAIR_EVIDENCE_END)
+          ? await repairInput(ports, run, entry.repair)
+          : ok("");
       if (!input.ok)
         return refused(input.problems[0]?.text ?? "Could not fill in the fix instructions.", false);
       return task.again(0, (tx) => {
         const table = tx.table("runs");
         const row = table.get(run.id);
         const current = row?.facts.attempts.find(({ id }) => id === attempt.id);
-        const message = current?.agent?.messages.find(({ id }) => id === prompt.id);
+        const agent = current?.agent;
+        const message = agent?.messages.find(({ id }) => id === prompt.id);
         if (
           !row ||
+          !agent ||
           current?.state !== "starting" ||
           current.stopRequested ||
           current.launchVersion !== attempt.launchVersion ||
-          message?.text !== prompt.text
+          message?.text !== prompt.text ||
+          current.historyGiven
         )
           return;
+        const known = explainerMask(tx, ports.vault);
+        const used = maskRunText(tx, ports.vault, row.id);
+        const destination =
+          message.state === "due"
+            ? message
+            : agent.messages.findLast(
+                ({ kind, state }) => state === "due" && (kind === "continue" || kind === "warning"),
+              );
+        const previous = row.facts.attempts
+          .slice(0, row.facts.attempts.indexOf(current))
+          .findLast(({ step }) => step === current.step);
+        const carriedPrompt =
+          previous?.historyGiven && previous.agent?.messages.some(({ id }) => id === prompt.id);
+        const history = triedBefore(
+          tx,
+          row.facts,
+          current,
+          (text) => known(used(text)),
+          carriedPrompt && destination !== message ? previous : undefined,
+        );
+        // Resume can carry over a prompt prepared but never sent.
+        const oldHistory =
+          carriedPrompt && destination === message
+            ? message.text.lastIndexOf(`\n\n${HISTORY_HEADING}`)
+            : -1;
         table.replace(row, {
           ...row,
           facts: {
             ...row.facts,
             attempts: row.facts.attempts.map((item) =>
-              item.id === current.id && item.agent
+              item.id === current.id
                 ? {
                     ...item,
+                    historyGiven: true,
                     agent: {
-                      ...item.agent,
-                      messages: item.agent.messages.map((saved) =>
-                        saved.id === prompt.id
-                          ? { ...saved, text: `${saved.text}\n\n${input.value}` }
-                          : saved,
-                      ),
+                      ...agent,
+                      messages: agent.messages.map((saved) => {
+                        const more = [
+                          saved.id === prompt.id && input.value,
+                          saved.id === destination?.id && history,
+                        ].filter(Boolean);
+                        if (!more.length) return saved;
+                        const text =
+                          saved.id === prompt.id && oldHistory >= 0
+                            ? saved.text.slice(0, oldHistory)
+                            : saved.text;
+                        return { ...saved, text: [text, ...more].join("\n\n") };
+                      }),
                     },
                   }
                 : item,
@@ -966,6 +1016,7 @@ export function makeWork(ports: Ports, all: () => Services) {
         attempt: attempt.id,
         output,
         ...(file && { files: file }),
+        ...(moved?.ok && moved.value.changedPaths && { changedPaths: moved.value.changedPaths }),
         ...(note && { note }),
       });
       const updated = tx.table("runs").get(run.id);
@@ -1662,19 +1713,20 @@ export function makeWork(ports: Ports, all: () => Services) {
   }
 
   function work() {
-    const running = new Map<string, Taken>();
+    type Running = { taken: Taken; settled: boolean; next?: Taken };
+    const running = new Map<string, Running>();
     const waiting: (() => void)[] = [];
     let places = PLACES;
     let nextTick = () => {};
     let nextReconcile = () => {};
 
     async function start(taken: Taken) {
-      running.set(taken.id, taken);
-      let open = true;
+      const mine: Running = { taken, settled: false };
+      running.set(taken.id, mine);
       const end = (work: (tx: Tx) => void) => {
-        if (life.over || !open) return;
+        if (life.over || mine.settled) return;
         store.change(work);
-        open = false;
+        mine.settled = true;
       };
       const task: Task = {
         done: (work) => end((tx) => void (tx.jobs.done(taken.id, taken.lease) && work?.(tx))),
@@ -1710,6 +1762,7 @@ export function makeWork(ports: Ports, all: () => Services) {
       if (next) next();
       else if (needsPlace) places++;
       running.delete(taken.id);
+      if (mine.next && !life.over) void start(mine.next);
       tick();
     }
 
@@ -1732,9 +1785,11 @@ export function makeWork(ports: Ports, all: () => Services) {
         const taken = take();
         if (!taken) return;
         const mine = running.get(taken.id);
-        // It takes longer than its lease: whoever works on it goes on with the new one.
-        if (mine) mine.lease = taken.lease;
-        else void start(taken);
+        if (!mine) void start(taken);
+        // A requeued job may be taken before its previous invocation returns.
+        else if (mine.settled) mine.next = taken;
+        // A job still working can finish with the renewed lease.
+        else mine.taken.lease = taken.lease;
       }
     }
 

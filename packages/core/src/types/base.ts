@@ -22,7 +22,7 @@ export type ProposalId = Id<"proposal">;
 /** Milliseconds since 1970, always given to `core`. */
 export type Time = number;
 /** Time and ids for a calculation: `core` never reads a clock. */
-export type Given = { now: Time; newId: () => string };
+export type Given = { now: Time; newId: () => string; nobodyToAsk?: boolean };
 
 export const problem = z.object({
   code: z.enum([

@@ -137,6 +137,13 @@ function open(
   at = change.given.now,
 ) {
   const { facts, jobs, given, settings } = change;
+  if (wait.for === "work_limit" && given.nobodyToAsk) {
+    end(change, {
+      state: "failed",
+      reason: `Used all ${facts.allowedCalls ?? settings.callLimit ?? CALLS} tool calls. Nobody can allow more.`,
+    });
+    return;
+  }
   const item = { ...wait, until: given.now + settings.waitMs };
   facts.waits.push(item);
   if (humanWait(item) && !facts.ending) checkpointDeadline(change, at);

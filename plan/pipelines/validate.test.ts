@@ -267,3 +267,9 @@ test.each([
   expect(result.exitCode).toBe(75);
   expect(result.stderr.toString()).toContain("Check access to the npm registry");
 });
+
+test("all requirements met with only small page remarks says exactly what is left", () => {
+  const { said, merged } = verdict({ marks: ["success"], evidence: "Saw it work. Later: The page could use more padding." });
+  expect(merged).toBe(true);
+  expect(said).toContain("All requirements were met. Only remarks for later remain.");
+});

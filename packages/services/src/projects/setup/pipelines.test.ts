@@ -320,7 +320,13 @@ function fixture(
               ? agent(step.id, take(pipelineText.fill(step.prompt ?? "", known)))
               : { answer: agree ? "approved" : "rejected" };
           if (step.type === "approval" && !agree && step.on_reject !== "continue")
-            return { failed: step.id, log: "Rejected.", order, known };
+            return {
+              failed: step.id,
+              log: "Rejected.",
+              question: take(pipelineText.fill(step.message, known)),
+              order,
+              known,
+            };
           known.steps[step.id] = {
             status: "succeeded",
             output: typeof answer === "string" ? answer : JSON.stringify(answer ?? {}),
@@ -538,12 +544,15 @@ test("the generated scripts build, validate, repair until all is met, honor the 
   const decision = f.run(
     "fix",
     { pull_request: 42, commit: second },
-    () => ({
-      fixed: "",
-      disputed: true,
-      open: "R2: The owner asked for one mode.",
-      unresolved: "",
-    }),
+    (step) => {
+      if (step === "repair") f.writeChange("fixed the first mode\n");
+      return {
+        fixed: "",
+        disputed: true,
+        open: "R2: The owner asked for one mode.",
+        unresolved: "",
+      };
+    },
     true,
   );
   expect(decision.failed ?? decision.log).toBeUndefined();
@@ -556,17 +565,14 @@ test("the generated scripts build, validate, repair until all is met, honor the 
     if (step === "repair") f.writeChange("both modes\n");
     return { fixed: "R2: repaired", disputed: false, open: "", unresolved: "" };
   };
-  // Without progress in two rounds the owner is asked, and a no changes nothing.
-  const progress = f.read();
-  const stuck = [1, 1]
-    .map(() => progress.comments.findLast(({ body }) => body.startsWith("## Validation:")))
-    .flatMap((comment) => comment ?? []);
-  f.save({ ...progress, comments: [...progress.comments, ...stuck] });
+  // Both completed rounds left the same failure and touched the same paths.
   const refused = f.run("fix", { pull_request: 42, commit: third }, repair);
-  expect(refused).toMatchObject({ failed: "go_on" });
+  expect(refused).toMatchObject({
+    failed: "fetch",
+    log: expect.stringContaining("No progress after round 2."),
+  });
   expect(f.pushHead()).toBe(third);
-  f.save(progress);
-  const again = f.run("fix", { pull_request: 42, commit: third }, repair);
+  const again = f.run("fix", { pull_request: 42, commit: "" }, repair);
   expect(again.failed ?? again.log).toBeUndefined();
   expect(again.known.steps.go_on?.status).toBe("skipped");
   expect(f.read().comments.at(-1)?.body).toContain("round 3");
@@ -579,6 +585,45 @@ test("the generated scripts build, validate, repair until all is met, honor the 
   expect(f.read().merged).toBe(fourth);
   expect(f.read().statusReads).toBeGreaterThan(0);
   expect(f.git(f.origin, "show", "release:bug.txt")).toBe("both modes");
+});
+
+test("the generated repair question opens with the result when only page remarks are left", () => {
+  const f = fixture();
+  expect(
+    f.run("build", buildInputs, (step) => {
+      if (step === "build") f.writeChange("change\n");
+      return "";
+    }).failed,
+  ).toBeUndefined();
+  const head = f.pushHead();
+  const state = f.read();
+  const validation = [
+    "## Validation: Does not do what was asked",
+    "",
+    `<!-- validated ${head} -->`,
+    "",
+    "2 of 2 requirements met, 0 not met, 0 unclear. Checks: unit succeeded. Commit status: passed.",
+    "",
+    "### Browser faults",
+    "**T1** The padding is a little small.",
+  ].join("\n");
+  const owner = (body: string) => ({ body, author_association: "OWNER", user: { id: 17 } });
+  f.save({
+    ...state,
+    comments: [
+      owner(validation),
+      owner("## Started a fix after a validation (round 1)"),
+      owner(validation),
+      owner("## Started a fix after a validation (round 2)"),
+      owner(validation),
+    ],
+  });
+  expect(f.run("fix", { pull_request: 42, commit: head }, () => "")).toMatchObject({
+    failed: "go_on",
+    question: expect.stringMatching(
+      /^All requirements are met\. Only findings from trying the app are left\./,
+    ),
+  });
 });
 
 test("pull requests from forks, stale commits and protected updates cannot publish", () => {

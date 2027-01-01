@@ -299,7 +299,8 @@ export function launchSpec(
   agents?: AgentCatalog,
 ): Result<LaunchSpec> | "wait" {
   const { facts, startKey, checkoutFile } = run;
-  const step = facts.compiled.steps.find((entry) => entry.step.id === attempt.step)?.step;
+  const entry = facts.compiled.steps.find(({ step }) => step.id === attempt.step);
+  const step = entry?.step;
   if (!step || step.type === "approval")
     return refuse("invalid", "Only scripts and agents can run here.");
   if (
@@ -315,6 +316,20 @@ export function launchSpec(
   if (step.type === "script") {
     if (Object.hasOwn(env.value, "RUNVO_RUN_BEGIN")) env.value.RUNVO_RUN_BEGIN = String(run.begin);
     if (Object.hasOwn(env.value, "RUNVO_RUN_ID")) env.value.RUNVO_RUN_ID = run.id;
+    const checks = new Set(env.value.RUNVO_FAILURE_CHECKS?.split(/\s+/));
+    delete env.value.RUNVO_FAILURE_EVIDENCE;
+    if (checks.size) {
+      const evidence = new Map<string, string>();
+      for (const check of facts.attempts) {
+        if (!checks.has(check.step)) continue;
+        if (check.state === "failed" && !check.couldntCheck && check.failureLog)
+          evidence.set(check.step, check.failureLog);
+        else evidence.delete(check.step);
+      }
+      env.value.RUNVO_FAILURE_EVIDENCE = [...evidence]
+        .map(([name, digest]) => `${name}:${digest}`)
+        .join(" ");
+    }
   }
   delete env.value.RUNVO_FAILED_SIBLINGS;
   if (step.type === "script") {
@@ -363,7 +378,11 @@ export function launchSpec(
     env: env.value,
     secrets: [],
     tools: [],
-    files: { ...files, ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}) },
+    files: {
+      ...files,
+      ...(resumeFile ? { from: resumeFile } : goOnWith ? { goOnWith } : {}),
+      ...(entry?.repair && !entry.repair.manual && { trackChanges: true }),
+    },
     ...(execution.login && { login: execution.login }),
     limits: {
       seconds: left / 1000,

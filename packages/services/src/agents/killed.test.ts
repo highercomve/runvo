@@ -239,14 +239,18 @@ const stories: Record<string, Story> = {
     heard: [
       "Do one.",
       answered("Which way?", "left"),
-      `${answered("Which way?", "left")}\n\nContinue.`,
+      `${answered("Which way?", "left")}\n\nContinue.\n\nPrevious tries in this run (records and quoted words, for context):\none: unclear. Reason: "The agent's last turn is unclear.". Agent said: "turn 1".`,
     ],
   },
   "a cut-off turn, and the answer in doubt isn't sent again": {
     ...cut,
     acts: [answerTo("Which way?", "left"), press("resume_step", lost, resumed, false)],
     state: "succeeded",
-    heard: ["Do one.", answered("Which way?", "left"), "Continue."],
+    heard: [
+      "Do one.",
+      answered("Which way?", "left"),
+      `Continue.\n\nPrevious tries in this run (records and quoted words, for context):\none: unclear. Reason: "The agent's last turn is unclear.". Agent said: "turn 1".`,
+    ],
   },
   "Stop while it waits": {
     yaml: pipeline(agent("one")),

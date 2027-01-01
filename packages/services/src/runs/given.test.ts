@@ -288,7 +288,13 @@ ${template}`,
   expect(second).not.toBe(first);
   expect(await read({ id: run, attempt: second })).toMatchObject({
     ok: true,
-    value: { text: { state: "recorded", prompt, messages: [] } },
+    value: {
+      text: {
+        state: "recorded",
+        prompt: expect.stringContaining(`${prompt}\n\nPrevious tries in this run`),
+        messages: [],
+      },
+    },
   });
   expect(await read({ id: run, attempt: first })).toMatchObject({
     ok: true,
