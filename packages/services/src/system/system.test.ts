@@ -223,11 +223,11 @@ test("stop everything reports stopping count and stopped across server restarts"
     value: { stopping: { left: 2, done: false } },
   });
 
-  // Confirm the check quiet -> 1 left.
-  store.change((tx) => {
-    const req = tx.table("start_requests").get("chk-1");
-    if (req)
-      tx.table("start_requests").replace(req, { ...req, state: "refused", problem: "Stopped." });
+  // Process the check's stop after the restart.
+  await restarted.starts.check("chk-1");
+  expect(await restarted.starts["start.get"](who, { id: "chk-1" }, request)).toMatchObject({
+    ok: true,
+    value: { state: "refused", problem: "Stopped.", stoppedBy: expect.any(String) },
   });
   expect(await restarted.system["system.status"](who, {}, request)).toMatchObject({
     ok: true,

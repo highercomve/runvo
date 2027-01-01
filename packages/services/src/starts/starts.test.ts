@@ -335,6 +335,49 @@ test("stop_everything and pipeline.delete end an ongoing check", async () => {
   });
 });
 
+test.each([
+  { title: "T5 Stop everything names the owner in the pipeline results", home: false },
+  { title: "T10 Stop everything names the owner in the Home results", home: true },
+])("$title", async ({ home }) => {
+  const yaml = `${pipeline(script("one"))}workspace: { connection: public, repo: "${REPO}", ref: main }\n`;
+  const world = await start(yaml);
+  addOwner(world);
+  configureRepo(world.store, world.project, [REPO]);
+  expect(await world.now("earlier")).toMatchObject({ ok: true });
+  expect(
+    await world.services.starts["start.stop"](who, { id: "page:earlier" }, request("stop-one")),
+  ).toMatchObject({ ok: true });
+  world.clock.pass(1);
+  const at = world.clock.now();
+  expect(await world.now("first")).toMatchObject({ ok: true, value: { checking: "page:first" } });
+  world.clock.pass(1);
+  expect(await world.now("second")).toMatchObject({ ok: true, value: { checking: "page:second" } });
+  for (let i = 0; i < 4; i++) {
+    world.clock.pass(1);
+    expect(await world.now(`waiting-${i}`)).toMatchObject({ ok: true });
+  }
+  await world.services.starts.check("page:first");
+  await world.services.system["system.stop_everything"](who, {}, request("stop-all"));
+  await drainChecks(world, world.services, "page:first");
+  expect(
+    await world.services.starts["start.waiting"](
+      who,
+      { recent: true, ...(home ? {} : { pipeline: world.id }) },
+      request("recent"),
+    ),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      items: [],
+      recent: expect.arrayContaining([
+        expect.objectContaining({ id: "page:first", at, stoppedBy: "Owner" }),
+        expect.objectContaining({ id: "page:second", at: at + 1, stoppedBy: "Owner" }),
+        expect.objectContaining({ id: "page:earlier", at: at - 1, stoppedBy: "Owner" }),
+      ]),
+    },
+  });
+});
+
 test("start.now refuses a stale version with changed_meanwhile, while a repeated tap keeps its first answer", async () => {
   const world = await start(pipeline(script("one")));
   const first = await world.services.starts["start.now"](

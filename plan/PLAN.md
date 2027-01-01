@@ -439,6 +439,21 @@ Rules, whatever pipeline the owner builds:
 - When 20 suggestions of a project are unanswered (setting), `remember` says "the owner hasn't looked at the earlier ones yet" and saves nothing.
 - **The running app never changes itself.** Improvements to it are pull requests, and arrive with an update that the owner starts. The owner can start it by hand, or approve it in Runvo: then a small program outside the containers does the update (`./deployer`). Nothing inside the app gets Docker access for that.
 
+### 5.11 Measuring and trying pipelines
+
+Owner's decision, 2026-12-31, after reading Warp's [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec). A change of a pipeline, prompt or model is judged by what it does to real work, not by how it reads.
+
+1. **Numbers for each pipeline version**, calculated by the app without AI: how often the first try was enough, repair rounds, time working and time waiting for the owner, tokens where the CLI reports them ("not reported" otherwise, never 0), and how often the owner rejected or corrected something. Two versions are shown side by side, always with the number of runs. With fewer than 10 runs on one side the page says "too few to compare".
+2. **Try a change on old tasks.** The owner keeps finished runs as tasks, each pinned to its commit, with its inputs and what a good result must do. A try runs these tasks with the version in use and with the changed one, and shows quality, time and tokens side by side.
+   - Only the owner starts a try, after seeing how many runs it needs. It works on one run at a time and can be stopped and resumed.
+   - A try publishes nothing: steps that need a secret, a tool login or a connection, or that publish, are left out and named. It gets only the files of the task's commit, not what came later. The page says when a step with open internet could still look that up.
+   - Checks decide first. Only then an agent may compare the two results, without being told which version made which.
+   - Tries never count in the numbers above, never teach the learner and never start other pipelines.
+3. **Pipelines from the repository.** A project can name a folder with pipeline files. A change on the default branch of a trusted repository arrives in the Inbox as a proposed version, with the difference; it is used only after the owner approved it. Branches, pull requests and forks change nothing. If the pipeline was also changed in the editor, both differences are shown and the owner chooses.
+4. **Rules get shorter too.** The learner also proposes to join, shorten or retire rules and notes that overlap, are outdated or caught nothing, one at a time (section 5.10). It never only adds.
+
+Not planned: agents that choose the next step freely (fixed steps can be checked, stopped and resumed), an AI score on every run (it costs quota, and validation already checks each requirement), and Warp's file format as ours. An import or export can follow if the format is widely used.
+
 ## 6. Main agent
 
 - **Chosen by the owner in onboarding** (section 11.2) and changeable later. A CLI qualifies if it passed M0, its settings can be locked, and it can load
@@ -657,7 +672,7 @@ Owner's decision, draft 59. Working prototype: [editor.html](editor.html).
 | M4a | Main agent, its choice in onboarding, in-app chat, approvals, the button from an explanation to a PR | A pipeline is created, run and stopped by chat; an instruction hidden in a log can't stop, change or answer anything **through our control tools**, and can start only what the owner marked "chat can start it"; the text of a stranger's event or of an untrusted run never reaches a normal conversation; crash rows 40 and 78 pass for chat, and 75 (with a turn of the main agent), 76 and 77; a normal conversation writes an issue with `gh` and one with `glab`, each with the main agent's own login, and a closed conversation has neither tool nor login |
 | M4b | Telegram and Slack | A question is answered and a chat continued from the phone; crash row 64 passes with two channels |
 | M5 | Email in and out | An email starts a run; a question is answered from an email link |
-| M6 | The learner of section 5.9, the ideas board with "Did it help?", knowledge tools for agents outside the app, automatic backups, a page for backups with the command to restore, a page for going live, key rotation, long-run tests | A restore on another machine is tested end to end; the learner suggests a useful lesson from a week of runs, and nothing from one project shows up in another; an idea found by a pipeline on a schedule is approved, built by a pipeline the owner picks, and its effect is shown |
+| M6 | The learner of section 5.9, the ideas board with "Did it help?", knowledge tools for agents outside the app, automatic backups, a page for backups with the command to restore, a page for going live, key rotation, long-run tests, measuring and trying pipelines (section 5.11) | A restore on another machine is tested end to end; the learner suggests a useful lesson from a week of runs, and nothing from one project shows up in another; an idea found by a pipeline on a schedule is approved, built by a pipeline the owner picks, and its effect is shown; a changed pipeline is tried on five old tasks and compared with the one in use, without publishing anything |
 | Later: M7, M8, M9 | Team, company, separated teams (section 15) | Section 15 |
 | Later: C1, C2, C3 | Remote workers, machines on demand, Kubernetes (section 16) | Section 16 |
 
@@ -701,6 +716,7 @@ Decided by the lead, where reviewers differed or the owner's wishes weighed more
 - 2026-12-27: the code has layers with defined modules and interfaces. One library is shared by server, CLI and UI, so that web, phone and desktop can be different presentations of the same code (LAYERS.md).
 - 2026-12-29: Runvo also comes as a desktop app (`apps/desktop`). It only starts Runvo and shows its pages: the server and the web app alone keep every feature, on a computer or in the cloud (section 16.4). Nothing may need the desktop app, localhost or a local file.
 - 2026-12-29: the chat with the main agent (section 6) is built now, before Slack and OpenCode: first the page, then its control tools, then Telegram.
+- 2026-12-31: Runvo measures its pipelines and can try a change on old tasks; pipeline files can come from the repository, used only after the owner approved them (section 5.11).
 
 ## 15. Later: a company with several users
 

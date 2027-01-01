@@ -140,7 +140,17 @@ test.each([360, 1400])(
             return out({
               items: [],
               recent: finished
-                ? [{ id: "idea-check", name: "Build", run, expiresAt: Date.now() + 300_000 }]
+                ? [
+                    {
+                      id: "idea-check",
+                      name: "Build",
+                      project,
+                      pipeline,
+                      at: Date.now(),
+                      run,
+                      expiresAt: Date.now() + 300_000,
+                    },
+                  ]
                 : [],
             });
           case "/api/start.get":

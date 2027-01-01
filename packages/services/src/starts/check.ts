@@ -224,7 +224,7 @@ export function stopCheckingStart(
   clock: Clock,
   row: Row<"start_requests">,
   problem: string,
-  stoppedBy?: string,
+  { stoppedBy, endNow }: { stoppedBy?: string; endNow?: boolean } = {},
 ): void {
   if (row.checkStopping) return;
   const stopping = row.state === "checking" && row.checkExecution !== undefined;
@@ -233,7 +233,7 @@ export function stopCheckingStart(
     problem,
     stoppedBy,
     checkStopping: true,
-    ...(stopping && !stoppedBy
+    ...(stopping && !endNow
       ? { reason: "Stopping.", reasonSince: clock.now() }
       : { state: "refused" as const, checkEndedAt: clock.now(), textConfirmed: undefined }),
   });
@@ -247,13 +247,17 @@ export function stopCheckingStart(
     );
   if (stopping)
     tx.jobs.wake({ key: `check_start:${row.id}`, job: { do: "check_start", start: row.id } });
-  if (stoppedBy)
+  if (endNow)
     recordScheduleStartResult(tx, clock.now(), row, { outcome: "failed", reason: problem });
   changed(tx, clock.now(), "triggers");
   runStartChanged(tx, clock, row);
 }
 
-export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId): void {
+export function stopCheckingStarts(
+  tx: Tx,
+  clock: Clock,
+  { pipeline, stoppedBy }: { pipeline?: PipelineId; stoppedBy?: string },
+): void {
   const rows = tx.table("start_requests").find({ pipeline });
   for (const row of rows)
     if (
@@ -261,7 +265,9 @@ export function stopCheckingStarts(tx: Tx, clock: Clock, pipeline?: PipelineId):
       row.state === "pending" ||
       (row.state === "held" && (!pipeline || row.httpTrigger || row.runTrigger))
     )
-      stopCheckingStart(tx, clock, row, pipeline ? "The pipeline was deleted." : "Stopped.");
+      stopCheckingStart(tx, clock, row, pipeline ? "The pipeline was deleted." : "Stopped.", {
+        stoppedBy,
+      });
 }
 
 function checkOwner(

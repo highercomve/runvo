@@ -615,7 +615,7 @@ export const makePipelines: Make<Pipelines> = ({ store, clock, agents, vault }, 
         tx.table("pipelines").replace(row, { ...row, removedAt: clock.now() });
         tx.table("settings").remove(savedInputsKey(id));
         removeSchedulesForPipeline(tx, id, clock.now());
-        stopCheckingStarts(tx, clock, id);
+        stopCheckingStarts(tx, clock, { pipeline: id });
         tx.table("audit").add({
           id: clock.newId(),
           at: clock.now(),

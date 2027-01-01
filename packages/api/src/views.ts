@@ -579,6 +579,9 @@ export interface Outputs {
     recent?: ({
       id: string;
       name: string;
+      project: c.ProjectId;
+      pipeline: c.PipelineId;
+      at: c.Time;
       expiresAt: c.Time;
     } & ({ run: c.RunId } | { stoppedBy: string } | { problem: string }))[];
   };

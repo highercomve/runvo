@@ -75,8 +75,16 @@ for attempt in {1..20}; do
   if ts version >/dev/null 2>&1 && compose exec -T runvo-hooks test -S /tmp/hooks.sock; then break; fi
   sleep 1
 done
-state="$(ts status --peers=false --json)" || die "Tailscale is unavailable. Run ./hooks on to try again."
+# Right after its start Tailscale doesn't know yet whether it is signed in.
+for attempt in {1..30}; do
+  state="$(ts status --peers=false --json)" || die "Tailscale is unavailable. Run ./hooks on to try again."
+  printf '%s\n' "$state" | grep -Eq '"BackendState":[[:space:]]*"(NoState|Starting)"' || break
+  sleep 1
+done
 if ! printf '%s\n' "$state" | grep -Eq '"BackendState":[[:space:]]*"Running"'; then
+  if printf '%s\n' "$state" | grep -Eq '"BackendState":[[:space:]]*"(NoState|Starting)"'; then
+    die "Tailscale is still starting. Run ./hooks on to try again."
+  fi
   [ "$action" = on ] || die "Tailscale needs to sign in again. Run ./hooks on."
   echo "Open the link below and add runvo-hooks to your own Tailscale account."
   echo "Afterwards turn off key expiry for runvo-hooks in the Tailscale admin console, or it stops after some months."

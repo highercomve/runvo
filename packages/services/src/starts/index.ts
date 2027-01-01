@@ -142,15 +142,18 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
             !visible(tx, who, row)
           )
             continue;
-          const common = { id: row.id, name: pipe.name };
+          const at = requestedAt(row);
+          const common = {
+            id: row.id,
+            name: pipe.name,
+            project: pipe.project,
+            pipeline: pipe.id,
+            at,
+          };
           if (row.state === "checking" || row.state === "pending") {
-            const at = requestedAt(row);
             const restartAt = previous ? tx.table("runs").get(previous)?.begin : undefined;
             items.push({
               ...common,
-              project: pipe.project,
-              pipeline: pipe.id,
-              at,
               startedBy: row.keyName ? `Key ${row.keyName}` : formatStartedBy(tx, row.by, at),
               ...(previous && { restartOf: previous }),
               ...(restartAt !== undefined && { restartAt }),
@@ -158,12 +161,12 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
               since: row.reasonSince ?? at,
               ...(row.checkStopping && { stopping: true }),
             });
-          } else if (finished.length < 5 && row.checkEndedAt !== undefined) {
+          } else if (row.checkEndedAt !== undefined) {
             const outcome = { ...common, expiresAt: row.checkEndedAt + RECENT_MS };
             if (row.run) finished.push({ ...outcome, run: row.run });
             else if (row.stoppedBy) finished.push({ ...outcome, stoppedBy: row.stoppedBy });
             else if (row.problem) finished.push({ ...outcome, problem: row.problem });
-          } else break;
+          }
         }
         return {
           items,
@@ -182,7 +185,10 @@ export const makeStarts: Make<Starts> = (ports, all) => ({
       if (row.state !== "checking" && row.state !== "pending")
         return refuse("changed_meanwhile", "This start is no longer waiting.");
       const name = formatStartedBy(tx, who.actor, ports.clock.now());
-      stopCheckingStart(tx, ports.clock, row, `Stopped by ${name}.`, name);
+      stopCheckingStart(tx, ports.clock, row, `Stopped by ${name}.`, {
+        stoppedBy: name,
+        endNow: true,
+      });
       return ok(null);
     });
   },

@@ -20,6 +20,17 @@ const cases = [
   "a late restart response",
 ] as const;
 
+const regressionTitles = {
+  T1: "Home distinguishes waiting starts of two pipelines with the same name",
+  T2: "Home shows when each stopped start was requested",
+  T3: "A long list of starts leaves room for the rest of Home",
+  T4: "A stop result is visible above the waiting rows and names the original time",
+  T6: "Project distinguishes waiting starts of two pipelines with the same name",
+  T7: "A surviving start keeps its displayed time across a stop and reload",
+  T8: "Focus returns to the list when another tab stops the focused start",
+  T9: "Pipeline shows when each stopped start was requested",
+} as const;
+
 const findings = {
   T1: "A stopped start is shown after reload with an ahead device clock",
   T2: "Starts in the same second have different visible times",
@@ -40,16 +51,32 @@ test.each([
     title: `a waiting start is visible during a lost reply in ${place}`,
     place,
   })),
-  ...Object.entries(findings).map(([place, title]) => ({ title: `${place} ${title}`, place })),
+  ...Object.entries(findings).map(([place, title]) => ({
+    title: `${place === "T11" || place === "T12" ? "" : "Earlier "}${place} ${title}`,
+    place,
+  })),
+  ...Object.entries(regressionTitles).map(([id, title]) => ({
+    title: `${id} ${title}`,
+    place: `new ${id}`,
+  })),
+  { title: "T8 Focus stays on a Stop while Stop everything fences it", place: "T8 fence" },
 ])(
   "$title",
   async ({ place }) => {
+    const duplicates = ["new T1", "new T6"].includes(place);
+    const crowded = ["new T3", "new T4"].includes(place);
+    const recentTimes = ["new T2", "new T9"].includes(place);
+    const fence = place === "T8 fence";
+    const remoteStop = ["new T7", "new T8"].includes(place) || fence;
+    const onHome = ["new T1", "new T2", "new T3"].includes(place) || fence;
+    const otherPipeline = "01900000-0000-7000-8000-000000000007";
     const wraps = ["T3", "T5", "T8"].includes(place);
-    const two = ["T2", "T7", "T9", "T10"].includes(place);
+    const two = ["T2", "T7", "T9", "T10", "new T7", "new T8"].includes(place) || duplicates;
     const skew = ["T1", "T6", "T7", "T11"].includes(place);
-    const name = wraps
-      ? "SnowdropTrailPreviewForNorthernOrchardWinterPrintEditionAndAccessibleLargePrintMaps"
-      : "Build";
+    const name =
+      wraps || place === "new T3"
+        ? "SnowdropTrailPreviewForNorthernOrchardWinterPrintEditionAndAccessibleLargePrintMaps"
+        : "Build";
     const phone = { width: 390, height: 560 };
     const serverTime = Date.now() - (skew ? 2 * 86400_000 : 0);
     const committed = Promise.withResolvers<void>();
@@ -68,6 +95,8 @@ test.each([
     const original = "01900000-0000-7000-8000-000000000004";
     let state: "empty" | "waiting" | "started" | "stopped" = "empty";
     let stopped: unknown;
+    let stopping = false;
+    const fenced = Promise.withResolvers<void>();
     let starts = 0;
     let number = 0;
     const tell = () => {
@@ -172,6 +201,14 @@ test.each([
             tell();
             return ok(null);
           }
+          case "/api/system.stop_everything":
+            stopping = true;
+            tell();
+            void fenced.promise.then(() => {
+              state = "stopped";
+              tell();
+            });
+            return ok(null);
           case "/api/start.waiting": {
             const input = JSON.parse(url.searchParams.get("input") ?? "{}");
             if (restarting && place !== "T12" && input.restartOf !== original)
@@ -192,30 +229,76 @@ test.each([
             return ok({
               serverTime,
               items: [
-                ...(state === "waiting" ? [first] : []),
+                ...(state === "waiting" ? [{ ...first, ...(stopping && { stopping: true }) }] : []),
+                ...(crowded && ["waiting", "stopped"].includes(state)
+                  ? Array.from({ length: 8 }, (_, i) => ({
+                      ...first,
+                      id: `extra-${i}`,
+                      at: 10_000 + i * 1000,
+                      since: 10_000 + i * 1000,
+                    }))
+                  : []),
                 ...(two && (state === "waiting" || state === "stopped")
                   ? [
                       {
                         ...first,
                         id: "other-start",
-                        ...(place !== "T10" && { at: 1202, since: 1202 }),
+                        ...(duplicates
+                          ? { pipeline: otherPipeline }
+                          : place !== "T10" && { at: 1202, since: 1202 }),
                       },
                     ]
                   : []),
               ],
               recent:
                 state === "started"
-                  ? [{ id: "saved-start", name: "Build", run, expiresAt: serverTime + 300_000 }]
+                  ? [
+                      {
+                        id: "saved-start",
+                        name: "Build",
+                        project,
+                        pipeline,
+                        at: first.at,
+                        run,
+                        expiresAt: serverTime + 300_000,
+                      },
+                    ]
                   : state === "stopped"
                     ? [
                         {
                           id: "saved-start",
                           name: "Build",
+                          at: first.at,
+                          project,
+                          pipeline,
                           stoppedBy: "Owner",
                           expiresAt: serverTime + 300_000,
                         },
+                        ...(recentTimes
+                          ? [
+                              {
+                                id: "earlier",
+                                name: "Build",
+                                at: 502,
+                                project,
+                                pipeline,
+                                stoppedBy: "Owner",
+                                expiresAt: serverTime + 300_000,
+                              },
+                            ]
+                          : []),
                       ]
-                    : [],
+                    : place === "new T3"
+                      ? Array.from({ length: 5 }, (_, i) => ({
+                          id: `recent-${i}`,
+                          name,
+                          at: 100 + i,
+                          project,
+                          pipeline,
+                          stoppedBy: "Owner",
+                          expiresAt: serverTime + 300_000,
+                        }))
+                      : [],
             });
           }
           case "/api/live": {
@@ -244,7 +327,9 @@ test.each([
     });
     const browser = await chromium.launch();
     try {
-      const context = await browser.newContext(wraps || place === "T4" ? { viewport: phone } : {});
+      const context = await browser.newContext(
+        wraps || place === "T4" || place === "new T3" ? { viewport: phone } : {},
+      );
       const page = await context.newPage();
       const other =
         place === "a reload" || longCheck || lateReply || place === "T4" || place === "T11"
@@ -255,9 +340,9 @@ test.each([
       await page.goto(address);
       if (other !== page) {
         const otherPath =
-          place === "T3"
+          place === "T3" || onHome
             ? "/"
-            : fromProject || place === "T8" || place === "T12"
+            : fromProject || place === "T8" || place === "T12" || place === "new T6"
               ? `/projects/${project}`
               : undefined;
         await other.goto(otherPath ? new URL(otherPath, server.url).href : address);
@@ -287,7 +372,92 @@ test.each([
       }
       const waiting = other.getByRole("region", { name: "Starts waiting" });
       const rows = waiting.getByRole("listitem").filter({ hasText: reason });
+      if (place === "new T3") {
+        await pageExpect(waiting).toBeVisible();
+        expect((await waiting.boundingBox())?.height).toBeLessThan(phone.height);
+        await pageExpect(rows).toHaveCount(1);
+        await waiting.getByRole("button", { name: "Show all 9 waiting starts" }).click();
+        await pageExpect(rows).toHaveCount(9);
+        await waiting.getByRole("button", { name: "Show fewer waiting starts" }).click();
+        await pageExpect(rows).toHaveCount(1);
+        await waiting.getByRole("button", { name: "Show all 5 recent starts" }).click();
+        await pageExpect(waiting.getByText("Stopped by Owner.")).toHaveCount(5);
+        return;
+      }
+      if (place === "new T4") {
+        const first = rows.first();
+        const time = await first.locator("time").textContent();
+        await first.getByRole("button", { name: /^Stop / }).click();
+        const notice = waiting.getByText("Stopped by Owner.");
+        await pageExpect(notice).toBeInViewport();
+        await pageExpect(
+          waiting.getByRole("listitem").filter({ hasText: "Stopped by Owner." }).locator("time"),
+        ).toHaveText(time ?? "");
+        return;
+      }
+      if (recentTimes) {
+        await rows
+          .first()
+          .getByRole("button", { name: /^Stop / })
+          .click();
+        const recent = other.getByRole("region", { name: "Recent starts" });
+        await pageExpect(recent.locator("time")).toHaveCount(2);
+        const times = await recent
+          .locator("time")
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("datetime")));
+        expect(times).toEqual([1101, 502].map((at) => new Date(at).toISOString()));
+        expect(new Set(await recent.locator("time").allTextContents()).size).toBe(2);
+        return;
+      }
       await pageExpect(rows).toHaveCount(two ? 2 : 1, { timeout: 3000 });
+      if (duplicates) {
+        const labels = await rows
+          .getByRole("button", { name: /^Stop / })
+          .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+        expect(new Set(labels).size).toBe(2);
+        await pageExpect(rows.first().getByRole("link", { name: /Build/ })).toHaveAttribute(
+          "href",
+          path,
+        );
+        await pageExpect(rows.last().getByRole("link", { name: /Build/ })).toHaveAttribute(
+          "href",
+          `/projects/${project}/pipelines/${otherPipeline}`,
+        );
+        return;
+      }
+      if (remoteStop) {
+        const first = page.getByRole("button", { name: /^Stop Build / }).first();
+        const time = await rows.last().locator("time").textContent();
+        await first.focus();
+        await pageExpect(first).toBeFocused();
+        if (fence) {
+          await other.getByRole("button", { name: "Stop everything", exact: true }).click();
+          await other.getByRole("button", { name: "Yes, stop everything" }).click();
+          await pageExpect(first).toBeDisabled();
+          await pageExpect(first).toBeFocused();
+          fenced.resolve();
+          await pageExpect(page.getByRole("heading", { name: "Recent starts" })).toBeFocused();
+          return;
+        } else {
+          await other
+            .getByRole("button", { name: /^Stop Build / })
+            .first()
+            .click();
+        }
+        if (place === "new T8") {
+          await pageExpect(page.getByRole("heading", { name: "Starts waiting" })).toBeFocused();
+          await page.keyboard.press("Tab");
+          await pageExpect(page.getByRole("button", { name: /^Stop Build / })).toBeFocused();
+        } else {
+          await page.reload();
+          const card = page.getByRole("region", { name: "Starts waiting" });
+          const survivor = card.getByRole("listitem").filter({ hasText: reason });
+          await pageExpect(survivor.locator("time")).toHaveText(time ?? "");
+          await pageExpect(card.getByText("Stopped by Owner.")).toBeVisible();
+          await pageExpect(card.locator('time[datetime="1970-01-01T00:00:01.101Z"]')).toBeVisible();
+        }
+        return;
+      }
       await pageExpect(rows.first().getByText(reason, { exact: true })).toBeVisible();
       const stop = rows.first().getByRole("button", { name: /^Stop( |$)/ });
       await pageExpect(stop).toBeVisible();
@@ -334,7 +504,7 @@ test.each([
         await stop.focus();
         await other.keyboard.press("Enter");
         if (place === "T9") {
-          await pageExpect(waiting.getByRole("heading")).toBeFocused();
+          await pageExpect(waiting.getByRole("heading", { name: "Starts waiting" })).toBeFocused();
           await pageExpect(rows).toHaveCount(1);
         }
         if (skew) {

@@ -21,6 +21,7 @@ import { freeUpSpace, spaceToFree } from "../retention";
 import { stopCheckingStarts } from "../starts/check";
 import { endToolCheck } from "../tools";
 import { toolImageCheckPrefix } from "../tools/definitions";
+import { formatStartedBy } from "../triggers";
 import { aboutRunvo } from "./about";
 import {
   type BackupRuntimeOptions,
@@ -496,7 +497,7 @@ export const makeSystem: Make<System> = (
         const chat = all().chat.stopAll(tx);
         chatStopped = chat.length > 0;
         stopLearning(tx, clock, "Learning was stopped.");
-        stopCheckingStarts(tx, clock);
+        stopCheckingStarts(tx, clock, { stoppedBy: formatStartedBy(tx, who.actor, now) });
         const earlier = tx.table("settings").get(STOP_ALL_KEY)?.value as StopAllRecord | undefined;
         const signIns = new Set([
           ...(earlier?.signIns ?? []),
