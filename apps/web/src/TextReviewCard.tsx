@@ -40,11 +40,10 @@ export function TextReviewCard({
     const previous = summary.current;
     summary.current = item;
     if (
-      !item.checking &&
-      (previous.checking ||
-        previous.checkRound !== item.checkRound ||
-        previous.reason !== item.reason ||
-        previous.outside !== item.outside)
+      previous.checking !== item.checking ||
+      previous.checkRound !== item.checkRound ||
+      previous.reason !== item.reason ||
+      previous.outside !== item.outside
     ) {
       setRequest((current) => current && { refresh: false });
     }
@@ -209,7 +208,7 @@ export function TextReviewCard({
             </>
           ) : item.checking ? (
             <p role="status" className="text-sm">
-              Runvo is checking the repository.
+              {showHiddenChars(item.reason ?? "Runvo is checking the repository.")}
             </p>
           ) : loadProblem ? (
             <p role="status" className="text-sm">
@@ -226,13 +225,11 @@ export function TextReviewCard({
               >
                 {view.outside ? "Run it" : "I wrote this. Start it"}
               </button>
-            ) : !view?.blocked ? (
+            ) : !view?.blocked && !item.checking && !view?.checking ? (
               <button
                 className={button}
                 type="button"
-                disabled={
-                  busy || loading || item.checking || view?.checking || (!view && !loadProblem)
-                }
+                disabled={busy || loading || (!view && !loadProblem)}
                 onClick={() => {
                   setNotice(undefined);
                   refresh(true);

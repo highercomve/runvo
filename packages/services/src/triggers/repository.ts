@@ -692,7 +692,7 @@ export function makeRepositoryHooks(
       });
     },
 
-    async recheckTextStart(start: string): Promise<Result<null>> {
+    async recheckTextStart(start: string): Promise<Result<{ limitedUntil?: number }>> {
       const loaded = store.read((tx) => {
         const row = tx.table("start_requests").get(start);
         const found = row?.httpTrigger && active(tx, row.httpTrigger);
@@ -724,7 +724,14 @@ export function makeRepositoryHooks(
         );
       const kind = providerOfStart(start);
       const { credentials, repository, delivery, expected } = loaded;
-      const { facts, unavailable } = await readFacts(kind, credentials, repository, delivery, true);
+      const { facts, unavailable, limitedUntil } = await readFacts(
+        kind,
+        credentials,
+        repository,
+        delivery,
+        true,
+      );
+      if (limitedUntil !== undefined) return ok({ limitedUntil });
       if (unavailable || !facts)
         return refuse(
           "unavailable",
@@ -760,7 +767,7 @@ export function makeRepositoryHooks(
         const connection = configured(tx, kind, credentials.name);
         return connection?.on &&
           expected.snapshot === JSON.stringify([connection.id, connection.version, snapshot])
-          ? ok(null)
+          ? ok({})
           : refuse("changed_meanwhile", "The event changed during the code check. Read it again.");
       });
     },
@@ -834,6 +841,14 @@ export function makeRepositoryHooks(
             problem: event.problem ?? "There is no event to start from.",
           });
         const delivery: RepositoryDelivery = JSON.parse(event.payload);
+        if (review && row.state === "checking" && row.reason === GITHUB_LIMIT)
+          return ok({
+            ...reviewSummary(row, found.pipeline),
+            repository: delivery.event.repository.url,
+            original: originalOf(delivery.event),
+            pipelineVersion: saved.version,
+            texts: [],
+          });
         const details = compareSettings(tx, kind, found.trigger, delivery, saved);
         if (!details)
           return finish({
@@ -1021,6 +1036,7 @@ export function makeRepositoryHooks(
             ...current,
             githubPaused: undefined,
             ...(push && pull && { pull }),
+            ...("reason" in patch && patch.reason !== current.reason && { reasonSince: now }),
             ...patch,
           });
           changed(tx, now, "triggers");
@@ -1028,8 +1044,12 @@ export function makeRepositoryHooks(
         };
         if (review && reviewing && !isOwner(tx, review.who, reviewing))
           return refuse("not_allowed", "Answer this event in the app.");
-        if (review && current.state === "checking" && current.textConfirmed)
-          return ok(card("Runvo is checking the repository."));
+        if (
+          review &&
+          current.state === "checking" &&
+          (current.textConfirmed || current.reason === GITHUB_LIMIT)
+        )
+          return ok(card(current.reason ?? "Runvo is checking the repository."));
         if (current.at + KEEP <= now)
           return finish({ state: "refused", problem: "This event expired." });
         if (
@@ -1109,7 +1129,9 @@ export function makeRepositoryHooks(
           }
           return finish({ state: "held", reason, githubPaused: true });
         };
-        if (limitedUntil !== undefined && !review && !loaded.paused) {
+        if (limitedUntil !== undefined && review)
+          return finish({ reason: "GitHub’s request limit is reached. Try again later." });
+        if (limitedUntil !== undefined && !loaded.paused) {
           tx.jobs.add({
             key: `github_retry:${start}`,
             notBefore: limitedUntil,
@@ -1543,6 +1565,7 @@ export function makeRepositoryHooks(
                 untapped: undefined,
                 version: loaded.saved.version,
                 reason,
+                reasonSince: now,
                 problem: undefined,
                 repo: repo.value.url,
                 ref,
@@ -1625,6 +1648,7 @@ export function makeRepositoryHooks(
             ...current,
             state: "pending" as const,
             version: loaded.saved.version,
+            ...(target && !target.step && !target.button && { restartOf: target.run }),
             outsideApproved: true as const,
             githubTapped: true as const,
             githubRevision: revision,
@@ -1768,6 +1792,7 @@ export function makeRepositoryHooks(
                   state: "checking",
                   version: loaded.saved.version,
                   reason: "Runvo is checking the repository.",
+                  reasonSince: now,
                   problem: undefined,
                   httpPaused: undefined,
                   githubPaused: undefined,

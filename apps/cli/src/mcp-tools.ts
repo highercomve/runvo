@@ -332,8 +332,14 @@ export function externalTools(
       },
     ),
     tool(
+      "list_waiting_starts",
+      "List starts still being checked before starting another run. Filter by project or pipeline.",
+      inputs["start.waiting"].omit({ recent: true }),
+      (c, args) => c.call("start.waiting", args),
+    ),
+    tool(
       "list_runs",
-      "List runs, newest first. The title says what a run is about, and words is the last line of a failed script. Filter by project, pipeline, or state. Pass next for the next page." +
+      "List runs, newest first. The title says what a run is about, and words is the last line of a failed script. Filter by project, pipeline, or state. Pass next for the next page. For starts still being checked, use list_waiting_starts." +
         continuation,
       inputs["run.list"].extend(offsetField),
       async (c, { offset, ...args }) => {

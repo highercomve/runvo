@@ -9,6 +9,7 @@ import {
   type TimerApi,
   words,
 } from "@runvo/screens";
+import { Link } from "@tanstack/react-router";
 import {
   createContext,
   Fragment,
@@ -635,60 +636,60 @@ export function breakableName(text: string): ReactNode {
   });
 }
 
-/** Asks until the check of the code is over. Offline it goes on asking. */
+const canOpenStart = (pressedAt: number) => Date.now() - pressedAt <= 30_000;
+
+/** Follows starts made on this page. The waiting list shows starts from any page. */
 export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => void) {
-  const [checkingId, setCheckingId] = useState<string | undefined>(undefined);
-  const [pendingId, setPendingId] = useState<string | undefined>(undefined);
+  const [run, setRun] = useState<c.RunId>();
+  const [check, setCheck] = useState<{ id: string; pressedAt: number }>();
   const [offline, setOffline] = useState(false);
-  const [reason, setReason] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    if (!checkingId) return;
+    if (!check) return;
+    const { id, pressedAt } = check;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
-      const answer = await client.call("start.get", { id: checkingId });
+      const answer = await client.call("start.get", { id });
       if (!active) return;
       const lost = !answer.ok && answer.problems[0]?.code === "unavailable";
       setOffline(lost);
       if (lost || (answer.ok && answer.value.state === "checking")) {
-        setReason(answer.ok ? answer.value.reason : undefined);
         timer = setTimeout(() => void poll(), 1000);
         return;
       }
-      setCheckingId(undefined);
-      setPendingId(undefined);
-      setReason(undefined);
+      setCheck(undefined);
       if (!answer.ok) setError(answer.problems[0]?.text ?? "Could not check the code.");
-      else if (answer.value.run) onStarted(answer.value.run);
-      else setError(answer.value.problem ?? "Could not start this run.");
+      else if (answer.value.run) {
+        if (canOpenStart(pressedAt)) onStarted(answer.value.run);
+      } else if (!answer.value.stoppedBy)
+        setError(answer.value.problem ?? "Could not start this run.");
     };
     void poll();
     return () => {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [client, checkingId, onStarted]);
+  }, [client, check, onStarted]);
 
   return {
-    checking: checkingId !== undefined,
-    waitingStopped: pendingId !== undefined && checkingId === undefined,
+    checking: check !== undefined,
     offline,
-    reason,
     error,
-    start(id: string) {
+    run,
+    started(id: c.RunId, pressedAt: number) {
+      if (canOpenStart(pressedAt)) onStarted(id);
+      else setRun(id);
+    },
+    start(id: string, pressedAt = Date.now()) {
       setError(undefined);
       setOffline(false);
-      setPendingId(id);
-      setCheckingId(id);
+      setCheck({ id, pressedAt });
     },
-    stop() {
-      setCheckingId(undefined);
+    stopFollowing() {
+      setCheck(undefined);
       setOffline(false);
-    },
-    lookAgain() {
-      if (pendingId) setCheckingId(pendingId);
     },
     clearError() {
       setError(undefined);
@@ -697,22 +698,18 @@ export function useStartChecking(client: Client, onStarted: (runId: c.RunId) => 
 }
 
 export function CheckingBanner({
+  run,
   checking,
   offline,
-  reason,
-  waitingStopped,
   error,
   action,
-  onStop,
   onRetry,
 }: {
+  run?: c.RunId;
   checking: boolean;
   offline: boolean;
-  reason?: string;
-  waitingStopped?: boolean;
   error?: string;
   action?: ReactNode;
-  onStop: () => void;
   onRetry: () => void;
 }) {
   return (
@@ -727,26 +724,13 @@ export function CheckingBanner({
             color: offline ? "var(--asks-ink)" : "var(--busy)",
           }}
         >
-          <span>
-            {offline
-              ? "Checking the code… Offline, still trying."
-              : reason
-                ? `Checking the code… ${showHiddenChars(reason)}`
-                : "Checking the code…"}
-          </span>
-          <button type="button" className="btn text-xs py-1 px-2.5" onClick={onStop}>
-            Stop waiting
-          </button>
+          {offline ? "Checking the code… Offline, still trying." : "Checking the code…"}
         </div>
       ) : null}
-      {waitingStopped ? (
-        <div
-          role="status"
-          className="rounded-lg border px-3 py-2 text-sm"
-          style={{ backgroundColor: "var(--asks-soft)", borderColor: "var(--asks)" }}
-        >
-          Runvo keeps checking. The run may still start.
-        </div>
+      {run ? (
+        <Link to="/runs/$runId" params={{ runId: run }} className="underline">
+          Open run
+        </Link>
       ) : null}
       {error ? (
         <div

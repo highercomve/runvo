@@ -44,6 +44,7 @@ import { StartedWith } from "./StartedWith";
 import { StepInDoubt } from "./StepInDoubt";
 import { StepTabs } from "./StepTabs";
 import { useScreen, useWatch, useWatched } from "./useScreen";
+import { confirmWaitingStart, WaitingStarts } from "./WaitingStarts";
 
 const ROW_HEIGHT = 20;
 const OVERSCAN = 20;
@@ -755,6 +756,7 @@ export function RunPage({
 }) {
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const restartPressedAt = useRef(0);
   const onOpenRunRef = useRef(onOpenRun);
   onOpenRunRef.current = onOpenRun;
   const stepPanelRef = useRef<HTMLElement>(null);
@@ -767,8 +769,9 @@ export function RunPage({
   const { screen, state } = useScreen(
     () =>
       openRunView(client, device, runId, {
-        onNewRun: (newRunId) => onOpenRunRef.current?.(newRunId),
-        onChecking: (id) => restartCheck.start(id),
+        onNewRun: (id) => restartCheck.started(id, restartPressedAt.current),
+        onChecking: (id) => restartCheck.start(id, restartPressedAt.current),
+        confirmWaiting: confirmWaitingStart,
         onReview,
         onBusy: setBusy,
         onStopping: setStopping,
@@ -884,6 +887,7 @@ export function RunPage({
   const pressButton = (b: c.Button, el: HTMLButtonElement) => {
     lastTargetRef.current = b.step ? "step" : "run";
     lastButtonRef.current = el;
+    if (b.name === "restart_run") restartPressedAt.current = Date.now();
     screen?.press(b, run.basis);
   };
 
@@ -988,7 +992,7 @@ export function RunPage({
                   key={button.name}
                   button={button}
                   compiled={run.compiled}
-                  disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
+                  disabled={isStopButton(button) ? stopping : busy}
                   onPress={pressButton}
                 />
               ))}
@@ -996,6 +1000,13 @@ export function RunPage({
           ) : null}
         </div>
 
+        <CheckingBanner
+          run={restartCheck.run}
+          checking={restartCheck.checking}
+          offline={restartCheck.offline}
+          error={restartCheck.error}
+          onRetry={() => restartCheck.clearError()}
+        />
         {run.outsideReason ? (
           <p className="text-sm break-words">{showHiddenChars(run.outsideReason)}</p>
         ) : null}
@@ -1014,15 +1025,7 @@ export function RunPage({
         <RunRelations run={run} />
         <StartedWith run={run} device={device} />
 
-        <CheckingBanner
-          checking={restartCheck.checking}
-          offline={restartCheck.offline}
-          waitingStopped={restartCheck.waitingStopped}
-          reason={restartCheck.reason}
-          error={restartCheck.error}
-          onStop={() => restartCheck.stop()}
-          onRetry={() => restartCheck.clearError()}
-        />
+        <WaitingStarts client={client} restartOf={runId} />
 
         {decided ? (
           <p ref={decidedRef} tabIndex={-1} role="status" className="text-sm font-semibold">
@@ -1193,7 +1196,7 @@ export function RunPage({
                             stepButtons.some(({ name }) => name === "next_model")) && {
                             label: "Try again",
                           })}
-                        disabled={isStopButton(button) ? stopping : busy || restartCheck.checking}
+                        disabled={isStopButton(button) ? stopping : busy}
                         onPress={pressButton}
                       />
                     ),

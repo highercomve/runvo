@@ -23,6 +23,7 @@ import {
   WaitingForYou,
 } from "./RunCards";
 import { useScreen, useWatch } from "./useScreen";
+import { WaitingStarts } from "./WaitingStarts";
 
 export function HomePage({
   client,
@@ -341,6 +342,7 @@ export function HomePage({
           </p>
         )}
         {state?.updating && <p role="status">Runvo is being updated.</p>}
+        <WaitingStarts client={client} />
         {showGettingStarted && gettingStarted ? (
           <section className="card p-4 sm:p-5 space-y-4" aria-labelledby="getting-started-title">
             <div className="flex flex-wrap items-start justify-between gap-2">

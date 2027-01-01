@@ -9,6 +9,12 @@ function gitFiles(...args: string[]) {
   return git.stdout.toString().split("\0").filter(Boolean);
 }
 
+/** The tests of the pages open the built app. */
+function buildPages(cwd: string) {
+  const build = Bun.spawnSync([process.execPath, "x", "vite", "build", "apps/web"], { cwd });
+  if (build.exitCode !== 0) throw Error(`The web app could not be built.\n${build.stderr}`);
+}
+
 function testRun(cwd: string, files: string[], finding: string) {
   const run = Bun.spawnSync(
     [
@@ -34,25 +40,39 @@ const findings = [
   ),
 ];
 if (findings.length) {
+  const untracked = gitFiles("ls-files", "--others", "--exclude-standard");
   const changed = [
-    ...new Set([
-      ...gitFiles("diff", "--diff-filter=AM", "--name-only", "joined"),
-      ...gitFiles("ls-files", "--others", "--exclude-standard"),
-    ]),
+    ...new Set([...gitFiles("diff", "--diff-filter=AM", "--name-only", "joined"), ...untracked]),
   ].filter((file) => /\.test\.[jt]sx?$/.test(file));
   if (!changed.length)
     throw Error(`${findings.join(", ")}: Add a regression test for each browser repair.`);
   const folder = await mkdtemp(join(tmpdir(), "runvo-regression-"));
   try {
     const baseline = join(folder, "before");
+    const repaired = join(folder, "after");
+    const copyTo = async (to: string, files: string[]) => {
+      for (const file of files) {
+        const destination = join(to, file);
+        await mkdir(dirname(destination), { recursive: true });
+        await copyFile(file, destination);
+      }
+    };
+    // Both are copies: the workspace can only be read, and its built app may be older than the repair.
     await baseCopy("joined", baseline);
-    for (const file of changed) {
-      const destination = join(baseline, file);
-      await mkdir(dirname(destination), { recursive: true });
-      await copyFile(file, destination);
+    await baseCopy("joined", repaired);
+    await copyTo(baseline, changed);
+    await copyTo(repaired, [
+      ...gitFiles("diff", "--no-renames", "--diff-filter=AM", "--name-only", "joined"),
+      ...untracked,
+    ]);
+    for (const file of gitFiles("diff", "--no-renames", "--diff-filter=D", "--name-only", "joined"))
+      await rm(join(repaired, file), { force: true });
+    if (changed.some((file) => file.startsWith("apps/web/"))) {
+      buildPages(baseline);
+      buildPages(repaired);
     }
     for (const finding of findings) {
-      const after = testRun(process.cwd(), changed, finding);
+      const after = testRun(repaired, changed, finding);
       // Counted, since Bun names the passed tests only for people, not for agents. Only tests of this finding run.
       if (after.code !== 0 || !/^\s+[1-9]\d* pass$/m.test(after.log)) {
         throw Error(

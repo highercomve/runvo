@@ -37,6 +37,8 @@ const table: AccessTable = {
   "pipeline.save_inputs": inApp,
   // Triggers and schedules don't come through the Door: they ask `Starts` for their own pipeline.
   "start.now": { ...button, ...bots, cli: "yes" },
+  "start.waiting": read,
+  "start.stop": owner,
   "start.get": { ...read, ...bots },
   "start.held": read,
   "start.release": button,
@@ -210,6 +212,7 @@ const FOR_ANY_KEY: readonly Action[] = [
   "pipeline.list",
   "pipeline.examples",
   "run.list",
+  "start.waiting",
   "person.me",
   "system.status",
   "system.about",
@@ -256,7 +259,7 @@ function can(caller: Caller, action: Action, on: Subject): Verdict {
       ? key.projects.includes(on.project)
         ? "yes"
         : "no"
-      : ["project.list", "pipeline.list", "run.list", "person.me"].includes(action)
+      : ["project.list", "pipeline.list", "run.list", "start.waiting", "person.me"].includes(action)
         ? "yes"
         : "no";
   }

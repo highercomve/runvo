@@ -4,6 +4,7 @@ import { ok } from "@runvo/core";
 import { box } from "./box";
 import { buildDrawing, describeRunsAgain } from "./drawing";
 import type { OpenScreen, RunScreen } from "./interfaces";
+import { withWaitingConfirmation } from "./starts";
 import { words } from "./words";
 
 const needsEyes = (step: api.RunView["steps"][number]) =>
@@ -48,6 +49,7 @@ const isStopButton = (button: c.Button) =>
   button.name === "stop_run" || button.name === "stop_step";
 
 export type RunHooks = {
+  confirmWaiting?: () => boolean;
   onNewRun?: (runId: c.RunId) => void;
   onReview?: (id: string) => void;
   onChecking?: (id: string) => void;
@@ -118,19 +120,27 @@ export function openRunView(
     if (stop) setStopping(true);
     else setBusy(true);
     try {
-      const result = await client.call("run.press", {
-        id: runId,
-        button: button.name,
-        ...(button.step && { step: button.step }),
-        basis,
-        ...(sendAgain !== undefined && { sendAgain }),
-        ...(nextModel && { nextModel }),
-      });
+      const result = await withWaitingConfirmation(
+        (confirmWaiting) =>
+          client.call("run.press", {
+            id: runId,
+            button: button.name,
+            ...(button.step && { step: button.step }),
+            basis,
+            ...(sendAgain !== undefined && { sendAgain }),
+            ...(nextModel && { nextModel }),
+            ...(confirmWaiting !== undefined && { confirmWaiting }),
+          }),
+        button.name === "restart_run" ? hooks?.confirmWaiting : undefined,
+        () => closed,
+      );
+      if (!result) return ok(null);
       if (!result.ok) {
         problems = result.problems;
         update();
         return result;
       }
+      if (closed) return ok(null);
       if (result.value.review) {
         hooks?.onReview?.(result.value.review);
       } else if (result.value.checking) {

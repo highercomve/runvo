@@ -82,6 +82,15 @@ test("MCP negotiates over stdio and a waiting call loses access when its key is 
       problem: "The repository is outside the trusted list.",
       url: `${server.url}/projects/${RUN}/pipelines/${RUN}`,
     });
+    const waiting = {
+      id: "checking",
+      pipeline: RUN,
+      name: "Validate",
+      reason: "Runvo is being updated.",
+    };
+    server.answers["start.waiting"] = () => ({ items: [waiting] });
+    call(43, "list_waiting_starts", { pipeline: RUN });
+    expect(JSON.parse((await receive()).result.content[0].text)).toEqual({ items: [waiting] });
     const progress = [
       { name: "verdict", state: "failed", reason: "exit code 1", words: "main moved." },
       { name: "lint", state: "failed", reason: "exit code 2", continuedAnyway: true },

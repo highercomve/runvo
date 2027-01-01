@@ -79,6 +79,8 @@ export const operationCatalog = {
   "pipeline.examples": read("List example pipelines and their YAML."),
   "pipeline.save_inputs": change("Save or remove a named set of pipeline inputs."),
   "start.now": change("Start a pipeline with inputs."),
+  "start.waiting": read("List starts still being checked."),
+  "start.stop": owner("change", "The owner stops a waiting start in the app.", "/"),
   "start.get": read("Read the status of a start request."),
   "start.held": read("List held starts that can be reviewed."),
   "start.release": remove("Start or discard held requests."),

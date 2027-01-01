@@ -213,6 +213,11 @@ function targetOf(
       return ofPipeline(id as PipelineId);
     case "start.now":
       return ofPipeline(pipeline);
+    case "start.waiting": {
+      const restartOf = fields.get("restartOf") as RunId | undefined;
+      return restartOf ? ofRun(restartOf) : pipeline ? ofPipeline(pipeline) : { project };
+    }
+    case "start.stop":
     case "start.get":
       return ofPipeline(tx.table("start_requests").get(id)?.pipeline);
     case "run.get":
@@ -395,6 +400,7 @@ export function makeDoor(
       action.startsWith("skill.") ||
       action.startsWith("knowledge.") ||
       action === "project.setup_save" ||
+      action === "start.stop" ||
       action === "trigger.text_review" ||
       action === "trigger.decide_text" ||
       action === "pipeline.proposals" ||

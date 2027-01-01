@@ -94,6 +94,7 @@ export {
   type SchedulesState,
 } from "./schedules";
 export { openSetup, setupEndingLabels, setupInventory, setupLabels, setupWork } from "./setup";
+export { openWaitingStarts, withWaitingConfirmation } from "./starts";
 export {
   type BufferLine,
   extractLinksFromBufferLines,

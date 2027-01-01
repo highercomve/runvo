@@ -72,6 +72,8 @@ export interface Pipelines extends Handles<"pipeline"> {
   ): c.Result<{ compiled: c.Compiled; version: number; images: string[] }>;
 }
 export type StartRequest = {
+  confirmWaiting?: boolean;
+  keyName?: string;
   restartOf?: c.RunId;
   idea?: c.KnowledgeId;
   eventCheckout?: { repo: string; commit?: string; repositoryId: c.ProviderId };
@@ -234,7 +236,7 @@ export interface Triggers extends Handles<"trigger"> {
   ): Promise<string | undefined>;
   /** Both repository providers use the existing dispatch and expiry jobs. */
   dispatchGitHub(start: string): Promise<void>;
-  recheckTextStart(start: string): Promise<c.Result<null>>;
+  recheckTextStart(start: string): Promise<c.Result<{ limitedUntil?: number }>>;
   expireGitHub(start: string): void;
   expireHttp(start: string): void;
 }

@@ -22,6 +22,7 @@ import {
   WaitingForYou,
 } from "./RunCards";
 import { useScreen, useWatch, useWatched } from "./useScreen";
+import { WaitingStarts } from "./WaitingStarts";
 
 function TrustedReposSection({ client, projectId }: { client: Client; projectId: c.ProjectId }) {
   const { screen, state } = useScreen(
@@ -404,6 +405,7 @@ export function ProjectPage({
           </section>
         )}
         <ProjectPauseBanner client={client} projectId={projectId} />
+        <WaitingStarts client={client} project={projectId} />
 
         {showPauseForm && !projectPause ? (
           <form
