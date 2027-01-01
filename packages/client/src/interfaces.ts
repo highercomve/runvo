@@ -3,12 +3,12 @@
 import type { ChatFile, LiveEvent, Operations, Topic } from "@runvo/api";
 import type * as c from "@runvo/core";
 
+export type StreamItem = { number: number; data: string; checkpoint?: number };
+
 /**
  * What differs between a browser, a phone and a terminal. Each program brings its own small
  * version.
  */
-export type StreamItem = { number: number; data: string; checkpoint?: number };
-
 export interface Platform {
   request(
     path: string,
