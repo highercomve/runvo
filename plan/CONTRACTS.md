@@ -336,7 +336,7 @@ A slot's folder is cleaned after each step and is free only when the cleaner has
 - **Gaps.** Lines Docker couldn't store on a full disk are lost without a trace. An execution that ran while no block or inode was free, or while Docker reported a log error, or across a power cut, gets a visible note. The result still counts. The page says "all lines Docker had", never "complete".
 - **Limit:** 200 MB per step, for the spool too. Over it: stopped, a "truncated" record, `failed: log_limit`.
 - **Secrets are masked before anything is written**, across chunks too; the saved position ends where masking has ended. Docker's log and the spool are unmasked: readable by root (the spool also by the server), never in a backup, deleted at clean-up. A replaced secret stays known to the masking until every execution that had it is stored.
-- **Live view:** SSE with sequence numbers; a client too far behind gets `reset`.
+- **Live view:** SSE with sequence numbers; a client too far behind gets `reset`. Without HTTPS a browser allows six connections to one address, so its tabs share one WebSocket on the same path, held by a shared worker: the same events and numbers, one line for each tab.
 
 ## 9. M0 test matrix
 

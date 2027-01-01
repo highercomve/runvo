@@ -7,6 +7,8 @@ import type * as c from "@runvo/core";
  * What differs between a browser, a phone and a terminal. Each program brings its own small
  * version.
  */
+export type StreamItem = { number: number; data: string; checkpoint?: number };
+
 export interface Platform {
   request(
     path: string,
@@ -24,7 +26,7 @@ export interface Platform {
     sent: (bytes: number) => void,
   ): { reply: Promise<{ status: number; body: string }>; stop(): void };
   /** The first item has empty `data` and says that the line is open. Ending the loop closes it. */
-  stream(path: string, after: number | undefined): AsyncIterable<{ number: number; data: string }>;
+  stream(path: string, after: number | undefined): AsyncIterable<StreamItem>;
   socket(path: string): Promise<{
     send(data: Uint8Array | string): void;
     received: AsyncIterable<Uint8Array>;

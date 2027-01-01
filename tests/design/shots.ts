@@ -442,6 +442,8 @@ function trackRequests(page: Page, view: View) {
     const path = new URL(request.url()).pathname;
     if (
       request.headers().accept?.includes("text/event-stream") ||
+      // Chromium reports the shared worker script from the page without its completion.
+      /^\/assets\/live-worker-[\w-]+\.js$/.test(path) ||
       (view.loading && path === "/api/pipeline.get")
     )
       return;

@@ -3,14 +3,17 @@ declare module "ws" {
   import type { IncomingMessage } from "node:http";
   import type { Duplex } from "node:stream";
   export interface WebSocket {
-    send(data: Uint8Array): void;
+    readonly OPEN: 1;
+    readonly readyState: number;
+    readonly bufferedAmount: number;
+    send(data: Uint8Array | string): void;
     close(code: number): void;
     terminate(): void;
-    on(event: "message", tell: (data: Uint8Array, binary: boolean) => void): void;
+    on(event: "message", tell: (data: Buffer, binary: boolean) => void): void;
     on(event: "close" | "error", tell: () => void): void;
   }
   export class WebSocketServer {
-    constructor(options: { noServer: true });
+    constructor(options: { noServer: true; maxPayload?: number });
     handleUpgrade(
       request: IncomingMessage,
       socket: Duplex,
