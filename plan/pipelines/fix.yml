@@ -47,6 +47,7 @@ steps:
           if (COMMIT && COMMIT !== head.sha) throw Error("The pull request has a newer commit. Its own validation comes first.");
           const path = `issues/${PR}/comments`;
           const rounds = [0];
+          const startedBrowserRounds = new Set();
           const browserRounds = new Set();
           const browserRepairLimit = 2;
           const left = [];
@@ -62,13 +63,17 @@ steps:
               const record = /^<!-- runvo repair (\d+) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([\w-]{1,8000}) -->$/.exec(text);
               if (record) {
                 const [, number, parent, commit, paths, history] = record;
-                rounds.push(Number(number));
-                prepared.set(commit, { number: Number(number), parent, paths, history });
+                const round = Number(number);
+                rounds.push(round);
+                if (startedBrowserRounds.has(round)) browserRounds.add(round);
+                prepared.set(commit, { number: round, parent, paths, history });
               }
-              const round = /^## (?:Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
+              const round = /^## (Started a fix|Fixed) after a validation \(round (\d+)\)(?:\r?\n|$)/.exec(text);
               if (round) {
-                rounds.push(Number(round[1]));
-                if (text.includes("<!-- browser repair -->")) browserRounds.add(Number(round[1]));
+                const number = Number(round[2]);
+                rounds.push(number);
+                if (round[1] === "Started a fix" && text.includes("<!-- browser repair -->")) startedBrowserRounds.add(number);
+                if (round[1] === "Fixed" && startedBrowserRounds.has(number)) browserRounds.add(number);
               }
               if (!text.startsWith("## Validation: ")) continue;
               const commit = /^<!-- validated ([0-9a-f]{40}) -->$/m.exec(text)?.[1];

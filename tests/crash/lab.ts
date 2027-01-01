@@ -394,6 +394,17 @@ export class Lab {
     return { code: await proc.job.exited, signal: proc.job.signalCode, err: await proc.err };
   }
 
+  async whileRunnerStopped(work: () => Promise<void>) {
+    const runner = this.procs.get("runner")?.job;
+    if (!runner) throw new Error("No runner was started.");
+    runner.kill("SIGSTOP");
+    try {
+      await work();
+    } finally {
+      runner.kill("SIGCONT");
+    }
+  }
+
   async kill(program: Program) {
     const proc = this.procs.get(program);
     proc?.job.kill("SIGKILL");

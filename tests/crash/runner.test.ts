@@ -287,10 +287,12 @@ row("row 25 · proxy replacement starts without rules and restores them for a ru
     await marker(lab, spec);
     const rules = await lab.rules();
     expect(rules).toHaveLength(1);
-    await docker("kill", lab.proxy);
-    await docker("start", lab.proxy);
-    await lab.rulesReady();
-    expect(await lab.rules()).toEqual([]);
+    await lab.whileRunnerStopped(async () => {
+      await docker("kill", lab.proxy);
+      await docker("start", lab.proxy);
+      await lab.rulesReady();
+      expect(await lab.rules()).toEqual([]);
+    });
     await until("proxy rules restored by the runner", async () =>
       JSON.stringify(await lab.rules()) === JSON.stringify(rules) ? true : undefined,
     );

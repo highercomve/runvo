@@ -517,21 +517,35 @@ test("the repairs are checked on the same system that their browser was made for
   expect(image("regressions")).toBe(image("browser"));
 });
 
-test("browser regressions reach the fixer and a third repair needs the owner", () => {
+test("browser regressions reach the fixer", () => {
+  const f = fixture();
+  const faults = "### Browser faults\n**T1** Model picker was cut off. Steps: open Chat at phone width.";
+  f.save({ ...f.state, comments: [report(f.head, faults)] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ question: false, browser: true, findings: [["T1", expect.stringContaining("open Chat")]] });
+});
+
+test("only finished browser repair rounds count toward the browser approval limit", () => {
   const f = fixture();
   const faults = "### Browser faults\n**T1** Model picker was cut off. Steps: open Chat at phone width.";
   const previous = (round: number) => comment(`## Started a fix after a validation (round ${round})\n\nCommit: older\n\n<!-- browser repair -->`);
-  f.save({ ...f.state, comments: [previous(1), report(f.head, faults)] });
-  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
-  expect(f.fetched()).toMatchObject({ question: false, browser: true, findings: [["T1", expect.stringContaining("open Chat")]] });
   f.save({ ...f.state, comments: [previous(1), previous(2), report(f.head, faults)] });
   expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
-  expect(f.fetched()).toMatchObject({ question: true, why: expect.stringContaining("Two browser repair rounds") });
+  expect(f.fetched()).toMatchObject({ round: 3, question: false, browser: true });
+  const finished = [
+    previous(1),
+    comment("## Fixed after a validation (round 1)"),
+    previous(2),
+    comment(`<!-- runvo repair 2 ${"1".repeat(40)} ${"2".repeat(40)} ${"3".repeat(64)} W10 -->`),
+  ];
+  f.save({ ...f.state, comments: [...finished, report(f.head, faults)] });
+  expect(f.fetchReport({ COMMIT: f.head })).toMatchObject({ code: 0 });
+  expect(f.fetched()).toMatchObject({ round: 3, question: true, why: expect.stringContaining("Two browser repair rounds") });
   // A program can start one without naming the commit.
-  f.save({ ...f.state, comments: [previous(1), previous(2), report(f.head, faults)] });
+  f.save({ ...f.state, comments: [...finished, report(f.head, faults)] });
   expect(f.fetchReport()).toMatchObject({ code: 0 });
   expect(f.fetched()).toMatchObject({ question: true });
-  f.save({ ...f.state, comments: [previous(1), previous(2), report(f.head)] });
+  f.save({ ...f.state, comments: [...finished, report(f.head)] });
   expect(f.fetchReport()).toMatchObject({ code: 0 });
   expect(f.fetched()).toMatchObject({ question: false, browser: false });
 });
@@ -539,7 +553,10 @@ test("browser regressions reach the fixer and a third repair needs the owner", (
 test("the browser repair question opens with the result when only page remarks are left", () => {
   const f = fixture();
   const remarks = report(f.head, "### Browser faults\n**T1** The padding is a little small.").body;
-  const rounds = [1, 2].map((n) => comment(`## Started a fix after a validation (round ${n})\n\nCommit: older\n\n<!-- browser repair -->`));
+  const rounds = [1, 2].flatMap((n) => [
+    comment(`## Started a fix after a validation (round ${n})\n\nCommit: older\n\n<!-- browser repair -->`),
+    comment(`## Fixed after a validation (round ${n})`),
+  ]);
   const ask = steps.find(({ step }) => step.id === "go_on")?.step;
   if (ask?.type !== "approval") throw new Error("Expected the question");
   for (const [body, opening] of [
