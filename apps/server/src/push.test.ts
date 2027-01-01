@@ -666,14 +666,16 @@ test("a process killed immediately after the Inbox commit leaves the push job fo
       import { fakeBackend, fakeFiles, fakeLogs } from "@runvo/fakes";
       import { makeServices } from "@runvo/services";
       import { realClock } from "./clock";
-      const [file, user] = process.argv.slice(1);
+      const [file, user, now] = process.argv.slice(1);
+      const clock = { ...realClock, now: () => Number(now) };
       const store = openStore(file, undefined, 1024 * 1024);
-      const services = makeServices({ store, clock: realClock, files: fakeFiles(), logs: fakeLogs(), backend: fakeBackend() });
+      const services = makeServices({ store, clock, files: fakeFiles(), logs: fakeLogs(), backend: fakeBackend() });
       onPoint((point) => { if (point === "server.event_saved") process.kill(process.pid, "SIGKILL"); });
       store.change((tx) => services.inbox.ask(tx, { kind: "question", text: "Only in the Inbox", mayAnswer: [user] }));
     `,
         f.file,
         f.user,
+        String(f.clock.now()),
       ],
       { cwd: import.meta.dir, stdout: "ignore", stderr: "inherit" },
     );
