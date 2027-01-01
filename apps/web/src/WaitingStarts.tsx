@@ -140,6 +140,9 @@ export function WaitingStarts({
           );
         })}
       </ul>
+      {items.length > 0 && recent.length > 0 && (
+        <h3 className="text-sm font-medium">Waiting now</h3>
+      )}
       {items.length > waitingLimit && (
         <button
           type="button"
