@@ -80,12 +80,17 @@ export function WaitingStarts({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [allWaiting, setAllWaiting] = useState(false);
   const [allRecent, setAllRecent] = useState(false);
-  const stopRef = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) return;
-    return () => {
-      if (document.activeElement === button) headingRef.current?.focus();
-    };
-  }, []);
+  // The page stays where it is, so that a person keeps their place in a long list.
+  const focusHeading = useCallback(() => headingRef.current?.focus({ preventScroll: true }), []);
+  const leavingRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button) return;
+      return () => {
+        if (document.activeElement === button) focusHeading();
+      };
+    },
+    [focusHeading],
+  );
   const { screen, state } = useScreen(
     () => openWaitingStarts(client, { project, pipeline, restartOf }, browserTimers),
     [client, project, pipeline, restartOf],
@@ -107,6 +112,7 @@ export function WaitingStarts({
       )}
       {recent.length > recentLimit && (
         <button
+          ref={leavingRef}
           type="button"
           className="btn"
           aria-expanded={allRecent}
@@ -145,6 +151,7 @@ export function WaitingStarts({
       )}
       {items.length > waitingLimit && (
         <button
+          ref={leavingRef}
           type="button"
           className="btn"
           aria-expanded={allWaiting}
@@ -196,7 +203,7 @@ export function WaitingStarts({
                 ) : null}
               </div>
               <button
-                ref={stopRef}
+                ref={leavingRef}
                 type="button"
                 className="btn aria-disabled:opacity-50"
                 aria-label={`Stop ${name} at ${time}${number}`}
@@ -204,7 +211,7 @@ export function WaitingStarts({
                 disabled={pending.includes(start.id)}
                 onClick={(event) => {
                   if (start.stopping) return;
-                  if (document.activeElement === event.currentTarget) headingRef.current?.focus();
+                  if (document.activeElement === event.currentTarget) focusHeading();
                   void screen?.stop(start.id);
                 }}
               >

@@ -231,7 +231,7 @@ test.each([
               items: [
                 ...(state === "waiting" ? [{ ...first, ...(stopping && { stopping: true }) }] : []),
                 ...(crowded && ["waiting", "stopped"].includes(state)
-                  ? Array.from({ length: 8 }, (_, i) => ({
+                  ? Array.from({ length: stopped === "extra-7" ? 0 : 8 }, (_, i) => ({
                       ...first,
                       id: `extra-${i}`,
                       at: 10_000 + i * 1000,
@@ -382,6 +382,24 @@ test.each([
         await pageExpect(rows).toHaveCount(1);
         await waiting.getByRole("button", { name: "Show all 5 recent starts" }).click();
         await pageExpect(waiting.getByText("Stopped by Owner.")).toHaveCount(5);
+        // Another tab stops the start: the focused button goes away, the focus doesn't.
+        const toggle = page.getByRole("button", { name: "Show all 9 waiting starts" });
+        await toggle.focus();
+        await waiting.getByRole("button", { name: "Show all 9 waiting starts" }).click();
+        await pageExpect(rows).toHaveCount(9);
+        const moved = await rows
+          .last()
+          .getByRole("button", { name: /^Stop / })
+          .evaluate((button: HTMLElement) => {
+            button.scrollIntoView({ block: "center" });
+            button.focus();
+            const before = button.getBoundingClientRect().top;
+            button.click();
+            return button.getBoundingClientRect().top - before;
+          });
+        expect(moved).toBe(0);
+        await pageExpect(toggle).toHaveCount(0);
+        await pageExpect(page.getByRole("heading", { name: "Recent starts" })).toBeFocused();
         return;
       }
       if (place === "new T4") {

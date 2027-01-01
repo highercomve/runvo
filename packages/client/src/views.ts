@@ -35,7 +35,7 @@ const AREAS: Record<Extract<LiveEvent, { is: "changed" }>["what"], string[]> = {
     "knowledge.ideas",
     "agent.saved",
   ],
-  pipelines: ["pipeline.", "notification.webhook_list", "agent.saved"],
+  pipelines: ["pipeline.", "start.waiting", "notification.webhook_list", "agent.saved"],
   agents: ["agent.", "run.get", "chat.settings", "chat.get"],
   chat: ["chat.list", "chat.get", "chat.secret_inbox", "inbox.list", "system.status"],
   tools: ["tool.", "system.about"],

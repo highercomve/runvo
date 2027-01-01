@@ -153,6 +153,21 @@ export const cases: Record<string, Case> = {
     );
     line.stop();
   },
+  async "a changed pipeline may have a new name, so the waiting starts are asked again"({
+    client,
+    control,
+    seen,
+  }) {
+    const view = client.watch("start.waiting", {});
+    const asked = async () =>
+      (await seen()).reads.filter((action) => action === "start.waiting").length;
+    await until(() => view.now().is !== "loading" && client.live.state.now() === "connected");
+    const before = await asked();
+    await control("tell", { is: "changed", what: "pipelines" });
+    await settle();
+    equal(await asked(), before + 1);
+    view.close();
+  },
   async "a changed run may have a new name, so the Inbox is asked again"({
     client,
     control,

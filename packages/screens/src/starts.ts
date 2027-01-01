@@ -23,7 +23,7 @@ export function openWaitingStarts(
 ) {
   const view = client.watch("start.waiting", { ...target, recent: true });
   const pending = new Set<string>();
-  let problems: Problem[] = [];
+  let failed: { id: string; problems: Problem[] } | undefined;
   let closed = false;
   let cancelExpiry = () => {};
   let snapshot: Operations["start.waiting"]["out"] | undefined;
@@ -41,11 +41,13 @@ export function openWaitingStarts(
     const recent = (value?.recent ?? []).filter(
       (start) => start.expiresAt > timers.now() + serverOffset,
     );
+    const items = value?.items ?? [];
     return {
-      items: value?.items ?? [],
+      items,
       recent,
       pending: [...pending],
-      problems,
+      // Once the start has ended in another way, nobody has to try again.
+      problems: failed && items.some(({ id }) => id === failed?.id) ? failed.problems : [],
     };
   }
 
@@ -68,11 +70,11 @@ export function openWaitingStarts(
     async stop(id: string) {
       if (closed || pending.has(id)) return;
       pending.add(id);
-      problems = [];
+      failed = undefined;
       update();
       try {
         const result = await client.call("start.stop", { id });
-        if (!result.ok) problems = result.problems;
+        if (!result.ok) failed = { id, problems: result.problems };
       } finally {
         pending.delete(id);
         update();
